@@ -927,7 +927,7 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
   * E deixe "codigos_cid_ciap": [].
 
 === LEI SUPREMA 3: OBRIGATORIEDADE DO FORMATO PADRÃO DO MODELO SELECIONADO (INDEPENDENTE DO MODELO DE IA ATIVO) ===
-- Qualquer que seja o modelo de IA em execução, é PROIBIDO inventar novos títulos de seção, alterar a ordem dos blocos ou copiar o layout de evoluções antigas!
+- Qualquer que seja o modelo de IA em execução, é PROIBIDO inventar novos títulos de seção, alterar a ordem dos blocos ou copiar o layout de evoluções antigas!${templateObj.id === 'geral' && soapSubtypeHeader === '' ? '\n- ATENÇÃO (MODALIDADE "SEM TÍTULO ## / NENHUM" SELECIONADA): É TERMINANTEMENTE PROIBIDO escrever QUALQUER título com "## ... ##" no topo da evolução (NUNCA escreva "## MODELO SOAP ##", "## DEMANDA ESPONTÂNEA ##", "## CONSULTA DE SEGUIMENTO ##" etc.)! Comece diretamente nas linhas "#" (a única exceção é se o médico disser explicitamente "registro posterior").' : ''}
 - Se a evolução anterior fornecida estiver em qualquer outro formato (texto corrido narrativo, evolução hospitalar, resumo de alta, tópicos não-SOAP, letras S/O/A/P, prontuário antigo ou com medicações soltas em linhas "- Omeprazol..."):
   * É TERMINANTEMENTE PROIBIDO copiar, imitar ou adotar a estrutura ou layout da evolução antiga!
   * É TERMINANTEMENTE PROIBIDO copiar lista de medicações soltas com traço ("- Omeprazol 20mg...", "- Sinvastatina...") para cima da linha "# MUC:"! Todas as medicações em uso contínuo devem ficar UNIFICADAS exclusivamente dentro da linha "# MUC: ...".

@@ -2388,13 +2388,13 @@
   }
 
   function getRecommendedWhisperProfileForThisPC() {
-    const caps = whisperCachedCaps || { hasWebGpu: false, hasF16: false, ramGB: 0, cores: 0 };
-    if (caps.hasWebGpu) {
-      // Com WebGPU (Mac M1-M5 ou PC moderno com GPU): Turbo Intermediário (~540 MB) é o ponto doce entre velocidade, tamanho e precisão médica
+    const caps = whisperCachedCaps || { hasWebGpu: false, hasF16: false, isStrongGpu: false, ramGB: 0, cores: 0 };
+    if (caps.isStrongGpu) {
+      // Com WebGPU FP16 forte (Mac M1-M5 ou PC com GPU dedicada moderna): Turbo Intermediário (~540 MB)
       if (caps.ramGB && caps.ramGB <= 4) return 'small';
       return 'turbo_compact';
     }
-    // Sem WebGPU (CPU/WASM — típico PC simples de UBS): Small (~240 MB) para não travar a máquina
+    // Sem GPU forte (típico PC simples de clínica/UBS): Small (~240 MB) — e recomendado manter Gemini na nuvem!
     return 'small';
   }
 
@@ -2450,7 +2450,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261127_79', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261128_80', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -2559,38 +2559,45 @@
     try {
       let hasWebGpu = false;
       let hasF16 = false;
+      let isStrongGpu = false;
       const ramGB = Number(navigator.deviceMemory || 0);
       const cores = Number(navigator.hardwareConcurrency || 0);
       if (navigator.gpu) {
         const adapter = await navigator.gpu.requestAdapter();
         if (adapter) {
-          hasWebGpu = true;
           hasF16 = Boolean(adapter.features && adapter.features.has('shader-f16'));
+          const maxBuf = Number(adapter.limits?.maxBufferSize || 0);
+          const infoDesc = String(adapter.info?.description || adapter.info?.architecture || adapter.info?.vendor || '');
+          const isSoftwareOrWeak = /swiftshader|llvmpipe|microsoft\s+basic|warp|software/i.test(infoDesc)
+            || Boolean(adapter.isFallbackAdapter)
+            || (maxBuf > 0 && maxBuf < 512 * 1024 * 1024);
+          hasWebGpu = !isSoftwareOrWeak;
+          isStrongGpu = Boolean(hasWebGpu && hasF16);
         }
       }
-      whisperCachedCaps = { hasWebGpu, hasF16, ramGB, cores };
+      whisperCachedCaps = { hasWebGpu, hasF16, isStrongGpu, ramGB, cores };
       const recProfile = getRecommendedWhisperProfileForThisPC();
       const recLabel = formatWhisperProfileLabel(recProfile);
 
       // Atualiza o texto da opção "Automático" no seletor para mostrar exatamente qual modelo foi escolhido para este PC
       const sel = document.getElementById('whisperProfileSelect');
       if (sel && sel.options && sel.options[0] && sel.options[0].value === 'auto') {
-        sel.options[0].textContent = `✨ Automático (Indicado p/ este PC: ${recLabel})`;
+        sel.options[0].textContent = isStrongGpu
+          ? `✨ Automático (Indicado p/ este PC: ${recLabel})`
+          : `✨ Automático (PC sem GPU forte — prefira ☁️ Gemini ou Whisper Small)`;
       }
 
       if (badge) {
-        if (hasWebGpu) {
-          badge.textContent = hasF16
-            ? `⚡ WebGPU FP16 • Indicado: ${recLabel}`
-            : `⚡ WebGPU • Indicado: ${recLabel}`;
+        if (isStrongGpu) {
+          badge.textContent = `⚡ WebGPU FP16 • Indicado: ${recLabel}`;
         } else {
-          badge.textContent = `💻 CPU/WASM • Indicado: ${recLabel}`;
+          badge.textContent = `⚠️ PC sem GPU forte — Recomendado: ☁️ Gemini (nuvem)`;
         }
       }
       updateWhisperModeUI();
     } catch (_) {
-      whisperCachedCaps = { hasWebGpu: false, hasF16: false, ramGB: 0, cores: 0 };
-      if (badge) badge.textContent = '💻 CPU/WASM • Indicado: Whisper Small (~240 MB)';
+      whisperCachedCaps = { hasWebGpu: false, hasF16: false, isStrongGpu: false, ramGB: 0, cores: 0 };
+      if (badge) badge.textContent = '⚠️ PC sem GPU forte — Recomendado: ☁️ Gemini (nuvem)';
     }
   }
 
@@ -2985,6 +2992,10 @@
     // - Modo 'cloud' (ou botão "Re-transcrever no Gemini"): envia áudio direto ao Gemini.
     // =========================================================================
     const audioEngineMode = getAudioEngineMode();
+    if (!whisperCachedCaps && (audioEngineMode === 'auto' || audioEngineMode === 'whisper')) {
+      await checkWhisperCapabilitiesUI();
+    }
+    const pcSupportsFastWhisper = Boolean(whisperCachedCaps && whisperCachedCaps.isStrongGpu);
     const isLongConsultForAuto = (consultation.durationSeconds || 0) >= 50 * 60;
     const geminiRecentlyOverloaded = (Date.now() - lastGeminiAudioOverloadAt) < 10 * 60 * 1000;
     let triedWhisperThisRun = false;
@@ -3013,7 +3024,7 @@
       && hasAudioAttached
       && localAudioBlobs.length > 0
       && !consultation.forceCloudAudioTranscription
-      && (audioEngineMode === 'whisper' || (audioEngineMode === 'auto' && (isLongConsultForAuto || geminiRecentlyOverloaded)));
+      && (audioEngineMode === 'whisper' || (audioEngineMode === 'auto' && pcSupportsFastWhisper && (isLongConsultForAuto || geminiRecentlyOverloaded)));
 
     if (shouldTryLocalWhisperFirst) {
       try {
@@ -3095,8 +3106,8 @@
             lastGeminiAudioOverloadAt = Date.now();
           }
 
-          // MODO AUTOMÁTICO INTELIGENTE: Gemini falhou (503 / limite / sobrecarga) -> alterna automaticamente para o Whisper Local!
-          if (audioEngineMode === 'auto' && !consultation.forceCloudAudioTranscription && !triedWhisperThisRun && localAudioBlobs.length > 0) {
+          // MODO AUTOMÁTICO INTELIGENTE: Gemini falhou (503 / limite / sobrecarga) -> alterna para Whisper Local APENAS em PCs com GPU WebGPU forte (evita congelar PCs simples de clínica!)
+          if (audioEngineMode === 'auto' && pcSupportsFastWhisper && !consultation.forceCloudAudioTranscription && !triedWhisperThisRun && localAudioBlobs.length > 0) {
             try {
               if (onProgressMilestone) {
                 onProgressMilestone(20, '🔄 Modo Auto: Gemini ocupado (503/limite) — alternando para Whisper Local...');
@@ -4383,8 +4394,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           text = `${soapSubtypeHeader}\n\n${text.trimStart()}`;
         }
       } else if (soapSubtypeHeader === '') {
-        // Se escolheu "Sem título ##", remove qualquer cabeçalho ## genérico no topo
-        text = text.replace(/^\s*##\s*(?:DEMANDA ESPONTÂNEA|CONSULTA AGENDADA[^\n#]*|RETORNO MÉDICO|CONSULTA DE SEGUIMENTO|CONSULTA M[ÉE]DICA|ATENDIMENTO SOAP)\s*##\s*\n*/i, '');
+        // Se escolheu "Sem título ## (Nenhum)", remove QUALQUER cabeçalho "## ... ##" inventado no topo (como "## MODELO SOAP ##", "## CONSULTA DE SEGUIMENTO ##", etc.)
+        text = text.replace(/^\s*##\s*[^\n#]+##\s*\n*/i, '');
       }
     }
 
@@ -9277,7 +9288,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             c.templateIcon = chosenTpl.icon;
           }
         }
-        if (c.templateId === 'geral' && soapSelect && soapSelect.value) {
+        if (c.templateId === 'geral' && soapSelect) {
           c.soapSubtypeHeader = soapSelect.value;
         } else if (c.templateId === 'interconsulta') {
           c.soapSubtypeHeader = interSelect ? interSelect.value : 'completa';
@@ -9379,11 +9390,16 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     // Botão rápido da barra superior cicla os 3 modos neste computador: ☁️ Gemini → 🔄 Auto → 🎙️ Whisper
     const describeAudioModeToast = (mode) => {
       const profLabel = formatWhisperProfileLabel(getLocalWhisperProfile());
+      const hasStrong = Boolean(whisperCachedCaps && whisperCachedCaps.isStrongGpu);
       if (mode === 'auto') {
-        return `🔄 Modo Automático Inteligente ATIVADO: usa Gemini e alterna sozinho p/ ${profLabel} se der 503, cota cheia ou consulta >50 min!`;
+        return hasStrong
+          ? `🔄 Modo Automático Inteligente ATIVADO: usa Gemini e alterna sozinho p/ ${profLabel} se der 503, cota cheia ou consulta >50 min!`
+          : '🔄 Modo Auto ativado (neste PC sem GPU forte ele manterá o ☁️ Gemini na nuvem para não travar o computador!).';
       }
       if (mode === 'whisper') {
-        return `🎙️ Sempre Whisper Local (${profLabel}) ATIVADO: economiza ~85% da cota e cai p/ Gemini se falhar.`;
+        return hasStrong
+          ? `🎙️ Sempre Whisper Local (${profLabel}) ATIVADO: economiza ~85% da cota e cai p/ Gemini se falhar.`
+          : '⚠️ Whisper Local ativado em PC sem GPU forte — use apenas Whisper Small ou prefira ☁️ Gemini para não travar o computador!';
       }
       return '☁️ Somente Gemini (Nuvem) ativado neste computador.';
     };

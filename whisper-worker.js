@@ -39,6 +39,11 @@ async function loadTransformersLibrary() {
         if (mod.env) {
           mod.env.allowLocalModels = false;
           mod.env.useBrowserCache = true;
+          // Trava anti-travamento para PCs de clínica/UBS: limita threads WASM a no máximo 2 para nunca travar o Windows em 100% de CPU!
+          if (mod.env.backends && mod.env.backends.onnx && mod.env.backends.onnx.wasm) {
+            const hwCores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 2;
+            mod.env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(2, Math.floor(hwCores / 2)));
+          }
         }
         transformersModule = mod;
         return mod;
@@ -53,16 +58,22 @@ async function loadTransformersLibrary() {
 async function detectWebGpuCapability() {
   try {
     if (typeof navigator === 'undefined' || !navigator.gpu) {
-      return { hasWebGpu: false, hasF16: false };
+      return { hasWebGpu: false, hasF16: false, isStrongGpu: false };
     }
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) {
-      return { hasWebGpu: false, hasF16: false };
+      return { hasWebGpu: false, hasF16: false, isStrongGpu: false };
     }
     const hasF16 = Boolean(adapter.features && adapter.features.has('shader-f16'));
-    return { hasWebGpu: true, hasF16 };
+    const maxBuf = Number(adapter.limits?.maxBufferSize || 0);
+    const infoDesc = String(adapter.info?.description || adapter.info?.architecture || adapter.info?.vendor || '');
+    const isSoftwareOrWeak = /swiftshader|llvmpipe|microsoft\s+basic|warp|software/i.test(infoDesc)
+      || Boolean(adapter.isFallbackAdapter)
+      || (maxBuf > 0 && maxBuf < 512 * 1024 * 1024);
+    const isStrongGpu = Boolean(hasF16 && !isSoftwareOrWeak);
+    return { hasWebGpu: !isSoftwareOrWeak, hasF16, isStrongGpu };
   } catch (_) {
-    return { hasWebGpu: false, hasF16: false };
+    return { hasWebGpu: false, hasF16: false, isStrongGpu: false };
   }
 }
 
@@ -176,16 +187,25 @@ async function ensureWhisperPipeline(profileKey, requestId) {
     }
   };
 
+  // SEGURANÇA ANTI-TRAVAMENTO:
+  // - Modelos grandes (turbo / turbo_compact) SÓ rodam se a máquina tiver GPU WebGPU forte (FP16).
+  //   JAMAIS tenta rodar Whisper Turbo na CPU/WASM de um PC comum de clínica/UBS (isso congela o Windows!).
+  // - Apenas o Whisper Small pode rodar em CPU/WASM (com no máximo 2 threads).
   const attempts = [];
-  if (gpu.hasWebGpu) {
+  if (safeKey === 'turbo' || safeKey === 'turbo_compact') {
+    if (!gpu.isStrongGpu) {
+      throw new Error('Este computador não possui GPU WebGPU FP16 forte para o Whisper Turbo (evitado p/ não travar o PC — usando Gemini na nuvem).');
+    }
     attempts.push({ device: 'webgpu', dtype: getDtypeForProfile(safeKey, 'webgpu', gpu.hasF16) });
-    if (gpu.hasF16 && safeKey === 'turbo_compact') {
-      attempts.push({ device: 'webgpu', dtype: { encoder_model: 'q4', decoder_model_merged: 'q4' } });
-    } else if (gpu.hasF16 && safeKey === 'turbo') {
+    if (safeKey === 'turbo') {
       attempts.push({ device: 'webgpu', dtype: { encoder_model: 'q4f16', decoder_model_merged: 'q4f16' } });
     }
+  } else {
+    if (gpu.hasWebGpu) {
+      attempts.push({ device: 'webgpu', dtype: getDtypeForProfile(safeKey, 'webgpu', gpu.hasF16) });
+    }
+    attempts.push({ device: 'wasm', dtype: getDtypeForProfile(safeKey, 'wasm', false) });
   }
-  attempts.push({ device: 'wasm', dtype: getDtypeForProfile(safeKey, 'wasm', false) });
 
   let lastErr = null;
   for (const attempt of attempts) {
