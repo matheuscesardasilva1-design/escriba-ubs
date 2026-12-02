@@ -128,6 +128,23 @@
     }
   }
 
+  function scoreGeminiModelPriority(name) {
+    const clean = String(name || '').replace(/^models\//, '').toLowerCase();
+    if (!clean) return 0;
+    if (clean.includes('hydrogen')) return 268;
+    if (clean === 'gemini-3.5-flash') return 266;
+    if (clean === 'gemini-2.5-flash') return 265;
+    if (clean === 'gemini-3-flash' || clean === 'gemini-3-flash-preview') return 262;
+    const isFullFlash = clean.includes('flash') && !clean.includes('lite');
+    const verMatch = clean.match(/(\d+(?:\.\d+)?)/);
+    const ver = verMatch ? parseFloat(verMatch[1]) : 0;
+    const stableBonus = (!clean.includes('preview') && !clean.includes('exp')) ? 0.2 : 0;
+    if (isFullFlash) return 190 + ver + stableBonus;
+    if (clean === 'gemini-3.5-flash-lite') return 123;
+    if (clean === 'gemini-3.1-flash-lite') return 121;
+    return 100 + ver + stableBonus;
+  }
+
   async function getActiveGeminiModels(apiKey) {
     const disabled = getDisabledModelsForKey(apiKey);
     const exhaustedToday = getExhaustedModelsForToday(apiKey);
@@ -146,11 +163,13 @@
 
     const filterAndOrder = (rawList) => {
       const valid = rawList.filter(m => !disabled.includes(m) && !exhaustedToday.includes(m) && !m.includes('3.7') && !m.includes('live') && !m.includes('gemma') && !m.includes('pro'));
-      // 1. Se o usuário escolheu um modelo preferido fixo na interface, coloca-o no topo absoluto (sem precisar de F5)!
+      // 1. Se o usuário escolheu um modelo preferido fixo na interface E ele NÃO está desativado/esgotado nesta chave, coloca-o no topo absoluto!
       if (preferredModel && preferredModel !== 'auto') {
         const cleanPref = preferredModel.replace(/^models\//, '');
-        const otherValid = valid.filter(m => m !== cleanPref);
-        return [cleanPref, ...otherValid];
+        if (!disabled.includes(cleanPref) && !exhaustedToday.includes(cleanPref)) {
+          const otherValid = valid.filter(m => m !== cleanPref);
+          return [cleanPref, ...otherValid];
+        }
       }
       // 2. Prioriza modelo que já funcionou com sucesso na chave se não for Lite (ou se só restarem Lites)
       const hasFullOrLive = valid.some(m => !m.includes('lite'));
@@ -210,37 +229,16 @@
             return isFlash || isHydrogen;
           });
 
-        // Hierarquia de pontuação dos modelos clínicos estáveis (garante rapidez e fidelidade idêntica ao padrão em todos os atendimentos):
-        // 1) Gemini 4 Hydrogen, Gemini 3.5 Flash, Gemini 2.5 Flash e Gemini 3 Flash (modelos clínicos principais mais fiéis): 260+ pontos
-        // 2) Gemini 3.5 Flash-Lite e 3.1 Flash-Lite (alta velocidade e 500 req/dia): 220 pontos
-        // 3) Outros modelos Flash (3.8, 3.6, 2.5-lite): 180 pontos
-        const scoreModel = (name) => {
-          if (name.includes('hydrogen')) {
-            return 268;
-          }
-          if (name === 'gemini-2.5-flash' || name === 'gemini-3.5-flash' || name === 'gemini-3-flash' || name === 'gemini-3-flash-preview') {
-            return 260 + (name === 'gemini-3.5-flash' ? 6 : name === 'gemini-2.5-flash' ? 5 : 2);
-          }
-          if (name === 'gemini-3.5-flash-lite' || name === 'gemini-3.1-flash-lite') {
-            return 220 + (name.includes('3.5') ? 3 : 1);
-          }
-          const isFullFlash = name.includes('flash') && !name.includes('lite');
-          const verMatch = name.match(/(\d+(?:\.\d+)?)/);
-          const ver = verMatch ? parseFloat(verMatch[1]) : 0;
-          const stableBonus = (!name.includes('preview') && !name.includes('exp')) ? 0.2 : 0;
-          return (isFullFlash ? 190 : 160) + ver + stableBonus;
-        };
-
         const filteredCapable = allCapable.filter((n, _, arr) => {
           if (n.endsWith('-latest')) return false;
           if (n.endsWith('-preview') && arr.includes(n.replace(/-preview$/, ''))) return false;
           return true;
         });
         const finalCapable = (filteredCapable.length > 0 ? filteredCapable : allCapable);
-        finalCapable.sort((a, b) => scoreModel(b) - scoreModel(a));
+        finalCapable.sort((a, b) => scoreGeminiModelPriority(b) - scoreGeminiModelPriority(a));
 
         if (finalCapable.length > 0) {
-          cachedDiscoveredModelsByKey[keyHash] = finalCapable.slice(0, 6);
+          cachedDiscoveredModelsByKey[keyHash] = finalCapable.slice(0, 8);
           const ordered = filterAndOrder(cachedDiscoveredModelsByKey[keyHash]);
           if (ordered.length > 0) return ordered;
         }
@@ -2469,7 +2467,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_83', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_84', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3255,14 +3253,35 @@
       }
     }
 
-    // 3. Por último (máxima atenção do modelo!), entrega a transcrição integral + reforço obrigatório de dados digitados pelo médico
+    // 3. Por último (máxima atenção do modelo!), entrega a transcrição integral com âncoras de início/meio/fim
+    //    (elimina o efeito "lost-in-the-middle" onde a IA lê o começo e pula a metade/final de consultas longas!)
+    const formatAnchoredTranscriptForPrompt = (rawTr) => {
+      const txt = String(rawTr || '').trim();
+      if (txt.length < 2200) return txt;
+      const findSplitIndex = (target) => {
+        const searchStart = Math.max(0, target - 250);
+        const searchEnd = Math.min(txt.length, target + 250);
+        const slice = txt.slice(searchStart, searchEnd);
+        const nlIdx = slice.indexOf('\n');
+        if (nlIdx >= 0) return searchStart + nlIdx + 1;
+        const dotIdx = slice.search(/[.!?]\s+/);
+        if (dotIdx >= 0) return searchStart + dotIdx + 2;
+        return target;
+      };
+      const cut1 = findSplitIndex(Math.floor(txt.length / 3));
+      const cut2 = findSplitIndex(Math.floor((txt.length * 2) / 3));
+      if (cut1 <= 0 || cut2 <= cut1 || cut2 >= txt.length) return txt;
+      return `[TRECHO 1/3 — INÍCIO DA CONSULTA]\n${txt.slice(0, cut1).trim()}\n\n[TRECHO 2/3 — MEIO DA CONSULTA — LEITURA OBRIGATÓRIA]\n${txt.slice(cut1, cut2).trim()}\n\n[TRECHO 3/3 — PARTE FINAL DA CONSULTA — LEITURA OBRIGATÓRIA]\n${txt.slice(cut2).trim()}`;
+    };
+
     if (hasPreTranscribedDialogue) {
       const typedReinforcement = [
         consultation.zScoreSummary ? `DADOS ANTROPOMÉTRICOS / Z-SCORE / CÁLCULO OBSTÉTRICO DIGITADOS PELO MÉDICO (INCLUIR 100% NO TÍTULO/OBJETIVO/SUBJETIVO!):\n${consultation.zScoreSummary}` : '',
         consultation.quickNotes && consultation.quickNotes.trim() ? `ANOTAÇÕES RÁPIDAS DIGITADAS PELO MÉDICO (INCLUIR 100% NA EVOLUÇÃO!):\n${consultation.quickNotes.trim()}` : ''
       ].filter(Boolean).join('\n\n');
+      const anchoredTranscript = formatAnchoredTranscriptForPrompt(verbatimTranscript);
       parts.push({
-        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${verbatimTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL OBRIGATÓRIO: Inclua 100% das queixas, Controle de HGT e Controle de PA (sempre no SUBJETIVO com TODOS os valores descritos!), exame físico (somente o que foi avaliado, respeitando alterações de estado geral como REG/MEG se houver), dados digitados acima, TODAS as condutas com as DOSES EXATAS faladas (ml, gotas, mg, posologia — proibido trocar por "conforme peso/orientação") e crie a seção PLANO ao final sempre que houver ação/seguimento/exame para próximas consultas!`
+        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL OBRIGATÓRIO: Leia ATENTAMENTE do primeiro ao último trecho (INÍCIO, MEIO e PARTE FINAL — é PROIBIDO pular ou resumir assuntos discutidos no meio ou no final da consulta!). Inclua 100% das queixas, sintomas negados, história pregressa, Controle de HGT e Controle de PA (sempre no SUBJETIVO com TODOS os valores descritos!), exame físico (somente o que foi avaliado, respeitando alterações de estado geral como REG/MEG se houver), dados digitados acima, TODAS as condutas com as DOSES EXATAS faladas (ml, gotas, mg, posologia — proibido trocar por "conforme peso/orientação") e crie a seção PLANO ao final sempre que houver ação/seguimento/exame para próximas consultas!`
       });
     } else if (hasAudioAttached && audioParts.length > 0) {
       parts.push(...audioParts);
@@ -3297,11 +3316,17 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       );
     }
 
-    const { responseJson, modelUsed } = await callGeminiWithFallbackAndRetry(requestBody, apiKey, (statusMsg) => {
+    const stage2ThinkingBudget = (hasPreTranscribedDialogue && verbatimTranscript.length >= 2500) ? 1024 : 512;
+    const stage2Res = await callGeminiWithFallbackAndRetry(requestBody, apiKey, (statusMsg) => {
       if (onProgressMilestone) {
         onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
       }
-    }, { allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0) });
+    }, {
+      allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0),
+      thinkingBudget: stage2ThinkingBudget
+    });
+    const { responseJson, modelUsed, keyIndex: stage2KeyIndex, keysTotal: stage2KeysTotal } = stage2Res;
+    const stage2FinishReason = responseJson?.candidates?.[0]?.finishReason || '';
 
     if (onProgressMilestone) {
       onProgressMilestone(95, '🏷️ Validando cabeçalho #, exames e CIAP-2 / CID-10...', '');
@@ -3310,7 +3335,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const rawText = responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     totalTokensUsed += responseJson?.usageMetadata?.totalTokenCount || 0;
     let tokensUsed = totalTokensUsed || Math.round((consultation.durationSeconds || 60) * 32 + 1200);
-    lastModelUsed = modelUsed || lastModelUsed;
+    lastModelUsed = (stage2KeysTotal > 1 && stage2KeyIndex)
+      ? `${modelUsed || lastModelUsed} [Chave ${stage2KeyIndex}/${stage2KeysTotal}]`
+      : (modelUsed || lastModelUsed);
 
     let parsed = parseGeminiEvolutionResponse(rawText);
     let finalEvolution = (parsed.evolucao_completa || '').trim();
@@ -3374,48 +3401,85 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       finalEvolution = rawText;
     }
 
-    // VERIFICAÇÃO AUTOMÁTICA DE COMPLETUDE NA 1ª PASSAGEM:
-    // Se a transcrição literal for longa e a evolução gerada vier resumida/curta demais em relação ao diálogo,
-    // expande e converte 100% dos achados, avaliações e orientações para terminologia médica técnica antes de concluir!
+    // AUDITORIA AUTOMÁTICA DE COMPLETUDE E COBERTURA DA TRANSCRIÇÃO:
+    // Mede APENAS o corpo clínico novo (SUBJETIVO + OBJETIVO + AVALIAÇÃO + CONDUTA, descontando cabeçalho "#" antigo e checklists fixos!),
+    // verifica se houve truncamento por MAX_TOKENS, verifica se um modelo Lite/Gemma encurtou uma consulta longa,
+    // e confere se os dados clínicos/doses da SEGUNDA METADE da transcrição realmente entraram na evolução!
     const isShortFormatTemplate = consultation.templateId === 'telessaude'
       || (consultation.templateId === 'interconsulta' && soapSubtypeHeader && /resumid/i.test(soapSubtypeHeader));
-    if (
-      hasPreTranscribedDialogue &&
-      !isNonClinicalWarning &&
-      !isShortFormatTemplate &&
-      verbatimTranscript.length >= 900 &&
-      finalEvolution.length < Math.min(1800, verbatimTranscript.length * 0.45)
-    ) {
-      if (onProgressMilestone) {
-        onProgressMilestone(82, '🩺 Completando 100% dos achados e termos médicos técnicos...');
-      }
-      const expandBody = {
-        systemInstruction: medicalSystemInstruction,
-        contents: [{
-          role: 'user',
-          parts: [
-            { text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ATENDIMENTO ===\n${verbatimTranscript}` },
-            { text: `=== RASCUNHO ATUAL (FICOU RESUMIDO — EXPANDA E COMPLETE 100%!) ===\n${finalEvolution}` },
-            {
-              text: `Compare o rascunho acima linha por linha com a transcrição literal completa. O rascunho omitiu detalhes importantes do atendimento.\nReescreva a "evolucao_completa" mantendo rigorosamente a mesma máscara clínica, porém garantindo que 100% do que foi falado, perguntado, examinado, avaliado e orientado conste de forma integral em terminologia médica técnica formal (ex.: dispneia, disúria, cefaleia, artralgia, parestesia, pirose, etc.), sem resumir nada e sem inventar dados.\nResponda em JSON válido com a chave "evolucao_completa".`
-            }
-          ]
-        }],
-        generationConfig: {
-          temperature: 0.1,
-          maxOutputTokens: 65536,
-          responseMimeType: 'application/json'
-        }
+    if (hasPreTranscribedDialogue && !isNonClinicalWarning && !isShortFormatTemplate && verbatimTranscript.length >= 900) {
+      const subjIdxInEvo = finalEvolution.search(/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i);
+      let newClinicalBody = subjIdxInEvo >= 0 ? finalEvolution.slice(subjIdxInEvo) : finalEvolution;
+      // Remove textos fixos de checklist (RASTREAMENTOS / CRITÉRIOS) que inflariam falsamente o tamanho do corpo clínico
+      newClinicalBody = newClinicalBody.replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:AVALIA[ÇC][ÃA]O|CONDUTA)\b|$)/i, '');
+      const clinicalBodyLen = newClinicalBody.trim().length;
+
+      // Extrai doses, medidas e marcos clínicos da 2ª metade da transcrição para detectar quando a IA "parou de ler no meio"
+      const secondHalfTranscript = verbatimTranscript.slice(Math.floor(verbatimTranscript.length * 0.48));
+      const extractClinicalFacts = (str) => {
+        const matches = String(str || '').match(/\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|g\b|ml|gotas?|gts?|cp|comp|c[áa]ps|ui|mmhg|bpm|kg|cm|%|dias?|semanas?|meses|horas?)|\b\d{2,3}\s*(?:por|x|\/)\s*\d{2,3}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/gi) || [];
+        return [...new Set(matches.map(m => m.toLowerCase().replace(/\s+/g, ' ').trim()))];
       };
-      try {
-        const expandRes = await callGeminiWithFallbackAndRetry(expandBody, apiKey);
-        const expandRaw = expandRes.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const expandParsed = parseGeminiEvolutionResponse(expandRaw);
-        if (expandParsed.evolucao_completa && expandParsed.evolucao_completa.length > finalEvolution.length) {
-          finalEvolution = expandParsed.evolucao_completa;
-          totalTokensUsed += expandRes.responseJson?.usageMetadata?.totalTokenCount || 0;
+      const secondHalfFacts = extractClinicalFacts(secondHalfTranscript);
+      const evoLowerCompact = finalEvolution.toLowerCase().replace(/\s+/g, ' ');
+      const missingSecondHalfFacts = secondHalfFacts.filter(fact => {
+        const digitsOnly = fact.replace(/[^0-9.,\/]/g, '');
+        return !evoLowerCompact.includes(fact) && (!digitsOnly || digitsOnly.length < 2 || !evoLowerCompact.includes(digitsOnly));
+      });
+      const secondHalfCoverage = secondHalfFacts.length > 0
+        ? (secondHalfFacts.length - missingSecondHalfFacts.length) / secondHalfFacts.length
+        : 1;
+
+      const usedWeakerModel = /lite|gemma/i.test(String(modelUsed || ''));
+      const hitMaxTokens = stage2FinishReason === 'MAX_TOKENS';
+      const tooShortForTranscript = clinicalBodyLen < Math.min(3400, verbatimTranscript.length * 0.36);
+      const liteShortenedLongConsult = usedWeakerModel && verbatimTranscript.length >= 2200 && clinicalBodyLen < Math.min(4200, verbatimTranscript.length * 0.45);
+      const missedSecondHalfOfConsult = secondHalfFacts.length >= 4 && secondHalfCoverage < 0.45;
+
+      if (hitMaxTokens || tooShortForTranscript || liteShortenedLongConsult || missedSecondHalfOfConsult) {
+        if (onProgressMilestone) {
+          onProgressMilestone(82, '🩺 Auditando 100% da transcrição (início, meio e fim) para não omitir nada...');
         }
-      } catch (_) {}
+        const missingFactsHint = missingSecondHalfFacts.length > 0
+          ? `\nATENÇÃO ESPECIAL — Estes valores/doses/datas da 2ª metade da transcrição NÃO apareceram no rascunho (verifique se são clínicos e inclua TODOS que forem relevantes): ${missingSecondHalfFacts.slice(0, 15).join(' | ')}.`
+          : '';
+        const expandBody = {
+          systemInstruction: medicalSystemInstruction,
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ATENDIMENTO ===\n${formatAnchoredTranscriptForPrompt(verbatimTranscript)}` },
+              { text: `=== RASCUNHO ATUAL (INCOMPLETO / OMITIU TRECHOS — COMPLETE 100%!) ===\n${finalEvolution}` },
+              {
+                text: `AUDITORIA OBRIGATÓRIA DE COMPLETUDE: Compare o rascunho acima parágrafo por parágrafo com TODOS os trechos da transcrição literal completa (INÍCIO, MEIO e PARTE FINAL). O rascunho omitiu ou resumiu partes importantes do atendimento.${missingFactsHint}\nReescreva a "evolucao_completa" mantendo rigorosamente a mesma máscara clínica e o mesmo cabeçalho "#", garantindo que 100% das queixas, sintomas negados, história, exame físico avaliado, exames citados, doses/posologias exatas e TODAS as orientações/condutas do início ao fim da consulta constem de forma integral em terminologia médica técnica formal, sem resumir nada e sem inventar dados.\nResponda em JSON válido com a chave "evolucao_completa".`
+              }
+            ]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 65536,
+            responseMimeType: 'application/json'
+          }
+        };
+        try {
+          const expandRes = await callGeminiWithFallbackAndRetry(expandBody, apiKey, (statusMsg) => {
+            if (onProgressMilestone) {
+              onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
+            }
+          }, { thinkingBudget: 1024 });
+          const expandRaw = expandRes.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const expandParsed = parseGeminiEvolutionResponse(expandRaw);
+          if (expandParsed.evolucao_completa && expandParsed.evolucao_completa.length > finalEvolution.length) {
+            finalEvolution = expandParsed.evolucao_completa;
+            totalTokensUsed += expandRes.responseJson?.usageMetadata?.totalTokenCount || 0;
+            if (expandRes.modelUsed) {
+              lastModelUsed = (expandRes.keysTotal > 1 && expandRes.keyIndex)
+                ? `${expandRes.modelUsed} [Chave ${expandRes.keyIndex}/${expandRes.keysTotal}]`
+                : expandRes.modelUsed;
+            }
+          }
+        } catch (_) {}
+      }
     }
 
     // Se não houve exames complementares novos (e não é Pré-Natal com exames anteriores), garante que não fique um bloco "EXAMES COMPLEMENTARES\n-" vazio
@@ -5798,10 +5862,17 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
   async function callGeminiWithFallbackAndRetry(requestBody, apiKey, onStatusUpdate, options = {}) {
     let lastError = null;
     let allFailedByDailyQuota = false;
-    const keysToTry = getSavedApiKeysList(apiKey);
+    // Se a requisição contém fileData.fileUri (upload >19MB na File API do Google), o URI pertence exclusivamente à chave que fez o upload.
+    // Em todas as demais requisições (texto, Whisper, inlineData <19MB), rotaciona livremente por TODAS as chaves salvas!
+    const hasBoundFileUri = Array.isArray(requestBody?.contents) && requestBody.contents.some(c =>
+      Array.isArray(c?.parts) && c.parts.some(p => p && p.fileData && p.fileData.fileUri)
+    );
+    const allSavedKeys = getSavedApiKeysList(apiKey);
+    const keysToTry = (hasBoundFileUri && apiKey) ? [apiKey] : allSavedKeys;
     const maxTransientRounds = options.maxRounds || 2;
     const callStartedAt = Date.now();
     const overallDeadlineMs = options.overallTimeoutMs || 150000; // Teto global de 2m30s (evita ficar travado em 94% por 5+ min!)
+    const invalidKeyIndices = new Set();
 
     for (let round = 1; round <= maxTransientRounds; round++) {
       if (Date.now() - callStartedAt > overallDeadlineMs) {
@@ -5810,19 +5881,63 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       let sawTransientFailure = false;
       allFailedByDailyQuota = false;
 
-      for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
-        if (Date.now() - callStartedAt > overallDeadlineMs) break;
-        const currentKey = keysToTry[kIdx];
-        const keyTag = keysToTry.length > 1 ? ` [Chave ${kIdx + 1}/${keysToTry.length}]` : '';
-        let modelsToTry = [...(await getActiveGeminiModels(currentKey))];
-        const cooldownNow = Date.now();
-        const notCooling = modelsToTry.filter(m => !(modelCooldownUntil[currentKey.slice(-8) + '|' + m] > cooldownNow));
-        if (notCooling.length > 0) modelsToTry = notCooling;
+      // Descobre os modelos ativos em TODAS as chaves salvas em paralelo e monta uma fila unificada por QUALIDADE DE MODELO + BALANCEAMENTO DE CHAVES:
+      // 1) Tier 0: Modelo preferido escolhido manualmente pelo médico — tenta em TODAS as chaves antes de trocar de modelo!
+      // 2) Tier 1: Todos os modelos Full clínicos (Hydrogen, 3.5 Flash, 2.5 Flash, 3 Flash, 3.8/3.6 Flash) em TODAS as chaves (sempre escolhendo a chave com MENOS uso hoje para balancear carga e evitar 429/RPM)!
+      // 3) Tier 2: Modelos Flash-Lite APENAS como último recurso, depois que TODAS as chaves esgotaram/falharam nos modelos Full!
+      const perKeyModels = await Promise.all(
+        keysToTry.map((k, idx) => invalidKeyIndices.has(idx) ? Promise.resolve([]) : getActiveGeminiModels(k))
+      );
+      const preferredModel = (localStorage.getItem('ubs_preferred_model') || 'auto').replace(/^models\//, '');
+      const quotaMap = loadTodayPerKeyQuotaMap();
+      const cooldownNow = Date.now();
 
-      for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+      const attemptPlan = [];
+      for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
+        if (invalidKeyIndices.has(kIdx)) continue;
+        const currentKey = keysToTry[kIdx];
+        const kHash = getKeyShortHash(currentKey);
+        const keyQuota = quotaMap[kHash] || { totalRequests: 0, byModel: {} };
+        const modelsForKey = perKeyModels[kIdx] || [];
+        for (const model of modelsForKey) {
+          const normM = normalizeModelForQuota(model);
+          const isPref = preferredModel && preferredModel !== 'auto' && model === preferredModel;
+          const isLite = model.includes('lite');
+          const tier = isPref ? 0 : (isLite ? 2 : 1);
+          const isCooling = Boolean(modelCooldownUntil[currentKey.slice(-8) + '|' + model] > cooldownNow);
+          const usedOnModelToday = keyQuota.byModel?.[normM]?.requests || 0;
+          const totalKeyReqToday = keyQuota.totalRequests || 0;
+          attemptPlan.push({
+            kIdx,
+            currentKey,
+            keyTag: keysToTry.length > 1 ? ` [Chave ${kIdx + 1}/${keysToTry.length}]` : '',
+            model,
+            tier,
+            modelScore: scoreGeminiModelPriority(model),
+            isCooling,
+            usedOnModelToday,
+            totalKeyReqToday
+          });
+        }
+      }
+
+      attemptPlan.sort((a, b) => {
+        if (a.isCooling !== b.isCooling) return a.isCooling ? 1 : -1;
+        if (a.tier !== b.tier) return a.tier - b.tier;
+        if (b.modelScore !== a.modelScore) return b.modelScore - a.modelScore;
+        if (a.usedOnModelToday !== b.usedOnModelToday) return a.usedOnModelToday - b.usedOnModelToday;
+        if (a.totalKeyReqToday !== b.totalKeyReqToday) return a.totalKeyReqToday - b.totalKeyReqToday;
+        return a.kIdx - b.kIdx;
+      });
+
+      for (let pIdx = 0; pIdx < attemptPlan.length; pIdx++) {
         if (Date.now() - callStartedAt > overallDeadlineMs) break;
-        const model = modelsToTry[mIdx];
-        const maxAttempts = (keysToTry.length > 1 || mIdx < modelsToTry.length - 1) ? 1 : 2;
+        const planItem = attemptPlan[pIdx];
+        const { kIdx, currentKey, keyTag, model } = planItem;
+        if (invalidKeyIndices.has(kIdx)) continue;
+
+        const isLastInPlan = (pIdx === attemptPlan.length - 1);
+        const maxAttempts = isLastInPlan ? 2 : 1;
         let disableThinkingForThisModel = false;
         let fallbackMaxTokens = null;
 
@@ -5842,7 +5957,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                   recordKeyModelUsage(currentKey, model, liveResult.responseJson?.usageMetadata?.totalTokenCount || 0);
                   updateTokenMonitorUI(model);
                   renderApiKeysQuotaDashboard();
-                  return liveResult;
+                  return { ...liveResult, keyIndex: kIdx + 1, keysTotal: keysToTry.length };
                 }
               } catch (wsErr) {
                 console.warn(`Tentativa Live API via WebSocket com ${model} falhou, tentando fallback:`, wsErr);
@@ -5859,8 +5974,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                 maxOutputTokens: Math.min(requestBody.generationConfig?.maxOutputTokens || 65536, maxSupported)
               }
             };
-            if (!options.disableThinking && !disableThinkingForThisModel && !model.includes('lite') && !model.includes('live') && !model.includes('transcribe') && !model.includes('gemma') && (model.startsWith('gemini-2.5') || model.startsWith('gemini-3')) && !bodyForModel.generationConfig.thinkingConfig) {
-              bodyForModel.generationConfig.thinkingConfig = { thinkingBudget: 512 };
+            if (!options.disableThinking && !disableThinkingForThisModel && !model.includes('lite') && !model.includes('live') && !model.includes('transcribe') && !model.includes('gemma') && (model.startsWith('gemini-2.5') || model.startsWith('gemini-3') || model.includes('hydrogen')) && !bodyForModel.generationConfig.thinkingConfig) {
+              bodyForModel.generationConfig.thinkingConfig = { thinkingBudget: options.thinkingBudget || 512 };
             }
 
             const abortCtrl = new AbortController();
@@ -5889,7 +6004,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               updateTokenMonitorUI(model);
               renderApiKeysQuotaDashboard();
               allFailedByDailyQuota = false;
-              return { responseJson, modelUsed: model };
+              return { responseJson, modelUsed: model, keyIndex: kIdx + 1, keysTotal: keysToTry.length };
             }
 
             const errData = await res.json().catch(() => ({}));
@@ -5905,14 +6020,16 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                   updateTokenMonitorUI(model);
                   renderApiKeysQuotaDashboard();
                   allFailedByDailyQuota = false;
-                  return liveResult;
+                  return { ...liveResult, keyIndex: kIdx + 1, keysTotal: keysToTry.length };
                 }
               } catch (_) {}
             }
 
             if (res.status === 400 && errMsg.toLowerCase().includes('api key')) {
               console.warn(`Chave API #${kIdx + 1} (${getKeyShortHash(currentKey)}) retornou erro de credencial no Google: ${errMsg}`);
-              if (kIdx === keysToTry.length - 1) {
+              invalidKeyIndices.add(kIdx);
+              const hasOtherValidKey = keysToTry.some((_, idx) => !invalidKeyIndices.has(idx));
+              if (!hasOtherValidKey) {
                 const elDaily = document.getElementById('dailyTokenCounter');
                 if (elDaily) {
                   elDaily.textContent = `🔴 Chave API inválida`;
@@ -5920,8 +6037,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                 }
                 throw new Error('Credencial de API inválida. Clique em "Credencial API" no topo para verificar.');
               }
-              showToast(`⚠️ Chave #${kIdx + 1} inválida no Google. Alternando para a Chave reserva #${kIdx + 2}...`);
-              mIdx = modelsToTry.length;
+              showToast(`⚠️ Chave #${kIdx + 1} inválida no Google. Alternando automaticamente para outra chave ativa...`);
               break;
             }
 
@@ -5947,8 +6063,13 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               const suggestedMatch = errMsg.match(/use\s+(?:models\/)?(gemini-[a-z0-9.-]+)/i);
               if (suggestedMatch && suggestedMatch[1]) {
                 const suggestedModel = suggestedMatch[1].replace(/\.$/, '').trim();
-                if (suggestedModel && !modelsToTry.includes(suggestedModel)) {
-                  modelsToTry.splice(mIdx + 1, 0, suggestedModel);
+                if (suggestedModel && !attemptPlan.some(p => p.kIdx === kIdx && p.model === suggestedModel)) {
+                  attemptPlan.splice(pIdx + 1, 0, {
+                    ...planItem,
+                    model: suggestedModel,
+                    modelScore: scoreGeminiModelPriority(suggestedModel),
+                    tier: suggestedModel.includes('lite') ? 2 : 1
+                  });
                   rememberWorkingModelForKey(suggestedModel, currentKey);
                 }
               }
@@ -5968,24 +6089,27 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                 break;
               }
 
-              // Se atingiu o limite diário deste modelo específico (ex: 20/dia no gemini-3.6-flash ou 3.8-flash),
-              // marca este modelo como esgotado hoje e pula IMEDIATAMENTE (0s de espera) para o próximo modelo da conta (ex: gemini-3.5-flash-lite com 500/dia)!
+              // Se atingiu o limite diário deste modelo específico nesta chave, marca como esgotado hoje
+              // e pula IMEDIATAMENTE (0s de espera) para a próxima chave com o mesmo modelo Full livre (ou próximo modelo Full)!
               if (isDailyQuota) {
                 markModelExhaustedForToday(model, currentKey);
                 updateTokenMonitorUI();
                 renderApiKeysQuotaDashboard();
                 allFailedByDailyQuota = true;
-                const nextModel = modelsToTry[mIdx + 1] || (keysToTry[kIdx + 1] ? 'próxima chave' : '');
-                if (elDaily && nextModel) {
-                  elDaily.textContent = `🔄 ${formatModelName(model)} esgotado hoje (429). Alternando para ${formatModelName(nextModel)}...`;
+                const nextPlan = attemptPlan.slice(pIdx + 1).find(p => !invalidKeyIndices.has(p.kIdx));
+                const nextLabel = nextPlan ? `${formatModelName(nextPlan.model)}${nextPlan.keyTag}` : '';
+                if (elDaily && nextLabel) {
+                  elDaily.textContent = `🔄 ${formatModelName(model)}${keyTag} esgotado (429). Alternando para ${nextLabel}...`;
                   elDaily.style.color = '#2563eb';
                 }
-                if (onStatusUpdate && nextModel) {
-                  onStatusUpdate(`⚠️ Cota diária do ${formatModelName(model)} esgotada (429). Alternando para ${formatModelName(nextModel)}...`);
+                if (onStatusUpdate && nextLabel) {
+                  onStatusUpdate(`⚠️ Cota diária do ${formatModelName(model)}${keyTag} esgotada (429). Alternando para ${nextLabel}...`);
                 }
-                showToast(`⚠️ ${formatModelName(model)} esgotou cota diária (429). Alternando para ${formatModelName(nextModel)} para não perder o atendimento.`);
+                if (nextLabel) {
+                  showToast(`🔄 ${formatModelName(model)}${keyTag} atingiu cota diária — alternando para ${nextLabel}.`);
+                }
                 lastError = new Error(`Limite (${res.status}): ${errMsg}`);
-                break; // Sai imediatamente deste modelo e vai para o próximo modelo com cota livre!
+                break;
               }
 
               allFailedByDailyQuota = false;
@@ -5998,13 +6122,13 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                   elDaily.textContent = `🟡 Servidor Google ocupado (alternando)...`;
                   elDaily.style.color = '#d97706';
                 } else {
-                  elDaily.textContent = `🟡 Aguardando limite por minuto...`;
+                  elDaily.textContent = `🟡 Limite por minuto${keyTag} (alternando)...`;
                   elDaily.style.color = '#d97706';
                 }
               }
               lastError = new Error(`Limite (${res.status}): ${errMsg}`);
-              // Se houver outros modelos na fila, tenta apenas 1 vez rápido antes de pular para outro modelo; se for o último da chave, aguarda rápido antes de tentar de novo
-              if (attempt < maxAttempts && mIdx === modelsToTry.length - 1) {
+              // Se houver outros pares (modelo/chave) no plano, pula imediatamente sem travar; só espera no último item
+              if (attempt < maxAttempts && isLastInPlan) {
                 const waitSec = res.status === 503 ? 3 : 4;
                 if (onStatusUpdate) onStatusUpdate(`⏳ Aguardando servidor (${waitSec}s)...`);
                 await sleep(waitSec * 1000);
@@ -6019,10 +6143,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           } catch (networkErr) {
             if (networkErr && networkErr.name === 'AbortError') {
               sawTransientFailure = true;
-              lastError = new Error(`Tempo limite excedido no modelo ${formatModelName(model)}, alternando automaticamente...`);
-              if (onStatusUpdate) onStatusUpdate(`⚡ Alternando modelo (${formatModelName(model)} demorou)...`);
-              // Não marca como esgotado hoje por timeout! Timeout é apenas lentidão temporária ou áudio longo.
-              break; // Pula imediatamente para o próximo modelo sem travar!
+              lastError = new Error(`Tempo limite excedido em ${formatModelName(model)}${keyTag}, alternando automaticamente...`);
+              if (onStatusUpdate) onStatusUpdate(`⚡ Alternando (${formatModelName(model)}${keyTag} demorou)...`);
+              break;
             }
             lastError = networkErr;
             if (networkErr.message && networkErr.message.includes('Credencial de API')) {
@@ -6035,7 +6158,6 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             }
           }
         }
-      }
       }
 
       if (!allFailedByDailyQuota && sawTransientFailure && round < maxTransientRounds) {
