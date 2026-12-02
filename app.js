@@ -2064,8 +2064,10 @@
     const barWrap = document.getElementById('liveProcessingBarWrap');
     const barFill = document.getElementById('liveProcessingBarFill');
     const spinner = document.getElementById('liveProcSpinner');
+    const btnCancelBanner = document.getElementById('btnCancelLiveProcessing');
 
     if (!progressObj) {
+      if (btnCancelBanner) btnCancelBanner.style.display = 'none';
       return;
     }
 
@@ -2080,6 +2082,7 @@
       banner.style.background = '#eef2ff';
       banner.style.color = '#3730a3';
       if (spinner) spinner.style.display = 'inline-block';
+      if (btnCancelBanner) btnCancelBanner.style.display = pct < 100 ? 'inline-flex' : 'none';
       if (pctBadge) {
         pctBadge.style.display = 'inline-block';
         pctBadge.style.background = '#4f46e5';
@@ -2140,6 +2143,110 @@
     }
   }
 
+  // --- CONTROLE DE CANCELAMENTO IMEDIATO DE TRANSCRIÇÃO / RETRANSCRIÇÃO ---
+  let activeProcessingConsultId = null;
+  let activeProcessingAbortController = null;
+  const cancelledConsultIds = new Set();
+
+  function createUserCancelledError() {
+    const err = new Error('Transcrição cancelada pelo médico.');
+    err.isUserCancelled = true;
+    return err;
+  }
+
+  function sleepWithSignal(ms, signal) {
+    if (!signal) return sleep(ms);
+    if (signal.aborted) return Promise.reject(createUserCancelledError());
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        clearTimeout(tId);
+        reject(createUserCancelledError());
+      };
+      const tId = setTimeout(() => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  function restoreConsultationAfterCancel(consult) {
+    if (!consult) return 'stopped';
+    const snap = consult._preReprocessSnapshot || null;
+    const prevEvo = String((snap && snap.evolutionText) || consult.evolutionText || '').trim();
+    consult.forceCloudAudioTranscription = false;
+    delete consult._preReprocessSnapshot;
+    if (prevEvo.length >= 20) {
+      consult.status = 'done';
+      consult.evolutionText = prevEvo;
+      if (snap && snap.rawTranscript) {
+        consult.rawTranscript = snap.rawTranscript;
+      }
+      if (snap && snap.previousEvolutionText !== undefined) {
+        consult.previousEvolutionText = snap.previousEvolutionText;
+      }
+      consult.errorMessage = '';
+      consult.updatedAt = Date.now();
+      return 'restored';
+    }
+    consult.status = 'error';
+    consult.errorMessage = 'Transcrição cancelada pelo médico. O áudio permanece salvo — clique em "Processar Agora" quando quiser tentar novamente.';
+    consult.updatedAt = Date.now();
+    return 'stopped';
+  }
+
+  async function cancelConsultationProcessing(targetConsultId = null) {
+    const consultId = targetConsultId || activeProcessingConsultId || state.activeConsultationId;
+    if (!consultId) return;
+
+    const banner = document.getElementById('liveProcessingBanner');
+    const bannerText = document.getElementById('liveProcessingText');
+    const btnCancelBanner = document.getElementById('btnCancelLiveProcessing');
+
+    cancelledConsultIds.add(consultId);
+
+    // 1. Se este atendimento é o que está rodando AGORA na fila: aborta HTTP + encerra Whisper imediatamente!
+    if (activeProcessingConsultId === consultId) {
+      if (bannerText) {
+        bannerText.textContent = '🛑 Cancelando transcrição em andamento...';
+      }
+      if (btnCancelBanner) {
+        btnCancelBanner.style.display = 'none';
+      }
+      if (activeProcessingAbortController) {
+        try { activeProcessingAbortController.abort(); } catch (_) {}
+      }
+      // Se o Whisper Local estiver rodando neste momento, encerra o worker imediatamente para liberar CPU/GPU!
+      if (whisperWorkerInstance && whisperPendingRequests.size > 0) {
+        try { whisperWorkerInstance.terminate(); } catch (_) {}
+        whisperWorkerInstance = null;
+        whisperPendingRequests.forEach(({ reject }) => reject(createUserCancelledError()));
+        whisperPendingRequests.clear();
+      }
+      return;
+    }
+
+    // 2. Se estava apenas aguardando na fila ('queued') ou preso em 'uploading' sem fila ativa: restaura imediatamente!
+    const c = await window.ScribeDB.getConsultation(consultId);
+    if (!c || (c.status !== 'queued' && c.status !== 'uploading')) {
+      cancelledConsultIds.delete(consultId);
+      return;
+    }
+    const mode = restoreConsultationAfterCancel(c);
+    await window.ScribeDB.saveConsultation(c);
+    cancelledConsultIds.delete(consultId);
+    if (!state.queueRunning && banner) {
+      banner.style.display = 'none';
+    }
+    await refreshQueueSidebar();
+    if (state.activeConsultationId === c.id) {
+      await renderActiveConsultationView(c);
+    }
+    showToast(mode === 'restored'
+      ? `🛑 Retranscrição de "${c.patientLabel}" cancelada — evolução anterior mantida intacta!`
+      : `🛑 Transcrição de "${c.patientLabel}" cancelada — áudio permanece salvo!`);
+  }
+
   // --- FILA ASSÍNCRONA EM SEGUNDO PLANO ---
   async function processQueueInBackground() {
     if (state.queueRunning) return;
@@ -2158,6 +2265,7 @@
     const barWrap = document.getElementById('liveProcessingBarWrap');
     const barFill = document.getElementById('liveProcessingBarFill');
     const spinner = document.getElementById('liveProcSpinner');
+    const btnCancelBanner = document.getElementById('btnCancelLiveProcessing');
     let elapsedSec = 0;
     let procInterval = null;
 
@@ -2167,6 +2275,20 @@
         const queuedItems = [...all].reverse().filter(c => c.status === 'queued');
         const nextItem = queuedItems[0];
         if (!nextItem) break;
+
+        if (cancelledConsultIds.has(nextItem.id)) {
+          cancelledConsultIds.delete(nextItem.id);
+          restoreConsultationAfterCancel(nextItem);
+          await window.ScribeDB.saveConsultation(nextItem);
+          await refreshQueueSidebar();
+          if (state.activeConsultationId === nextItem.id) {
+            await renderActiveConsultationView(nextItem);
+          }
+          continue;
+        }
+
+        activeProcessingConsultId = nextItem.id;
+        activeProcessingAbortController = new AbortController();
 
         nextItem.status = 'uploading';
         nextItem.errorMessage = '';
@@ -2218,6 +2340,7 @@
 
         try {
           const result = await processSingleConsultationWithGemini(nextItem, apiKey, (milestonePct, customStage, modelInfo) => {
+            if (cancelledConsultIds.has(nextItem.id) || activeProcessingAbortController?.signal?.aborted) return;
             const prevPct = state.activeProcessingProgress?.percent || 0;
             const currentPct = (milestonePct !== null && milestonePct !== undefined)
               ? Math.max(prevPct, milestonePct)
@@ -2235,8 +2358,11 @@
               extraQueueCount,
               modelStatus: modelInfo !== undefined ? modelInfo : (state.activeProcessingProgress?.modelStatus || '')
             });
-          });
+          }, activeProcessingAbortController.signal);
           if (procInterval) clearInterval(procInterval);
+          if (cancelledConsultIds.has(nextItem.id) || activeProcessingAbortController?.signal?.aborted) {
+            throw createUserCancelledError();
+          }
 
           updateLiveProcessingUI({
             consultId: nextItem.id,
@@ -2249,6 +2375,7 @@
           });
 
           nextItem.status = 'done';
+          delete nextItem._preReprocessSnapshot;
           // REDE DE SEGURANÇA: guarda a versão anterior da evolução (últimas 3) antes de sobrescrever,
           // para o médico poder restaurar com 1 clique caso algo saia errado.
           try {
@@ -2290,6 +2417,7 @@
             banner.style.background = '#dcfce7';
             banner.style.color = '#166534';
             if (spinner) spinner.style.display = 'none';
+            if (btnCancelBanner) btnCancelBanner.style.display = 'none';
             if (pctBadge) {
               pctBadge.style.background = '#166534';
               pctBadge.textContent = '100%';
@@ -2308,41 +2436,56 @@
           }
         } catch (err) {
           if (procInterval) clearInterval(procInterval);
-          console.error('Erro ao processar consulta na fila:', err);
-          nextItem.status = 'error';
-          nextItem.errorMessage = err.message || 'Falha na conexão ou limite da API';
-          nextItem.updatedAt = Date.now();
-          await window.ScribeDB.saveConsultation(nextItem);
-          if (banner && bannerText) {
-            banner.style.background = '#fee2e2';
-            banner.style.color = '#991b1b';
-            if (spinner) spinner.style.display = 'none';
-            if (pctBadge) {
-              pctBadge.style.background = '#dc2626';
-              pctBadge.textContent = 'Pausa';
-            }
-            if (barWrap) barWrap.style.display = 'none';
-            bannerText.innerHTML = `⚠️ Pausa no envio de "<strong>${escapeHtml(nextItem.patientLabel)}</strong>": ${escapeHtml(nextItem.errorMessage)} <button type="button" id="btnBannerRetryNow" style="margin-left:10px;padding:3px 10px;border-radius:6px;border:1px solid #991b1b;background:#fff;color:#991b1b;font-weight:700;cursor:pointer;">Reenviar Agora</button>`;
-            document.getElementById('btnBannerRetryNow')?.addEventListener('click', async () => {
-              nextItem.status = 'queued';
-              nextItem.errorMessage = '';
-              // Preserva a transcrição já concluída da Etapa 1 (Whisper ou Gemini) para não re-transcrever 40 min de áudio à toa em erro temporário da Etapa 2!
-              const hasFreshStage1Transcript = Boolean(
-                nextItem.rawTranscript
-                && nextItem.rawTranscript.trim().length >= 30
-                && nextItem.rawTranscript.trim() !== String(nextItem.previousRawTranscript || '').trim()
-              );
-              if (nextItem.chunkCount > 0 && !hasFreshStage1Transcript) {
-                if (nextItem.previousRawTranscript && nextItem.previousRawTranscript.length >= 50) {
-                  nextItem.previousEvolutionText = '';
-                }
-                nextItem.rawTranscript = nextItem.previousRawTranscript || '';
+          if (btnCancelBanner) btnCancelBanner.style.display = 'none';
+
+          if (err?.isUserCancelled || cancelledConsultIds.has(nextItem.id) || activeProcessingAbortController?.signal?.aborted) {
+            const cancelMode = restoreConsultationAfterCancel(nextItem);
+            await window.ScribeDB.saveConsultation(nextItem);
+            if (banner) banner.style.display = 'none';
+            showToast(cancelMode === 'restored'
+              ? `🛑 Retranscrição de "${nextItem.patientLabel}" cancelada — evolução anterior mantida intacta!`
+              : `🛑 Transcrição de "${nextItem.patientLabel}" cancelada — áudio permanece salvo!`);
+          } else {
+            console.error('Erro ao processar consulta na fila:', err);
+            nextItem.status = 'error';
+            nextItem.errorMessage = err.message || 'Falha na conexão ou limite da API';
+            nextItem.updatedAt = Date.now();
+            await window.ScribeDB.saveConsultation(nextItem);
+            if (banner && bannerText) {
+              banner.style.background = '#fee2e2';
+              banner.style.color = '#991b1b';
+              if (spinner) spinner.style.display = 'none';
+              if (pctBadge) {
+                pctBadge.style.background = '#dc2626';
+                pctBadge.textContent = 'Pausa';
               }
-              await window.ScribeDB.saveConsultation(nextItem);
-              await refreshQueueSidebar();
-              processQueueInBackground();
-            });
+              if (barWrap) barWrap.style.display = 'none';
+              bannerText.innerHTML = `⚠️ Pausa no envio de "<strong>${escapeHtml(nextItem.patientLabel)}</strong>": ${escapeHtml(nextItem.errorMessage)} <button type="button" id="btnBannerRetryNow" style="margin-left:10px;padding:3px 10px;border-radius:6px;border:1px solid #991b1b;background:#fff;color:#991b1b;font-weight:700;cursor:pointer;">Reenviar Agora</button>`;
+              document.getElementById('btnBannerRetryNow')?.addEventListener('click', async () => {
+                nextItem.status = 'queued';
+                nextItem.errorMessage = '';
+                // Preserva a transcrição já concluída da Etapa 1 (Whisper ou Gemini) para não re-transcrever 40 min de áudio à toa em erro temporário da Etapa 2!
+                const hasFreshStage1Transcript = Boolean(
+                  nextItem.rawTranscript
+                  && nextItem.rawTranscript.trim().length >= 30
+                  && nextItem.rawTranscript.trim() !== String(nextItem.previousRawTranscript || '').trim()
+                );
+                if (nextItem.chunkCount > 0 && !hasFreshStage1Transcript) {
+                  if (nextItem.previousRawTranscript && nextItem.previousRawTranscript.length >= 50) {
+                    nextItem.previousEvolutionText = '';
+                  }
+                  nextItem.rawTranscript = nextItem.previousRawTranscript || '';
+                }
+                await window.ScribeDB.saveConsultation(nextItem);
+                await refreshQueueSidebar();
+                processQueueInBackground();
+              });
+            }
           }
+        } finally {
+          activeProcessingConsultId = null;
+          activeProcessingAbortController = null;
+          cancelledConsultIds.delete(nextItem.id);
         }
 
         state.activeProcessingProgress = null;
@@ -2354,6 +2497,9 @@
       }
     } finally {
       if (procInterval) clearInterval(procInterval);
+      if (btnCancelBanner) btnCancelBanner.style.display = 'none';
+      activeProcessingConsultId = null;
+      activeProcessingAbortController = null;
       state.activeProcessingProgress = null;
       state.queueRunning = false;
       updateDocumentTitle();
@@ -2467,7 +2613,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_84', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_85', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -2955,7 +3101,13 @@
   }
 
   // --- Envio Multimodal (Áudio + PDFs de Exames + Notas) para o Gemini ---
-  async function processSingleConsultationWithGemini(consultation, apiKey, onProgressMilestone) {
+  async function processSingleConsultationWithGemini(consultation, apiKey, onProgressMilestone, cancelSignal = null) {
+    const checkCancelled = () => {
+      if (cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+        throw createUserCancelledError();
+      }
+    };
+    checkCancelled();
     const tpl = state.templates[consultation.templateId] || window.DEFAULT_TEMPLATES.geral;
     const examFiles = await window.ScribeDB.getExamFilesForConsultation(consultation.id);
     const preExams = consultation.preTranscribedExamsText || '';
@@ -3102,6 +3254,9 @@
           : '';
         await runLocalWhisperStage1(autoNote);
       } catch (whisperErr) {
+        if (whisperErr?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+          throw createUserCancelledError();
+        }
         const shortWhisperReason = String(whisperErr?.message || 'indisponível').slice(0, 90);
         console.warn('Whisper Local falhou, fazendo fallback automático para Gemini (nuvem):', whisperErr);
         showToast(`⚠️ Whisper Local falhou (${shortWhisperReason}) — enviando automaticamente ao Gemini...`);
@@ -3111,6 +3266,7 @@
       }
     }
 
+    checkCancelled();
     if (!verbatimTranscript && hasAudioAttached && window.buildVerbatimAudioTranscriptionPrompt) {
       await ensureGeminiAudioPartsPrepared();
       if (audioParts.length > 0) {
@@ -3149,7 +3305,7 @@
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { allowLiveFallback: true, maxRounds: 1, disableThinking: true });
+          }, { allowLiveFallback: true, maxRounds: 1, disableThinking: true, signal: cancelSignal });
           const stage1Text = (stage1Res.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
           totalTokensUsed += stage1Res.responseJson?.usageMetadata?.totalTokenCount || 0;
           lastModelUsed = stage1Res.modelUsed || lastModelUsed;
@@ -3167,6 +3323,9 @@
             await window.ScribeDB.saveConsultation(consultation);
           }
         } catch (stage1Err) {
+          if (stage1Err?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+            throw createUserCancelledError();
+          }
           console.warn('Etapa 1 (Gemini) falhou:', stage1Err);
           const errStr = String(stage1Err?.message || '');
           if (/503|429|high\s+demand|overloaded|quota|limite|timeout|rede|network/i.test(errStr)) {
@@ -3316,6 +3475,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       );
     }
 
+    checkCancelled();
     const stage2ThinkingBudget = (hasPreTranscribedDialogue && verbatimTranscript.length >= 2500) ? 1024 : 512;
     const stage2Res = await callGeminiWithFallbackAndRetry(requestBody, apiKey, (statusMsg) => {
       if (onProgressMilestone) {
@@ -3323,7 +3483,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
     }, {
       allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0),
-      thinkingBudget: stage2ThinkingBudget
+      thinkingBudget: stage2ThinkingBudget,
+      signal: cancelSignal
     });
     const { responseJson, modelUsed, keyIndex: stage2KeyIndex, keysTotal: stage2KeysTotal } = stage2Res;
     const stage2FinishReason = responseJson?.candidates?.[0]?.finishReason || '';
@@ -3382,7 +3543,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         }
       };
       try {
-        const rescueRes = await callGeminiWithFallbackAndRetry(rescueBody, apiKey, null, { allowGemmaFallback: true });
+        const rescueRes = await callGeminiWithFallbackAndRetry(rescueBody, apiKey, null, { allowGemmaFallback: true, signal: cancelSignal });
         const rescueRaw = rescueRes.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
         const rescueParsed = parseGeminiEvolutionResponse(rescueRaw);
         if (rescueParsed.evolucao_completa) {
@@ -3466,7 +3627,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { thinkingBudget: 1024 });
+          }, { thinkingBudget: 1024, signal: cancelSignal });
           const expandRaw = expandRes.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
           if (expandParsed.evolucao_completa && expandParsed.evolucao_completa.length > finalEvolution.length) {
@@ -5873,8 +6034,15 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const callStartedAt = Date.now();
     const overallDeadlineMs = options.overallTimeoutMs || 150000; // Teto global de 2m30s (evita ficar travado em 94% por 5+ min!)
     const invalidKeyIndices = new Set();
+    const cancelSignal = options.signal || null;
+    const assertNotCancelled = () => {
+      if (cancelSignal && cancelSignal.aborted) {
+        throw createUserCancelledError();
+      }
+    };
 
     for (let round = 1; round <= maxTransientRounds; round++) {
+      assertNotCancelled();
       if (Date.now() - callStartedAt > overallDeadlineMs) {
         throw lastError || new Error('Tempo limite global atingido (servidor do Google demorou demais). Clique em "Atualizar" para tentar novamente.');
       }
@@ -5931,6 +6099,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       });
 
       for (let pIdx = 0; pIdx < attemptPlan.length; pIdx++) {
+        assertNotCancelled();
         if (Date.now() - callStartedAt > overallDeadlineMs) break;
         const planItem = attemptPlan[pIdx];
         const { kIdx, currentKey, keyTag, model } = planItem;
@@ -5942,6 +6111,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         let fallbackMaxTokens = null;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          assertNotCancelled();
           try {
             if (onStatusUpdate) {
               onStatusUpdate(attempt > 1 ? `⏳ Tentativa ${attempt} (${formatModelName(model)})${keyTag}...` : `⚡ Estruturando (${formatModelName(model)})${keyTag}...`);
@@ -5979,6 +6149,11 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             }
 
             const abortCtrl = new AbortController();
+            const onExternalAbort = () => abortCtrl.abort();
+            if (cancelSignal) {
+              if (cancelSignal.aborted) throw createUserCancelledError();
+              cancelSignal.addEventListener('abort', onExternalAbort, { once: true });
+            }
             const serializedBody = JSON.stringify(bodyForModel);
             // Timeout enxuto por tentativa (55s p/ texto/áudio curto, 110s p/ áudio >3.5MB) respeitando sempre o teto global
             const remainingBudgetMs = Math.max(15000, overallDeadlineMs - (Date.now() - callStartedAt));
@@ -5995,6 +6170,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               });
             } finally {
               clearTimeout(fetchTimeoutId);
+              if (cancelSignal) cancelSignal.removeEventListener('abort', onExternalAbort);
             }
 
             if (res.ok) {
@@ -6131,7 +6307,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               if (attempt < maxAttempts && isLastInPlan) {
                 const waitSec = res.status === 503 ? 3 : 4;
                 if (onStatusUpdate) onStatusUpdate(`⏳ Aguardando servidor (${waitSec}s)...`);
-                await sleep(waitSec * 1000);
+                await sleepWithSignal(waitSec * 1000, cancelSignal);
                 continue;
               }
               break;
@@ -6141,6 +6317,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             lastError = new Error(errMsg);
             break;
           } catch (networkErr) {
+            if (networkErr?.isUserCancelled || (cancelSignal && cancelSignal.aborted)) {
+              throw createUserCancelledError();
+            }
             if (networkErr && networkErr.name === 'AbortError') {
               sawTransientFailure = true;
               lastError = new Error(`Tempo limite excedido em ${formatModelName(model)}${keyTag}, alternando automaticamente...`);
@@ -6154,23 +6333,25 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             sawTransientFailure = true;
             if (attempt < maxAttempts) {
               if (onStatusUpdate) onStatusUpdate(`🌐 Reconectando em 3s...`);
-              await sleep(3000);
+              await sleepWithSignal(3000, cancelSignal);
             }
           }
         }
       }
 
+      assertNotCancelled();
       if (!allFailedByDailyQuota && sawTransientFailure && round < maxTransientRounds) {
         const roundWaitSec = round * 4;
         if (onStatusUpdate) {
           onStatusUpdate(`⏳ Servidor Google instável (503). Nova tentativa automática (${round + 1}/${maxTransientRounds}) em ${roundWaitSec}s...`);
         }
-        await sleep(roundWaitSec * 1000);
+        await sleepWithSignal(roundWaitSec * 1000, cancelSignal);
         continue;
       }
       break;
     }
 
+    assertNotCancelled();
     // FALLBACK DE EMERGÊNCIA (se todos os modelos REST Flash falharem por 503 ou cota):
     // 1) Para transcrição de áudio (Etapa 1), tenta os modelos Live API (cota Ilimitada) via WebSocket
     if (options.allowLiveFallback) {
@@ -7361,10 +7542,19 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           </div>
         </div>
         <div class="h-card-right">
+          ${showProgressBar ? `<button type="button" class="btn-cancel-queue-card" data-cancel-id="${item.id}" style="padding: 4px 9px; border-radius: 6px; border: 1px solid #dc2626; background: #fee2e2; color: #991b1b; font-weight: 800; font-size: 11.5px; cursor: pointer; margin-right: 6px;" title="Cancelar transcrição ou retranscrição">✖ Cancelar</button>` : ''}
           <span class="h-time">${timeStr}</span>
           <span style="color:#94a3b8;font-size:18px;font-weight:700;">›</span>
         </div>
       `;
+
+      const cancelCardBtn = card.querySelector('.btn-cancel-queue-card');
+      if (cancelCardBtn) {
+        cancelCardBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          cancelConsultationProcessing(item.id);
+        });
+      }
 
       card.addEventListener('click', () => {
         selectConsultationToView(item.id);
@@ -9545,6 +9735,11 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           const prevBackups = Array.isArray(c.evolutionBackups) ? c.evolutionBackups : [];
           c.evolutionBackups = [{ at: Date.now(), text: c.evolutionText }, ...prevBackups].slice(0, 3);
         }
+        c._preReprocessSnapshot = {
+          rawTranscript: c.rawTranscript || '',
+          evolutionText: c.evolutionText || '',
+          previousEvolutionText: c.previousEvolutionText || ''
+        };
         c.status = 'queued';
         c.errorMessage = '';
         if (hasAnyAudioSource) {
@@ -9568,6 +9763,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     document.getElementById('btnReprocessWithNewTemplate')?.addEventListener('click', triggerReprocessCurrent);
     document.getElementById('btnReprocessConsultation')?.addEventListener('click', triggerReprocessCurrent);
+    document.getElementById('btnCancelLiveProcessing')?.addEventListener('click', () => {
+      cancelConsultationProcessing(activeProcessingConsultId || state.activeProcessingProgress?.consultId || state.activeConsultationId);
+    });
+    document.getElementById('btnCancelModalProcessing')?.addEventListener('click', () => {
+      cancelConsultationProcessing(state.activeConsultationId || activeProcessingConsultId);
+    });
 
     // Botão 1-clique: "Não gostou da transcrição do Whisper? Subir o áudio gravado direto para o Gemini"
     document.getElementById('btnRetranscribeWithGemini')?.addEventListener('click', async () => {
@@ -9595,6 +9796,11 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         const prevBackups = Array.isArray(c.evolutionBackups) ? c.evolutionBackups : [];
         c.evolutionBackups = [{ at: Date.now(), text: c.evolutionText }, ...prevBackups].slice(0, 3);
       }
+      c._preReprocessSnapshot = {
+        rawTranscript: c.rawTranscript || '',
+        evolutionText: c.evolutionText || '',
+        previousEvolutionText: c.previousEvolutionText || ''
+      };
       c.forceCloudAudioTranscription = true;
       c.status = 'queued';
       c.errorMessage = '';
