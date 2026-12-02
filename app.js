@@ -2450,7 +2450,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261128_80', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_81', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -2491,17 +2491,51 @@
     }
   }
 
-  function scheduleWhisperIdleUnload(delayMs = 120000) {
+  // Mantém o Whisper aquecido na RAM durante todo o plantão (25 min de inatividade sem gravar nem transcrever)
+  // para que NUNCA precise recarregar o modelo entre um paciente e outro!
+  function scheduleWhisperIdleUnload(delayMs = 25 * 60 * 1000) {
     clearWhisperIdleUnloadTimer();
     whisperIdleUnloadTimer = setTimeout(async () => {
       whisperIdleUnloadTimer = null;
       if (!whisperWorkerInstance) return;
-      if (whisperPendingRequests.size > 0 || state.queueRunning) {
-        scheduleWhisperIdleUnload(60000);
+      if (whisperPendingRequests.size > 0 || state.queueRunning || state.isRecording) {
+        scheduleWhisperIdleUnload(10 * 60 * 1000);
         return;
       }
       await unloadWhisperWorker();
     }, delayMs);
+  }
+
+  async function requestPersistentWhisperStorage() {
+    try {
+      if (navigator.storage && typeof navigator.storage.persist === 'function') {
+        await navigator.storage.persist();
+      }
+    } catch (_) {}
+  }
+
+  async function getLocalWhisperCacheSummary() {
+    try {
+      if (typeof caches === 'undefined') return { onnxCount: 0, totalMB: 0 };
+      const cache = await caches.open('transformers-cache');
+      const keys = await cache.keys();
+      let onnxCount = 0;
+      let totalBytes = 0;
+      for (const req of keys) {
+        const u = String(req?.url || '');
+        if (/whisper/i.test(u) && /\.onnx/i.test(u)) {
+          onnxCount++;
+          try {
+            const resp = await cache.match(req);
+            const cl = Number(resp?.headers?.get('content-length') || 0);
+            totalBytes += cl;
+          } catch (_) {}
+        }
+      }
+      return { onnxCount, totalMB: Math.round(totalBytes / 1048576) };
+    } catch (_) {
+      return { onnxCount: 0, totalMB: 0 };
+    }
   }
 
   function sendWhisperWorkerRequest(payload, transferables = [], onProgress = null, timeoutMs = 45000) {
@@ -2594,6 +2628,14 @@
           badge.textContent = `⚠️ PC sem GPU forte — Recomendado: ☁️ Gemini (nuvem)`;
         }
       }
+      const statusTextEl = document.getElementById('whisperConfigStatusText');
+      if (statusTextEl && !document.getElementById('btnPreloadWhisper')?.disabled) {
+        const cacheInfo = await getLocalWhisperCacheSummary();
+        if (cacheInfo.onnxCount >= 2) {
+          const mbText = cacheInfo.totalMB > 0 ? ` (~${cacheInfo.totalMB} MB)` : '';
+          statusTextEl.innerHTML = `💾 <strong>Cache local salvo neste navegador${mbText}!</strong> O Whisper já fica pronto em memória durante o plantão (sem baixar novamente). Se não gostar da transcrição de algum paciente, use <strong>"☁️ Re-transcrever no Gemini"</strong>.`;
+        }
+      }
       updateWhisperModeUI();
     } catch (_) {
       whisperCachedCaps = { hasWebGpu: false, hasF16: false, isStrongGpu: false, ramGB: 0, cores: 0 };
@@ -2660,12 +2702,16 @@
     if (progFill) progFill.style.width = '5%';
 
     try {
+      await requestPersistentWhisperStorage();
       const res = await sendWhisperWorkerRequest({ type: 'preload', profile }, [], (ev) => {
         if (whisperDownloadCancelled) return;
         if (ev.type === 'download_progress') {
           const pct = Math.max(1, Math.min(99, ev.percent || 0));
           const mbInfo = ev.totalMB > 0 ? ` (${ev.loadedMB}/${ev.totalMB} MB)` : '';
-          if (progLabel) progLabel.textContent = `Baixando ${label} p/ cache do navegador${mbInfo}...`;
+          const verb = ev.fromCache
+            ? `⚡ Carregando ${label} do cache local (sem internet)${mbInfo}...`
+            : `⬇️ Baixando ${label} p/ cache do navegador (1ª vez)${mbInfo}...`;
+          if (progLabel) progLabel.textContent = verb;
           if (progPct) progPct.textContent = `${pct}%`;
           if (progFill) progFill.style.width = `${pct}%`;
         } else if (ev.type === 'status' && ev.message) {
@@ -2678,12 +2724,12 @@
       const devLabel = res.device === 'webgpu' ? 'WebGPU (Acelerado)' : 'CPU / WASM';
       if (progLabel) progLabel.textContent = `✅ ${res.label || label} pronto na memória (${devLabel})!`;
       if (statusText) {
-        statusText.innerHTML = `✅ <strong>${res.label || label} carregado e salvo no cache deste navegador (${devLabel})!</strong> Nas próximas consultas não precisará baixar novamente.`;
+        statusText.innerHTML = `✅ <strong>${res.label || label} carregado e salvo no cache permanente deste navegador (${devLabel})!</strong> Ele permanece em memória durante o plantão para não recarregar entre consultas.`;
       }
       if (getAudioEngineMode() === 'cloud') {
         setAudioEngineMode('auto');
       }
-      scheduleWhisperIdleUnload(120000);
+      scheduleWhisperIdleUnload(25 * 60 * 1000);
       showToast(`✅ ${res.label || label} pronto neste computador (${devLabel})!`);
     } catch (err) {
       if (whisperDownloadCancelled || err?.message === 'CANCELLED_BY_USER') return;
@@ -2778,12 +2824,16 @@
     }
 
     // 1. Garante o modelo carregado no Web Worker (timeout de 90s sem progresso de download/warmup)
+    await requestPersistentWhisperStorage();
     const preloadInfo = await sendWhisperWorkerRequest({ type: 'preload', profile }, [], (ev) => {
       if (!onProgressMilestone) return;
       if (ev.type === 'download_progress') {
         const mbInfo = ev.totalMB > 0 ? ` (${ev.loadedMB}/${ev.totalMB} MB)` : '';
         const mappedPct = 12 + Math.round(((ev.percent || 0) / 100) * 14);
-        onProgressMilestone(mappedPct, `⬇️ Baixando ${profileLabel} (1ª vez — fica em cache)${mbInfo}...`);
+        const msg = ev.fromCache
+          ? `⚡ Carregando ${profileLabel} do cache local (sem internet)${mbInfo}...`
+          : `⬇️ Baixando ${profileLabel} (1ª vez — fica em cache)${mbInfo}...`;
+        onProgressMilestone(mappedPct, msg);
       } else if (ev.type === 'status' && ev.message) {
         onProgressMilestone(null, `🎙️ ${ev.message}`);
       }
@@ -2856,12 +2906,12 @@
         }
 
         const segCopy = new Float32Array(segPcm);
-        // Watchdog de 40s por bloco de 28s: se o WebGPU travar, encerra e cai imediatamente para o Gemini!
+        // Watchdog de 55s por bloco de 28s: se o WebGPU travar, encerra e cai imediatamente para o Gemini!
         const segRes = await sendWhisperWorkerRequest(
           { type: 'transcribe_segment', profile, segmentIndex: sIdx, audio: segCopy },
           [segCopy.buffer],
           null,
-          40000
+          55000
         );
         if (segRes && segRes.text && segRes.text.trim()) {
           mergedFileText = mergeOverlapText(mergedFileText, segRes.text.trim());
@@ -2875,7 +2925,7 @@
     }
 
     const fullTranscript = fileTranscripts.join('\n\n').trim();
-    scheduleWhisperIdleUnload(120000);
+    scheduleWhisperIdleUnload(25 * 60 * 1000);
     if (!fullTranscript || fullTranscript.length < 10) {
       throw new Error('Whisper Local não detectou fala compreensível neste áudio.');
     }

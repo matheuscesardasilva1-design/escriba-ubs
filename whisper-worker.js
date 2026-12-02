@@ -122,6 +122,26 @@ function cleanWhisperPortugueseArtifacts(rawText) {
   return t.replace(/\s{2,}/g, ' ').trim();
 }
 
+async function getCachedFilesSetForModel(modelId) {
+  const cachedSet = new Set();
+  try {
+    if (typeof caches === 'undefined') return cachedSet;
+    const cache = await caches.open('transformers-cache');
+    const keys = await cache.keys();
+    for (const req of keys) {
+      const url = String(req?.url || '');
+      if (url.includes(modelId)) {
+        const marker = '/resolve/main/';
+        const idx = url.indexOf(marker);
+        if (idx >= 0) {
+          cachedSet.add(decodeURIComponent(url.slice(idx + marker.length).split('?')[0]));
+        }
+      }
+    }
+  } catch (_) {}
+  return cachedSet;
+}
+
 async function ensureWhisperPipeline(profileKey, requestId) {
   const safeKey = WHISPER_PROFILES[profileKey] ? profileKey : 'turbo_compact';
   const profile = WHISPER_PROFILES[safeKey];
@@ -150,21 +170,26 @@ async function ensureWhisperPipeline(profileKey, requestId) {
 
   const { pipeline } = await loadTransformersLibrary();
   const gpu = await detectWebGpuCapability();
+  const cachedFilesSet = await getCachedFilesSetForModel(profile.modelId);
 
   const fileProgressMap = new Map();
   const progressCallback = (ev) => {
     if (!ev) return;
     if (ev.status === 'progress' && ev.file) {
+      const isFileCached = cachedFilesSet.has(ev.file);
       fileProgressMap.set(ev.file, {
         loaded: Number(ev.loaded || 0),
         total: Number(ev.total || 0),
-        progress: Number(ev.progress || 0)
+        progress: Number(ev.progress || 0),
+        fromCache: isFileCached
       });
       let totalLoaded = 0;
       let totalBytes = 0;
+      let allFromCache = true;
       for (const info of fileProgressMap.values()) {
         totalLoaded += info.loaded;
         totalBytes += info.total;
+        if (!info.fromCache) allFromCache = false;
       }
       const overallPct = totalBytes > 0
         ? Math.min(99, Math.round((totalLoaded / totalBytes) * 100))
@@ -174,6 +199,7 @@ async function ensureWhisperPipeline(profileKey, requestId) {
         requestId,
         file: ev.file,
         percent: overallPct,
+        fromCache: allFromCache,
         loadedMB: Math.round(totalLoaded / 1048576),
         totalMB: totalBytes > 0 ? Math.round(totalBytes / 1048576) : 0
       });
