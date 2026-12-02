@@ -2450,7 +2450,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_81', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_82', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3750,7 +3750,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       .replace(/\bPantoprasol\b/g, 'Pantoprazol')
       .replace(/\bpantoprasol\b/g, 'pantoprazol')
       .replace(/\bLozartana\b/g, 'Losartana')
-      .replace(/\blozartana\b/g, 'losartana');
+      .replace(/\blozartana\b/g, 'losartana')
+      .replace(/\bMaltodrexina\b/g, 'Maltodextrina')
+      .replace(/\bmaltodrexina\b/g, 'maltodextrina');
   }
 
   // Extrator à prova de falhas: NUNCA permite que código JSON bruto ({ "transcricao_literal_do_audio": ... }) apareça na caixa de evolução!
@@ -4742,11 +4744,19 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const filteredHLines = [];
       const rescuedMeds = [];
       const seenConditionHashes = [];
+      const headerHasEtilismoLine = /^(?:#\s*)?Etilismo\s*:\s*\S+/im.test(cleanHeader);
       let currentHSection = '';
       let skippingDuplicateCondition = false;
-      for (const hl of hLines) {
+      for (let hIdx = 0; hIdx < hLines.length; hIdx++) {
+        const hl = hLines[hIdx];
         const tr = hl.trim();
         if (tr.startsWith('#')) {
+          // Preserva o título principal "## ... ##" no topo do documento, mas remove títulos vazados dentro da lista de comorbidades (ex.: "# ATENDIMENTO DA PESSOA TRANS (CONSULTA MÉDICA) ##")
+          const isTopDocumentTitle = hIdx === 0 && /^##\s*[^\n#]+##\s*$/.test(tr);
+          if (!isTopDocumentTitle && (/^#\s+[^#].*##\s*$/.test(tr) || /^#\s*(?:ATENDIMENTO\s+DA\s+PESSOA|CONSULTA\s+(?:GERAL|M[ÉE]DICA|DE\s+PR[ÉE]-NATAL|DE\s+PUERICULTURA|AGENDADA)|DEMANDA\s+ESPONT[ÂA]NEA|RETORNO\s+M[ÉE]DICO|VISITA\s+DOMICILIAR|INTERCONSULTA|DISCUSS[ÃA]O\s+COM\s+TELESSA[ÚU]DE)\b/i.test(tr))) {
+            skippingDuplicateCondition = false;
+            continue;
+          }
           currentHSection = tr.toUpperCase();
           skippingDuplicateCondition = false;
           const isStructuralHdr = /^#\s*(?:G\d|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(currentHSection);
@@ -4758,11 +4768,25 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             }
             seenConditionHashes.push(tr);
           }
+          // Limpa frases de adesão que não são nomes de medicações dentro de "# MUC:"
+          if (/^#\s*MUC\s*:/i.test(tr)) {
+            const cleanedMucLine = hl
+              .replace(/(#\s*MUC\s*:\s*)(?:(?:Boa\s+|M[áa]\s+|Baixa\s+)?Ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)\s+(?:ao\s+tratamento|medicamentosa|aos\s+medicamentos)?\s*[,;.\-–]\s*)/i, '$1')
+              .replace(/,\s*(?:(?:boa\s+|m[áa]\s+|baixa\s+)?ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)\s+(?:ao\s+tratamento|medicamentosa|aos\s+medicamentos)?)(?=\s*[,;.]|$)/gi, '');
+            filteredHLines.push(cleanedMucLine);
+            continue;
+          }
           filteredHLines.push(hl);
           continue;
         }
         if (skippingDuplicateCondition && (tr.startsWith('-') || tr.startsWith('>'))) {
           continue;
+        }
+        // Remove sub-linha deslocada de etilismo (ex.: "- consome cerveja...") abaixo de condição não relacionada quando já existe linha "Etilismo:"
+        if (tr.startsWith('-') && headerHasEtilismoLine && !/^#\s*(?:ETILISM|[ÁA]LCOOL|USO\s+DE\s+SUBST|DEPEND[ÊE]NCIA|H[ÁA]BITOS)/i.test(currentHSection)) {
+          if (/^-\s*(?:(?:eventualmente\s+)?consome\s+(?:cerveja|vinho|[áa]lcool|destilado|bebida\s+alco[óo]lica)|etilismo\b)/i.test(tr)) {
+            continue;
+          }
         }
         if (tr.startsWith('-') && !/^#\s*(?:VACINAS|SOROLOGIAS|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL)/i.test(currentHSection)) {
           const isLooseMedicationSubline = /^-\s*[A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+){0,2}\s+\d+(?:[.,]\d+)?\s*(?:mg|mcg|g|ui|ml|%)\b/i.test(tr)
@@ -5103,7 +5127,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       .replace(/dor no meio do estômago/gi, 'dor em região epigástrica')
       .replace(/\bsinais\s+(?:inflamat[óo]rios\s+)?log[íi]sticos\b/gi, 'sinais flogísticos')
       .replace(/\bStatus\s+p[óo]s-?operat[óo]rio\b/gi, 'Pós-operatório')
-      .replace(/\bacompanhad[oa]\s+(?:por|pelo|pela|de)\s+(?:um(?:a)?\s+)?acompanhante\b/gi, 'com acompanhante');
+      .replace(/\bacompanhad[oa]\s+(?:por|pelo|pela|de)\s+(?:um(?:a)?\s+)?acompanhante\b/gi, 'com acompanhante')
+      .replace(/\bTermo\s+de\s+Consentimento\s+Livre\s+e\s+Esclarido\b/gi, 'Termo de Consentimento Livre e Esclarecido');
 
     // 1.1 Limpeza estrita de contaminação do SUBJETIVO com condutas médicas ou frases de IA em 3ª pessoa
     text = sanitizeSubjectiveAndConductPerspectives(text);

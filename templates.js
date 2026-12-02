@@ -487,7 +487,15 @@ window.parsePreviousConsultationData = function(prevRawText) {
     const line = lines[i];
     const trimmed = line.trim();
 
-    if (/^##.*##$/.test(trimmed)) continue;
+    // Ignora títulos de consulta (inclusive títulos malformados com apenas um "#" na frente, ex.: "# ATENDIMENTO DA PESSOA TRANS (CONSULTA MÉDICA) ##")
+    if (/^#+\s*.*##\s*$/.test(trimmed)) {
+      currentGroup = null;
+      continue;
+    }
+    if (/^#+\s*(?:ATENDIMENTO\s+DA\s+PESSOA|CONSULTA\s+(?:GERAL|M[ÉE]DICA|DE\s+PR[ÉE]-NATAL|DE\s+PUERICULTURA|AGENDADA)|DEMANDA\s+ESPONT[ÂA]NEA|RETORNO\s+M[ÉE]DICO|VISITA\s+DOMICILIAR|INTERCONSULTA|DISCUSS[ÃA]O\s+COM\s+TELESSA[ÚU]DE|REGISTRO\s+POSTERIOR)\b/i.test(trimmed)) {
+      currentGroup = null;
+      continue;
+    }
 
     // Reconhece cabeçalhos padrão e variações de evolução antiga/externa
     if (/^(?:\d+[\.\-\)]\s*)?(?:SUBJETIVO|ANAMNESE|HIST[ÓO]RIA(?:\s+CL[ÍI]NICA)?|HDA|QUEIXA\s+PRINCIPAL|QP|S\s*[:\-])\b/i.test(trimmed)) {
@@ -539,7 +547,9 @@ window.parsePreviousConsultationData = function(prevRawText) {
       let processedLine = trimmed;
 
       // Se a linha NÃO começa com '#' e NÃO é sub-linha vinculada a um grupo '#', não pertence ao cabeçalho '#'
+      // e encerra o grupo '#' anterior para que sub-linhas soltas seguintes (ex.: após "Etilismo:") não vazem para a patologia acima!
       if (!processedLine.startsWith('#') && !processedLine.startsWith('-') && !processedLine.startsWith('>') && !processedLine.startsWith('>>')) {
+        currentGroup = null;
         unstructuredHeaderLines.push(processedLine);
         continue;
       }
@@ -554,9 +564,15 @@ window.parsePreviousConsultationData = function(prevRawText) {
 
       // Se for uma linha com traço "- Medicamento 20mg (1-0-0)" solta abaixo de uma condição "#" (como no Exemplo 6),
       // NÃO anexa como sub-linha da condição "#" — guarda para a # MUC!
+      // Também bloqueia vazamento de sub-linha de etilismo (ex.: "- consome cerveja...") abaixo de condição não relacionada!
       if ((processedLine.startsWith('-') || processedLine.startsWith('>')) && !processedLine.startsWith('>>')) {
         const parentHash = currentGroup ? currentGroup.hashLine.toUpperCase() : '';
         const isUnderVaccinesOrSorologias = /^#\s*(?:VACINAS|SOROLOGIAS)\b/i.test(parentHash);
+        const isUnderAlcoholGroup = /^#\s*(?:ETILISM|[ÁA]LCOOL|USO\s+DE\s+SUBST|DEPEND[ÊE]NCIA|H[ÁA]BITOS)/i.test(parentHash);
+        if (!isUnderAlcoholGroup && /^[-*•>]+\s*(?:(?:eventualmente\s+)?consome\s+(?:cerveja|vinho|[áa]lcool|destilado|bebida\s+alco[óo]lica)|etilismo\b)/i.test(processedLine)) {
+          unstructuredHeaderLines.push(processedLine);
+          continue;
+        }
         if (!isUnderVaccinesOrSorologias && isDashMedicationLine(processedLine)) {
           extractedMucFromDashLines.push(processedLine.replace(/^[-*•>]+\s*/, '').trim());
           continue;
