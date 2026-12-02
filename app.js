@@ -323,12 +323,31 @@
     showToast(isDark ? '🌙 Modo Escuro ativado!' : '☀️ Modo Claro ativado!');
   };
 
+  function stripLgbtSectionNumbers(txt) {
+    if (!txt || typeof txt !== 'string') return txt;
+    return txt.replace(/^(\s*)\d{1,2}\.\s*(IDENTIFICA[ÇC][ÃA]O\s+E\s+ORIGEM|DOCUMENTA[ÇC][ÃA]O\s+E\s+CONSENTIMENTO|HIST[ÓO]RICO\s+CL[ÍI]NICO\s+E\s+COMORBIDADES|SUBJETIVO|TERAPIA\s+HORMONAL\s+DE\s+AFIRMA[ÇC][ÃA]O\s+DE\s+G[ÊE]NERO|OBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?|RASTREAMENTOS|SOROLOGIAS\s+E\s+INFECTOLOGIA|AVALIA[ÇC][ÃA]O\s+E\s+CRIT[ÉE]RIOS|CONDUTA)\b/gim, '$1$2');
+  }
+
   function loadCustomOrDefaultTemplates() {
     const saved = localStorage.getItem('ubs_custom_templates_v11');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         state.templates = { ...window.DEFAULT_TEMPLATES, ...parsed };
+        // Migração automática: remove numeração "1." a "10." dos modelos LGBTQIAP+ caso salvos previamente no localStorage
+        let migratedLgbt = false;
+        for (const lgbtKey of ['lgbt_primeira', 'lgbt_seguimento']) {
+          if (state.templates[lgbtKey] && typeof state.templates[lgbtKey].templateText === 'string') {
+            const cleanedTpl = stripLgbtSectionNumbers(state.templates[lgbtKey].templateText);
+            if (cleanedTpl !== state.templates[lgbtKey].templateText) {
+              state.templates[lgbtKey].templateText = cleanedTpl;
+              migratedLgbt = true;
+            }
+          }
+        }
+        if (migratedLgbt) {
+          saveTemplatesToLocal();
+        }
         return;
       } catch (_) {}
     }
@@ -2450,7 +2469,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_82', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_83', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -4520,6 +4539,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       return applyPosteriorHeaderIfNeeded(`## INTERCONSULTA COM A ENFERMAGEM ##\n\n${text}`);
     }
 
+    // 1.3 Se for modelo LGBTQIAP+ (1ª Consulta ou Seguimento), remove qualquer numeração ("1.", "2.", ..., "10.") dos títulos de seção,
+    // mesmo que a IA tenha herdado numeração de uma evolução anterior antiga
+    if (templateId === 'lgbt_primeira' || templateId === 'lgbt_seguimento' || /ATENDIMENTO\s+DA\s+PESSOA\s+(?:LGBTQIAP\+|TRANS)/i.test(text)) {
+      text = stripLgbtSectionNumbers(text);
+    }
+
     // 2. Padroniza a paridade obstétrica para o formato compacto "# G01PV0PC0A0" (sem espaços entre G, PV, PC, A)
     text = text.replace(/^#\s*G\s*0*(\d+)\s*P?\s*V?\s*0*(\d+)\s*P?\s*C\s*0*(\d+)\s*A\s*0*(\d+)\b/gim, (_, g, pv, pc, a) => {
       const gPad = String(parseInt(g, 10)).padStart(2, '0');
@@ -4863,8 +4888,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const hasPrevLabs = isPrenatal && parsedPrev && parsedPrev.labLines && parsedPrev.labLines.length > 0;
     const hasPrevUsg = isPrenatal && parsedPrev && parsedPrev.usgLines && parsedPrev.usgLines.length > 0;
 
-    // Ancora os blocos de exames antes de "7. RASTREAMENTOS" (nos modelos LGBTQIAP+) ou antes de "AVALIAÇÃO" (nos outros 5 modelos)
-    const afterExamsBoundaryRegex = /\n(\s*(?:7\.\s*RASTREAMENTOS|(?:\d+\.\s*)?AVALIAÇÃO)\b)/i;
+    // Ancora os blocos de exames antes de "RASTREAMENTOS" (nos modelos LGBTQIAP+) ou antes de "AVALIAÇÃO" (nos outros 5 modelos)
+    const afterExamsBoundaryRegex = /\n(\s*(?:(?:\d+\.\s*)?RASTREAMENTOS|(?:\d+\.\s*)?AVALIAÇÃO)\b)/i;
     if (afterExamsBoundaryRegex.test(text)) {
       const boundaryMatch = text.match(afterExamsBoundaryRegex);
       let preEval = text.slice(0, boundaryMatch.index);

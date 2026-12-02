@@ -226,7 +226,7 @@ Paciente e familiar cientes, concordantes e sem dúvidas ao final do atendimento
     icon: '🏳️‍⚧️',
     description: 'Primeira consulta médica de acolhimento, avaliação clínica e Terapia Hormonal (THAG).',
     templateText: `## ATENDIMENTO DA PESSOA LGBTQIAP+ (CONSULTA MÉDICA - PRIMEIRA CONSULTA) ##
-1. IDENTIFICAÇÃO E ORIGEM
+IDENTIFICAÇÃO E ORIGEM
 Nome Social: 
 Nome de Registro: 
 UBS de Origem: 
@@ -235,12 +235,14 @@ Pronomes: ( ) Ela/Dela  ( ) Ele/Dele  ( ) Neutros ( ) Outros:
 Identidade de Gênero: ( ) Mulher trans ( ) Homem trans ( ) Travesti ( ) Pessoa não binária
 Tempo de identificação com o gênero: 
 Orientação sexual: ( ) Heterossexual ( ) Homossexual ( ) Bissexual ( ) Pansexual ( ) Assexual
-2. DOCUMENTAÇÃO E CONSENTIMENTO (DADOS PERMANENTES)
+
+DOCUMENTAÇÃO E CONSENTIMENTO (DADOS PERMANENTES)
 Termo de Consentimento Livre e Esclarecido (TCLE):
 ( ) Assinado em: 
 ( ) Ainda não assinado / Pendente de assinatura
 Retificação de Documentos (Nome/Gênero): ( ) Concluída ( ) Em andamento ( ) Não iniciada
-3. HISTÓRICO CLÍNICO E COMORBIDADES
+
+HISTÓRICO CLÍNICO E COMORBIDADES
 Comorbidades:
 # 
 # 
@@ -248,25 +250,27 @@ Medicações em uso:
 Tabagismo: 
 Etilismo: 
 Alergias: 
-4. SUBJETIVO
+
+SUBJETIVO
 Paciente vem em consulta para 
 
 Expectativas e Transformações Corporais Desejadas:
 ( ) Redistribuição de gordura ( ) Mudança vocal ( ) Pelos/Barba ( ) Desenvolvimento mamário ( ) Amenorreia
-5. TERAPIA HORMONAL DE AFIRMAÇÃO DE GÊNERO (THAG)
+
+TERAPIA HORMONAL DE AFIRMAÇÃO DE GÊNERO (THAG)
 Status de Uso: ( ) Virgem de tratamento ( ) Uso atual ( ) Uso prévio interrompido
 Hormônio / Dose / Via: 
 Tempo total de uso: 
 Origem do uso: ( ) Prescrição médica ( ) Autogestão (conta própria/internet)
 
-6. OBJETIVO (EXAME FÍSICO)
+OBJETIVO (EXAME FÍSICO)
 Peso:  kg 
 Altura:  m 
 IMC: 
 PA:  mmHg
 Circunferência Abdominal:  cm
 
-7. RASTREAMENTOS (BASEADO EM ÓRGÃOS PRESENTES)
+RASTREAMENTOS (BASEADO EM ÓRGÃOS PRESENTES)
 Citopatológico (Colo Uterino): 
 Indicação: Homens trans/NB com colo presente; bienal após 25 anos ou conforme início da vida sexual
 ( ) Realizado em:  
@@ -287,14 +291,15 @@ Desejo Reprodutivo / Gestação: ( ) Sim ( ) Não
 Indicação: Possibilidade biológica de gestação em Homens Trans, Pessoas Não Binárias e Intersexo com útero e ovários preservados
 Contracepção atual: 
 
-8. SOROLOGIAS E INFECTOLOGIA
+SOROLOGIAS E INFECTOLOGIA
 ( ) Exames ainda não realizados / Aguardando coleta
 Data da última coleta: 
 Sífilis: 
 HIV: 
 Hepatite B: 
 Hepatite C: 
-9. AVALIAÇÃO E CRITÉRIOS
+
+AVALIAÇÃO E CRITÉRIOS
 Hipótese Diagnóstica: ( ) Incongruência de Gênero | ( ) Transexualismo
 Critérios Clínicos Observados:
 ( ) Incongruência acentuada e persistente entre o gênero experienciado e o sexo atribuído.
@@ -302,7 +307,8 @@ Critérios Clínicos Observados:
 ( ) Desejo de se livrar de características sexuais primárias/secundárias.
 ( ) Desejo de adquirir características sexuais primárias/secundárias do gênero experienciado.
 ( ) Duração dos sintomas superior a 6 meses e sofrimento clinicamente significativo.
-10. CONDUTA
+
+CONDUTA
 Oriento sobre efeitos esperados, tempo de início das transformações e potenciais riscos/efeitos adversos da THAG
 Oriento sinais de alarme (eventos tromboembólicos, alterações visuais, dor torácica, dispneia, cefaleia intensa) e na presença procurar emergência imediatamente. Ciente.
 Orientações gerais e acolhimento
@@ -316,7 +322,7 @@ Ciente, concordante e sem dúvidas`
     icon: '🏳️‍🌈',
     description: 'Consulta médica de retorno/seguimento da população LGBTQIAP+ e ajuste/monitoramento de THAG.',
     templateText: `## ATENDIMENTO DA PESSOA LGBTQIAP+ (CONSULTA MÉDICA - SEGUIMENTO) ##
-1. IDENTIFICAÇÃO E ORIGEM
+IDENTIFICAÇÃO E ORIGEM
 Nome Social: 
 Nome de Registro: 
 UBS de Origem: 
@@ -325,12 +331,14 @@ Pronomes: ( ) Ela/Dela  ( ) Ele/Dele  ( ) Neutros ( ) Outros:
 Identidade de Gênero: ( ) Mulher trans ( ) Homem trans ( ) Travesti ( ) Pessoa não binária
 Tempo de identificação com o gênero: 
 Orientação sexual: ( ) Heterossexual ( ) Homossexual ( ) Bissexual ( ) Pansexual ( ) Assexual
-2. DOCUMENTAÇÃO E CONSENTIMENTO (DADOS PERMANENTES)
+
+DOCUMENTAÇÃO E CONSENTIMENTO (DADOS PERMANENTES)
 Termo de Consentimento Livre e Esclarecido (TCLE):
 ( ) Assinado em: 
 ( ) Ainda não assinado / Pendente de assinatura
 Retificação de Documentos (Nome/Gênero): ( ) Concluída ( ) Em andamento ( ) Não iniciada
-3. HISTÓRICO CLÍNICO E COMORBIDADES
+
+HISTÓRICO CLÍNICO E COMORBIDADES
 Comorbidades:
 # 
 # 
@@ -338,25 +346,27 @@ Medicações em uso:
 Tabagismo: 
 Etilismo: 
 Alergias: 
-4. SUBJETIVO
+
+SUBJETIVO
 Paciente vem em consulta para 
 
 Expectativas e Transformações Corporais Desejadas:
 ( ) Redistribuição de gordura ( ) Mudança vocal ( ) Pelos/Barba ( ) Desenvolvimento mamário ( ) Amenorreia
-5. TERAPIA HORMONAL DE AFIRMAÇÃO DE GÊNERO (THAG)
+
+TERAPIA HORMONAL DE AFIRMAÇÃO DE GÊNERO (THAG)
 Status de Uso: ( ) Virgem de tratamento ( ) Uso atual ( ) Uso prévio interrompido
 Hormônio / Dose / Via: 
 Tempo total de uso: 
 Origem do uso: ( ) Prescrição médica ( ) Autogestão (conta própria/internet)
 
-6. OBJETIVO (EXAME FÍSICO)
+OBJETIVO (EXAME FÍSICO)
 Peso:  kg 
 Altura:  m 
 IMC: 
 PA:  mmHg
 Circunferência Abdominal:  cm
 
-7. RASTREAMENTOS (BASEADO EM ÓRGÃOS PRESENTES)
+RASTREAMENTOS (BASEADO EM ÓRGÃOS PRESENTES)
 Citopatológico (Colo Uterino): 
 Indicação: Homens trans/NB com colo presente; bienal após 25 anos ou conforme início da vida sexual
 ( ) Realizado em:  
@@ -377,14 +387,15 @@ Desejo Reprodutivo / Gestação: ( ) Sim ( ) Não
 Indicação: Possibilidade biológica de gestação em Homens Trans, Pessoas Não Binárias e Intersexo com útero e ovários preservados
 Contracepção atual: 
 
-8. SOROLOGIAS E INFECTOLOGIA
+SOROLOGIAS E INFECTOLOGIA
 ( ) Exames ainda não realizados / Aguardando coleta
 Data da última coleta: 
 Sífilis: 
 HIV: 
 Hepatite B: 
 Hepatite C: 
-9. AVALIAÇÃO E CRITÉRIOS
+
+AVALIAÇÃO E CRITÉRIOS
 Hipótese Diagnóstica: ( ) Incongruência de Gênero | ( ) Transexualismo
 Critérios Clínicos Observados:
 ( ) Incongruência acentuada e persistente entre o gênero experienciado e o sexo atribuído.
@@ -392,7 +403,8 @@ Critérios Clínicos Observados:
 ( ) Desejo de se livrar de características sexuais primárias/secundárias.
 ( ) Desejo de adquirir características sexuais primárias/secundárias do gênero experienciado.
 ( ) Duração dos sintomas superior a 6 meses e sofrimento clinicamente significativo.
-10. CONDUTA
+
+CONDUTA
 Oriento sobre manutenção/ajustes de THAG, adesão e monitoramento laboratorial
 Oriento sinais de alarme (eventos tromboembólicos, alterações visuais, dor torácica, dispneia, cefaleia intensa) e na presença procurar emergência imediatamente. Ciente.
 Orientações gerais e acolhimento
