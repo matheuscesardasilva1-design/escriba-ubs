@@ -985,15 +985,14 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
      * Quando a paridade constar na evolução anterior, nas notas ou for falada no áudio, escreva SEMPRE no formato compacto sem espaços com 2 dígitos após o G: exemplo "# G01PV0PC0A0", "# G02PV1PC0A0", "# G03PV1PC1A0", mantendo na linha de baixo qualquer observação com traço "- " que já existia (ex.: "- Gestação atual planejada"). Se a paridade não foi informada em lugar nenhum, mantenha "# G PV PC A" em branco para o médico preencher.
    - PADRÃO OBRIGATÓRIO DA IDADE GESTACIONAL ("# IG") E PRESERVAÇÃO DOS DADOS DA ECOGRAFIA:
      * Escreva SEMPRE a IG atual logo após "# IG" no formato "[SEMANAS]+[DIAS]", mantendo obrigatoriamente a informação da ecografia (quantas semanas tinha na eco e a data em que foi realizada):
-       Padrão exato: "# IG 25+0 POR ECO COM 09 SEM E 6 DIAS EM 27/07/2026" (ou "# IG 17+6 POR DUM EM DD/MM/AAAA").
+       Padrão exato: "# IG [S]+[D] POR ECO COM [X] SEM E [Y] DIAS EM DD/MM/AAAA" (ou "# IG [S]+[D] POR DUM EM DD/MM/AAAA").
      * É TERMINANTEMENTE PROIBIDO excluir a informação da ecografia anterior ("POR ECO COM X SEM EM DD/MM/AAAA")!
    - PADRÃO OBRIGATÓRIO DE "# SOROLOGIAS:" (DIVIDIDAS POR DATA COM "- DD/MM/AAAA:" EM ORDEM CRONOLÓGICA):
      * NUNCA junte datas diferentes de sorologias na mesma linha do título "# SOROLOGIAS:"!
      * O título "# SOROLOGIAS:" fica sozinho na linha, e abaixo dele coloque UMA LINHA POR DATA iniciando com "- DD/MM/AAAA: " em ordem cronológica (da mais antiga para a mais recente), mantendo as datas anteriores e adicionando as novas datas abaixo:
-       Exemplo:
+       Formato:
        # SOROLOGIAS:
-       - 10/07/2026: TR HIV, Sífilis, Hepatite B, Hepatite C: NR
-       - 05/10/2026: TR HIV, Sífilis, Hepatite B, Hepatite C: NR
+       - DD/MM/AAAA: TR HIV, Sífilis, Hepatite B, Hepatite C: [resultado real]
    - PADRÃO OBRIGATÓRIO DE "# VACINAS:" NO PRÉ-NATAL (UMA VACINA POR LINHA COM "- " E PROIBIDO DEIXAR "PENDENTE" SE JÁ HOUVER DATA!):
      * Abaixo de "# VACINAS:", escreva OBRIGATORIAMENTE UMA VACINA POR LINHA iniciando com "- ":
        # VACINAS:
@@ -1027,10 +1026,10 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
      * É TERMINANTEMENTE PROIBIDO escrever gírias, onomatopeias ou coloquialismos chulos no SUBJETIVO!
    - IMPORTAÇÃO OBRIGATÓRIA DO CONTROLE DE HGT E CONTROLE DE PA (SEMPRE NO SUBJETIVO — PROIBIDO OMITIR OU JOGAR EM OBJETIVO/EXAMES!):
      * Sempre que o médico descrever, ler no áudio, digitar nas Anotações Rápidas ou anexar foto/PDF de Controle de HGT (glicemia capilar / dextro / perfil glicêmico domiciliar) ou Controle de PA (MRPA / aferições domiciliares de pressão arterial), É ESTRITAMENTE OBRIGATÓRIO importar 100% dos valores, horários, datas, faixas, picos e hipoglicemias descritos para o final do "SUBJETIVO" no formato limpo:
-       - "Controle de HGT: [valores/horários/faixas exatos descritos — ex.: Jejum 102–134 mg/dL, pós-almoço 155–188 mg/dL, pós-jantar 140–172 mg/dL]"
-       - "Controle de PA: [valores/faixas/médias exatos descritos — ex.: 120/80 a 140/90 mmHg, médias domiciliares em torno de 130/85 mmHg]"
+       - "Controle de HGT: [transcrever EXCLUSIVAMENTE os valores/horários/faixas reais citados pelo paciente/médico]"
+       - "Controle de PA: [transcrever EXCLUSIVAMENTE os valores/faixas/médias reais citados pelo paciente/médico]"
      * É TERMINANTEMENTE PROIBIDO omitir os valores descritos ou substituí-los por frases genéricas sem números (como "trouxe controle adequado/irregular")!
-     * NUNCA coloque Controle de HGT domiciliar nem Controle de PA domiciliar dentro do "OBJETIVO" nem em "EXAMES COMPLEMENTARES" (no OBJETIVO ficam apenas a PA e/ou o HGT pontual aferidos NA CONSULTA DE HOJE na UBS, ex.: "PA: 130/80 mmHg | HGT: 142 mg/dL").
+     * NUNCA coloque Controle de HGT domiciliar nem Controle de PA domiciliar dentro do "OBJETIVO" nem em "EXAMES COMPLEMENTARES" (no OBJETIVO ficam apenas a PA e/ou o HGT pontual efetivamente aferidos NA CONSULTA DE HOJE na UBS, se e somente se forem citados/anotados hoje).
 
 3. REGRA ESTRITA DO EXAME FÍSICO (OBJETIVO) — PADRÃO FIXO + PROIBIÇÃO ABSOLUTA DE INVENTAR SISTEMAS NÃO EXAMINADOS:
    - É TERMINANTEMENTE PROIBIDO escrever frases metalinguísticas como "Exame físico não detalhado na transcrição", "além da avaliação dos exames laboratoriais", "Exame físico não realizado" ou "Não mencionado no áudio"!
@@ -1063,11 +1062,11 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
        - Se e SOMENTE SE você tiver CERTEZA ABSOLUTA tanto da idade (>= 18 anos) quanto do sexo (M ou F), calcule a TFG pela fórmula CKD-EPI 2021 e sua classificação (G1 >=90, G2 60-89, G3a 45-59, G3b 30-44, G4 15-29, G5 <15) e escreva logo após a Creatinina exatamente neste formato: "Creat X,XX | TFG XX (CKD-EPI GX, [idade]a, [M ou F])" (sem repetir "- tfg XX" depois!).
        - Se faltar idade ou sexo ou se não tiver certeza absoluta, NÃO CALCULE A TFG e NÃO INVENTE DADOS (escreva apenas "Creat X,XX")!
      * CÁLCULO AUTOMÁTICO DO ÍNDICE DE SATURAÇÃO DE TRANSFERRINA (IST %):
-       - Sempre que houver perfil do ferro com Ferro sérico ("Ferro") e TIBC / CTLF / CLLF / Transferrina, calcule automaticamente o Índice de Saturação de Transferrina em % (IST = Ferro / TIBC * 100; ou se houver apenas Transferrina sem TIBC: TIBC = Transferrina * 1,25) e coloque ao lado a indicação "(calculado)": exemplo "Ferro 114 | Ferritina 267,6 | Transferrina 223,1 | TIBC 274 | IST 41,6% (calculado)".
+       - Sempre que houver perfil do ferro com Ferro sérico ("Ferro") e TIBC / CTLF / CLLF / Transferrina, calcule automaticamente o Índice de Saturação de Transferrina em % (IST = Ferro / TIBC * 100; ou se houver apenas Transferrina sem TIBC: TIBC = Transferrina * 1,25) e coloque ao lado a indicação "(calculado)" usando EXCLUSIVAMENTE os números reais do laudo.
      * SANGUE OCULTO NAS FEZES SEMPRE COM A SIGLA "SOF" NA MESMA LINHA DOS DEMAIS EXAMES:
        - Quando houver Pesquisa de Sangue Oculto nas Fezes, inclua OBRIGATORIAMENTE em conjunto com os demais exames na mesma linha "- LABS DD/MM/AAAA:" usando a sigla "SOF" ("SOF negativo" ou "SOF positivo"). NUNCA coloque em linha separada!
-     * Use OBRIGATORIAMENTE este padrão limpo de siglas:
-       - LABS DD/MM/AAAA: Hb 14,1 | Ht 41 | VCM 89,3 | Leuco 11.300 | Plaq 457.700 | RNI 1,02 | KPTT 35s | GJ 110 | HbA1c 5,8% | CT 154 | HDL 35,4 | LDL 90,8 | TAG 186 | Creat 0,91 | TFG 92 (CKD-EPI G1) | Ureia 19 | TGO 21 | TGP 34 | GGT 231 | BT 0,50 (BD 0,20 / BI 0,30) | FA 84 | PCR 5 | Ferro 114 | Ferritina 267,6 | Transferrina 223,1 | TIBC 274 | IST 41,6% (calculado) | TSH 1,40 | T4L 0,57 | B12 294 | Na 139 | K 4,43 | EQU sem alterações | EPF negativo | SOF negativo
+${hasAnyExamsToFormat ? `     * Use OBRIGATORIAMENTE este formato de siglas (substituindo [val] APENAS pelos resultados REAIS existentes no laudo/fala do paciente de HOJE — JAMAIS inclua exames que não existem no laudo!):
+       - LABS DD/MM/AAAA: Hb [val] | Ht [val] | VCM [val] | Leuco [val] | Plaq [val] | RNI [val] | KPTT [val] | GJ [val] | HbA1c [val]% | CT [val] | HDL [val] | LDL [val] | TAG [val] | Creat [val] | TFG [val] (CKD-EPI G[x]) | Ureia [val] | TGO [val] | TGP [val] | GGT [val] | BT [val] | FA [val] | PCR [val] | Ferro [val] | Ferritina [val] | Transferrina [val] | TIBC [val] | IST [val]% (calculado) | TSH [val] | T4L [val] | B12 [val] | Na [val] | K [val] | EQU [resultado] | EPF [resultado] | SOF [resultado]` : `     * 🚨 ALERTA CRÍTICO DE SEGURANÇA DO PACIENTE: NÃO HÁ EXAMES ANEXADOS OU DIGITADOS NESTA CONSULTA! É TERMINANTEMENTE PROIBIDO criar o bloco "EXAMES COMPLEMENTARES" ou inventar qualquer resultado laboratorial ou de imagem — somente crie "EXAMES COMPLEMENTARES" se o médico ou paciente tiver falado EXPLICITAMENTE um resultado de exame real na transcrição de HOJE!`}
    - TÍTULO CORRETO DA SEÇÃO DE EXAMES:
      * Na Consulta Geral (SOAP) e demais consultas fora do Pré-Natal, coloque tanto os exames laboratoriais ("- LABS ...") quanto os exames de imagem ("- TC ...", "- USG ...", "- RX ...", "- ECOCARDIO ...") dentro da seção "EXAMES COMPLEMENTARES" (NUNCA coloque uma Tomografia "- TC" debaixo do título "ULTRASSONOGRAFIA"!).
      * Apenas na Consulta de Pré-Natal separe em "EXAMES COMPLEMENTARES" (para "- LABS") e "ULTRASSONOGRAFIA" (para "- US OBSTÉTRICA / MORFOLÓGICA").
@@ -1082,12 +1081,11 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
 6. REGRA ESTRITA DA CONDUTA MÉDICA (PRIMEIRA PESSOA DO MÉDICO + CADA CONDUTA EM SUA PRÓPRIA LINHA SEPARADA, SEM NUMERAÇÃO E NUNCA EM BLOCO CORRIDO):
    - A CONDUTA deve vir OBRIGATORIAMENTE em 1ª pessoa do singular do médico ("Prescrevo...", "Oriento...", "Solicito...", "Encaminho...", "Renovo...", "Agendo...").
    - CADA AÇÃO MÉDICA DEVE ESTAR EM SUA PRÓPRIA LINHA SEPARADA (com quebra de linha \\n entre cada ação):
-     * Exemplo:
-       Prescrevo Paracetamol 500mg: tomar 1 comprimido até de 6/6h se dor por 3 dias.
-       Solicito RX de punho e mão direita.
-       Encaminho para Ortopedia via regulação estadual.
-       Oriento repouso relativo e evitar carregar peso.
-       Oriento sinais de alarme e na presença procurar emergência imediatamente.
+     * Estrutura de cada linha (use APENAS condutas realmente ditas/prescritas pelo médico nesta consulta):
+       Prescrevo [medicamento e posologia exatos falados pelo médico].
+       Solicito [exames realmente solicitados].
+       Encaminho para [especialidade realmente citada].
+       Oriento [medidas e sinais de alarme realmente orientados].
        Ciente, concordante e sem dúvidas.
    - É TERMINANTEMENTE PROIBIDO gerar condutas em bloco corrido contínuo (tudo na mesma linha ou sem quebras de linha)!
    - NÃO COLOQUE NUMERAÇÃO ("1.", "2.", "3."): escreva cada conduta em sua própria linha separada.
@@ -1181,47 +1179,11 @@ DIRETRIZES OBRIGATÓRIAS PARA A CONTINUAÇÃO:
 ${quickNotes ? quickNotes : 'Nenhuma nota rápida digitada.'}
 ${zScoreSummary ? '\n=== DADOS OBJETIVOS / ANTROPOMETRIA / CÁLCULO OBSTÉTRICO DE HOJE ===\n' + zScoreSummary : ''}
 
-=== EXEMPLO DE PADRÃO OURO DE QUALIDADE MÉDICA (SIGA ESTE ESTILO LIMPO E FORMAL EM TODOS OS ATENDIMENTOS) ===
-## DEMANDA ESPONTÂNEA ##
-
-# HAS
-# Diabetes Mellitus tipo 2
-# MUC: Losartana 50mg 1cp 12/12h, Metformina 850mg 1cp 2x ao dia
-# Tabagista: nega
-# Alergias: nega
-
-SUBJETIVO
-Paciente comparece por demanda espontânea referindo dor abdominal epigástrica em queimação há 3 dias, associada a pirose e náuseas pós-prandiais. Relata piora dos sintomas após ingestão de café e alimentos gordurosos. Nega vômitos, febre ou alteração do hábito intestinal. Nega perda ponderal.
-Refere boa adesão às medicações contínuas habituais para HAS e DM. Nega queixas cardiovasculares ou respiratórias.
-Controle de PA: Refere médias domiciliares de 125/80 mmHg (variando de 120/80 a 135/85 mmHg).
-Controle de HGT: Jejum 104–118 mg/dL, pós-almoço 142–158 mg/dL, sem hipoglicemias.
-
-OBJETIVO
-BEG, LOC, MUC
-PA: 120/80 mmHg | FC: 74 bpm | Peso: 78 kg
-ABD: Plano, flácido, doloroso à palpação superficial e profunda em epigástrio, sem massas ou visceromegalias, DB negativa, RHA+
-
-EXAMES COMPLEMENTARES
-- LABS 15/09/2026: Hb 14,2 | Ht 42 | Leuco 6.800 | Plaq 240.000 | GJ 108 | HbA1c 6,2% | Creat 0,90 | TGO 22 | TGP 25 | EQU sem alterações
-
-AVALIAÇÃO
-Dispepsia funcional / Doença do refluxo gastroesofágico (DRGE)
-Hipertensão arterial sistêmica, compensada
-Diabetes Mellitus tipo 2, controle glicêmico adequado
-
-CONDUTA
-Prescrevo Omeprazol 20 mg: tomar 1 cápsula em jejum pela manhã, 30 minutos antes do café, por 30 dias.
-Prescrevo Hidróxido de Alumínio: 1 colher de sopa após as refeições se sintomas refratários.
-Mantenho medicações contínuas de uso habitual (Losartana e Metformina).
-Oriento medidas dietéticas e comportamentais anti-refluxo (fracionar refeições, evitar deitar logo após comer, cessar café/frituras/refrigerantes).
-Oriento sinais de alarme e na presença procurar atendimento médico imediato.
-Retorno em 30 dias para reavaliação clínica com enfermagem ou médico.
-Ciente, concordante e sem dúvidas.
-
-PLANO
-Na próxima consulta, solicitar perfil lipídico e glicemia de jejum.
-Avaliar desmame do Omeprazol se remissão completa dos sintomas dispépticos.
-(OBSERVAÇÃO: neste exemplo o médico DISSE essas ações futuras no áudio. Se no atendimento real ele NÃO disser nada sobre próximas consultas, OMITA completamente a palavra PLANO e termine na CONDUTA.)
+=== ESTRUTURA OBRIGATÓRIA DE FORMATAÇÃO (REGRA DE OURO ANTI-INVENÇÃO) ===
+🚨 PROIBIÇÃO ÉTICO-LEGAL ABSOLUTA (RISCO AO PACIENTE):
+- NUNCA invente sinais vitais (PA, FC, FR, Tax, SpO2, Peso, Altura, HGT), NUNCA invente segmentos do exame físico (AC, AP, ABD, MMII, Oroscopia, Otoscopia, SN, Pele) que não foram efetivamente examinados/citados na consulta de HOJE!
+- NUNCA invente resultados de exames laboratoriais ou de imagem, NUNCA copie exemplos nem misture dados de outros pacientes!
+- Cada número, sintoma, exame físico, resultado de exame e prescrição na evolução DEVE existir explicitamente na transcrição de HOJE, nas Notas Rápidas de HOJE, nos Exames anexados de HOJE ou no Cabeçalho "#" anterior fornecido acima. Se um dado NÃO existe em nenhuma dessas fontes, OMITA-O!
 
 === MODELO DE REFERÊNCIA A SER SEGUIDO NESTA CONSULTA ===
 ${effectiveTemplateText}
@@ -1254,13 +1216,12 @@ REGRAS OBRIGATÓRIAS:
        - Se e SOMENTE SE você tiver CERTEZA ABSOLUTA tanto da idade (>= 18 anos) quanto do sexo (M ou F) nos dados do exame/atendimento, calcule a TFG CKD-EPI 2021 e sua classificação (G1 >=90, G2 60-89, G3a 45-59, G3b 30-44, G4 15-29, G5 <15) e inclua logo após a Creatinina exatamente neste formato: "Creat X,XX | TFG XX (CKD-EPI GX, [idade]a, [M ou F])".
        - SE NÃO TIVER CERTEZA ABSOLUTA DA IDADE OU DO SEXO: NÃO CALCULE A TFG e NÃO MOSTRE DADO DUVIDOSO (escreva apenas "Creat X,XX")!
      * CÁLCULO AUTOMÁTICO DO ÍNDICE DE SATURAÇÃO DE TRANSFERRINA (IST %):
-       - Ao ter o perfil do ferro com Ferro sérico ("Ferro") e TIBC / CTLF / CLLF / Transferrina, calcule automaticamente o Índice de Saturação de Transferrina em % (IST = Ferro / TIBC * 100; ou se houver apenas Transferrina: TIBC = Transferrina * 1,25) e coloque ao lado "(calculado)": exemplo "Ferro 114 | Ferritina 267,6 | Transferrina 223,1 | TIBC 274 | IST 41,6% (calculado)".
+       - Ao ter o perfil do ferro com Ferro sérico ("Ferro") e TIBC / CTLF / CLLF / Transferrina, calcule automaticamente o Índice de Saturação de Transferrina em % (IST = Ferro / TIBC * 100; ou se houver apenas Transferrina: TIBC = Transferrina * 1,25) e coloque ao lado "(calculado)" usando EXCLUSIVAMENTE os números reais do documento.
      * SANGUE OCULTO NAS FEZES COM A SIGLA "SOF":
        - Quando houver Sangue Oculto nas Fezes, coloque SEMPRE em conjunto com os demais exames na mesma linha "- LABS" usando a sigla "SOF" ("SOF negativo" ou "SOF positivo").
-     Exemplo: - LABS 17/08/2026: Hb 15,3 | Ht 43,7 | VCM 89 | Leuco 6.990 | Plaq 303.000 | GJ 90,9 | HbA1c 4,4% | Creat 0,97 | TFG 92 (CKD-EPI G1, 48a, M) | Ureia 22,2 | Na 140 | K 4,6 | TGO 18 | TGP 18 | CT 195,1 | HDL 33,8 | LDL 143,6 | TAG 74 | Ferro 114 | Ferritina 267,6 | Transferrina 223,1 | TIBC 274 | IST 41,6% (calculado) | TSH 0,81 | EQU sem alterações | EPF negativo | SOF negativo
+     Formato: - LABS DD/MM/AAAA: Hb [val] | Ht [val] | VCM [val] | Leuco [val] | Plaq [val] | GJ [val] | HbA1c [val]% | Creat [val] | TFG [val] (CKD-EPI G[x], [idade]a, [M/F]) | Ureia [val] | Na [val] | K [val] | TGO [val] | TGP [val] | CT [val] | HDL [val] | LDL [val] | TAG [val] | TSH [val] | EQU [resultado] | EPF [resultado] | SOF [resultado]
    - SE FOR EXAME DE IMAGEM / MÉTODOS GRÁFICOS (iniciando com "- [MODALIDADE E REGIÃO EM MAIÚSCULO] [DD/MM/AAAA se houver]: " em texto corrido conciso na mesma linha, sem tópicos soltos):
-     Exemplo 1: - USG ABDOME TOTAL 12/09/2026: Fígado com dimensões normais e aumento difuso da ecogenicidade compatível com esteatose hepática leve. Demais estruturas sem alterações.
-     Exemplo 2: - ECOCARDIO TT 20/11/2025: FE 52,2%. Ventrículo esquerdo com hipertrofia excêntrica, disfunção sistólica global leve por hipocinesia difusa e disfunção diastólica padrão déficit de relaxamento.
+     Formato: - [MODALIDADE E REGIÃO] [DD/MM/AAAA]: [Transcrever fielmente APENAS os achados reais descritos no laudo fornecido — JAMAIS inventar achados ou medidas.]
 
 Responda APENAS com as linhas formatadas dos exames, prontas para copiar e colar no prontuário, sem títulos extras ou comentários.`;
 };

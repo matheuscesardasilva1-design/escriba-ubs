@@ -1105,7 +1105,13 @@
     renderLiveExamCalculatedSummaryBanner(calculations);
   }
 
+  // Controle de isolamento entre atendimentos: evita que uma transcrição de exame demorada do Paciente A
+  // escreva nos campos ou no registro do Paciente B após o médico limpar ou avançar para o próximo paciente!
+  let consultationFormEpoch = 0;
+
   async function transcribePendingExamsNow() {
+    const reqEpoch = consultationFormEpoch;
+    const reqRecordingConsultId = state.recordingConsultationId || null;
     const quickNotesVal = document.getElementById('quickNotesInput')?.value.trim() || '';
     const hasAttachedFiles = state.pendingExamFiles && state.pendingExamFiles.length > 0;
     if (!hasAttachedFiles && !quickNotesVal) {
@@ -1175,6 +1181,10 @@
 
       const { responseJson } = await callGeminiWithFallbackAndRetry(requestBody, apiKey);
       clearInterval(examTimer);
+      // SEGURANÇA ENTRE PACIENTES: se o médico já limpou ou mudou para outro atendimento enquanto a IA lia o exame, descarta a resposta atrasada!
+      if (reqEpoch !== consultationFormEpoch) {
+        return;
+      }
       let rawExamText = (responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
       rawExamText = fixBrazilianMedicationSpelling(rawExamText);
       state.rawPreTranscribedExamsText = rawExamText;
@@ -1184,9 +1194,9 @@
       if (liveEditor) liveEditor.value = examText;
       renderLiveExamCalculatedSummaryBanner(calculations);
 
-      // Se já houver uma consulta sendo gravada, salva os exames pré-transcritos nela imediatamente
-      if (state.recordingConsultationId) {
-        const existing = await window.ScribeDB.getConsultation(state.recordingConsultationId);
+      // Se já houver a MESMA consulta sendo gravada, salva os exames pré-transcritos nela imediatamente
+      if (reqRecordingConsultId && state.recordingConsultationId === reqRecordingConsultId) {
+        const existing = await window.ScribeDB.getConsultation(reqRecordingConsultId);
         if (existing) {
           existing.preTranscribedExamsText = examText;
           existing.patientAge = patientAge;
@@ -1397,6 +1407,9 @@
   }
 
   function resetCurrentConsultationFormFields() {
+    consultationFormEpoch++;
+    state.isContinuingConsultation = false;
+    state.recordingConsultationId = null;
     state.templateLocked = false;
     state.selectedTemplateId = 'geral';
     state.pendingExamFiles = [];
@@ -1595,6 +1608,7 @@
     state.timerWorker.postMessage('stop');
     releaseWakeLock();
 
+    consultationFormEpoch++;
     state.isRecording = false;
     state.isPaused = false;
     state.isContinuingConsultation = false;
@@ -1902,6 +1916,9 @@
     }
     const lastCreatedId = consultId;
 
+    consultationFormEpoch++;
+    state.isContinuingConsultation = false;
+    state.recordingConsultationId = null;
     state.pendingExamFiles = [];
     state.pendingAudioFiles = [];
     state.preTranscribedExamsText = '';
@@ -1930,6 +1947,7 @@
     if (liveRefCond) liveRefCond.value = '';
     if (liveRefExtra) liveRefExtra.value = '';
     if (liveRefEditor) liveRefEditor.value = '';
+    clearZScoreInputs();
     updateQuickNotesExamBadge();
     showToast(`▶️ Transcrevendo ${files.length} áudio(s) com os dados preenchidos!`);
     await refreshQueueSidebar();
@@ -2008,6 +2026,9 @@
       await window.ScribeDB.saveExamFile(consultId, exam);
     }
 
+    consultationFormEpoch++;
+    state.isContinuingConsultation = false;
+    state.recordingConsultationId = null;
     state.pendingExamFiles = [];
     state.pendingAudioFiles = [];
     state.preTranscribedExamsText = '';
@@ -2036,6 +2057,7 @@
     if (liveRefCond) liveRefCond.value = '';
     if (liveRefExtra) liveRefExtra.value = '';
     if (liveRefEditor) liveRefEditor.value = '';
+    clearZScoreInputs();
     updateQuickNotesExamBadge();
     showToast('📄 Laudos / Notas enviados para a fila de estruturação!');
     await refreshQueueSidebar();
@@ -2613,7 +2635,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_85', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_86', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3659,7 +3681,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       transcriptCandidate,
       consultVdVisitDate,
       consultation.quickNotes || '',
-      consultation.zScoreSummary || ''
+      consultation.zScoreSummary || '',
+      examFiles.length > 0 || Boolean(preExams),
+      preExams
     );
 
     // Filtra alertas falsos gerados pela IA sobre alergia/tabagismo e faz auditoria determinística real sobre o texto final limpo
@@ -4651,7 +4675,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
   // Garante deterministicamente via código que NENHUMA condição de saúde anterior ("#"), NENHUMA sub-linha ("- "),
   // NENHUMA informação de Ecografia na IG, NENHUM exame anterior e NENHUMA formatação de Vacinas/Sorologias/Paridade sejam perdidos!
-  function enforcePreviousHeaderAndExams(evolutionText, previousConsultationText, templateId, soapSubtypeHeader, patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '') {
+  function enforcePreviousHeaderAndExams(evolutionText, previousConsultationText, templateId, soapSubtypeHeader, patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '') {
     let text = String(evolutionText || '');
     if (!text || /Áudio sem conteúdo de consulta médica/i.test(text)) return text;
 
@@ -5194,6 +5218,72 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           ? parsedPrev.usgLines.map(extractExamDate).filter(Boolean)
           : [];
 
+        // GUARDA DETERMINÍSTICA ANTI-INVENÇÃO DE EXAMES COMPLEMENTARES:
+        // Quando NÃO há PDF/foto de exame anexado nem pré-transcrito, verifica se cada linha de exame gerada pela IA
+        // realmente possui lastro na transcrição de hoje ou nas Notas Rápidas (bloqueando 100% exames inventados ou copiados de exemplos!).
+        const todayExamEvidenceRaw = [preTranscribedExamsText || '', quickNotes || '', rawTranscript || ''].filter(Boolean).join('\n');
+        const hasTodayExamSourceToAudit = !hasAttachedExams && todayExamEvidenceRaw.trim().length >= 30;
+        const normExamEvidence = todayExamEvidenceRaw
+          .toLowerCase()
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const normExamEvidenceCompact = normExamEvidence.replace(/(\d)\.(\d{3})\b/g, '$1$2').replace(/,/g, '.');
+
+        const isExamLineSupportedByTodayEvidence = (examLine) => {
+          if (!hasTodayExamSourceToAudit) return true;
+          const lineStr = String(examLine || '');
+          const lineNorm = lineStr.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+          // Bloqueia assinaturas conhecidas de exemplos fictícios caso algum modelo antigo alucine
+          const isKnownPromptFingerprint =
+            (/hb\s*14[.,]2\b/.test(lineNorm) && /leuco\s*6\.?800\b/.test(lineNorm)) ||
+            (/hb\s*14[.,]1\b/.test(lineNorm) && /vcm\s*89[.,]3\b/.test(lineNorm)) ||
+            (/ferritina\s*267[.,]6\b/.test(lineNorm) && /transferrina\s*223[.,]1\b/.test(lineNorm));
+          if (isKnownPromptFingerprint && !normExamEvidenceCompact.includes('267.6') && !normExamEvidenceCompact.includes('6800') && !normExamEvidenceCompact.includes('89.3')) {
+            return false;
+          }
+
+          // Extrai números reais do exame (ignorando datas DD/MM/AAAA e anos 20xx)
+          const withoutDates = lineNorm.replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ').replace(/\b(?:19|20)\d{2}\b/g, ' ');
+          const nums = (withoutDates.match(/\b\d+(?:[.,]\d+)?\b/g) || [])
+            .map(n => n.replace(/(\d)\.(\d{3})\b/g, '$1$2').replace(/,/g, '.'))
+            .filter(n => n.length >= 2 || /\./.test(n));
+
+          const hasAnyNumberMatch = nums.some(n => {
+            const intPart = n.split('.')[0];
+            return normExamEvidenceCompact.includes(n) || (intPart.length >= 2 && new RegExp(`\\b${intPart.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(normExamEvidenceCompact));
+          });
+
+          if (/^-\s*labs\b/i.test(lineNorm)) {
+            if (nums.length > 0) {
+              return hasAnyNumberMatch;
+            }
+            // Lab puramente qualitativo (ex.: EQU sem alterações, SOF negativo, TR HIV NR): exige menção do exame no áudio/notas!
+            const qualExamTerms = ['equ', 'urina', 'urocultura', 'epf', 'parasitologico', 'fezes', 'sof', 'sangue oculto', 'hiv', 'sifilis', 'vdrl', 'hepatite', 'hbsag', 'anti-hcv', 'toxoplasmose', 'toxo', 'beta', 'gravidez', 'hemograma', 'glicemia', 'creatinina', 'colesterol', 'tsh', 'ferritina', 'psa', 'preventivo', 'citopatologico', 'papanicolau', 'biopsia'];
+            return qualExamTerms.some(term => lineNorm.includes(term) && normExamEvidence.includes(term));
+          }
+
+          // Exame de imagem / método gráfico (- USG, - TC, - RX, - RM, - ECG, - ECOCARDIO, etc.)
+          const modalityGroups = [
+            { lineRe: /\b(?:usg|us\b|ultrassom|ultrassonografia|eco(?:grafia)?)\b/, evRe: /\b(?:usg|us\b|ultrassom|ultrassonografia|ecografia|eco\b)\b/ },
+            { lineRe: /\b(?:tc\b|tomografia)\b/, evRe: /\b(?:tc\b|tomografia|tomo\b)\b/ },
+            { lineRe: /\b(?:rx\b|raio-?x|radiografia)\b/, evRe: /\b(?:rx\b|raio-?x|radiografia|chapa)\b/ },
+            { lineRe: /\b(?:rm\b|ressonancia)\b/, evRe: /\b(?:rm\b|ressonancia)\b/ },
+            { lineRe: /\b(?:ecg\b|eletrocardiograma)\b/, evRe: /\b(?:ecg\b|eletro(?:cardiograma)?)\b/ },
+            { lineRe: /\b(?:ecocardio)\b/, evRe: /\b(?:ecocardio|eco\s+do\s+coracao|fracao\s+de\s+ejecao)\b/ },
+            { lineRe: /\b(?:mamografia)\b/, evRe: /\b(?:mamografia|mamo\b)\b/ },
+            { lineRe: /\b(?:endoscopia|eda\b)\b/, evRe: /\b(?:endoscopia|eda\b)\b/ },
+            { lineRe: /\b(?:colonoscopia)\b/, evRe: /\b(?:colonoscopia|colono\b)\b/ },
+            { lineRe: /\b(?:espirometria)\b/, evRe: /\b(?:espirometria|prova\s+de\s+funcao\s+pulmonar)\b/ },
+            { lineRe: /\b(?:densitometria)\b/, evRe: /\b(?:densitometria)\b/ },
+            { lineRe: /\b(?:holter|mapa\b|teste\s+ergometrico|cintilografia|cateterismo)\b/, evRe: /\b(?:holter|mapa\b|ergometrico|esteira|cintilografia|cateterismo)\b/ }
+          ];
+          const matchedModality = modalityGroups.find(g => g.lineRe.test(lineNorm));
+          if (matchedModality) {
+            return matchedModality.evRe.test(normExamEvidence) || hasAnyNumberMatch;
+          }
+          return hasAnyNumberMatch;
+        };
+
         // Mescla e desduplica exames laboratoriais por data (garantindo que a mesma data NUNCA fique duplicada!)
         const rawCandidateLabs = [];
         if (hasPrevLabs) {
@@ -5205,6 +5295,10 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           const dateStr = extractExamDate(cl);
           if (!isPrenatal && (prevOldLabKeys.includes(normLineKey(cl)) || (dateStr && prevOldLabDates.includes(dateStr)))) {
             continue; // Bloqueia cópia de exame antigo no SOAP!
+          }
+          if (!isExamLineSupportedByTodayEvidence(cl)) {
+            console.warn('[Anti-Alucinação Exames] Removida linha laboratorial sem lastro na consulta de hoje:', cl);
+            continue;
           }
           rawCandidateLabs.push(cl.trim());
         }
@@ -5279,6 +5373,10 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           const dateStr = extractExamDate(cu);
           if (!isPrenatal && (prevOldUsgKeys.includes(normLineKey(cu)) || (dateStr && prevOldUsgDates.includes(dateStr)))) {
             continue; // Bloqueia cópia de USG antigo no SOAP!
+          }
+          if (!isExamLineSupportedByTodayEvidence(cu)) {
+            console.warn('[Anti-Alucinação Exames] Removido exame de imagem sem lastro na consulta de hoje:', cu);
+            continue;
           }
           addOrMergeUsgLine(cu);
         }
@@ -5363,7 +5461,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     return beforeSubj + subjContent + '\n' + afterSubj;
   }
 
-  function cleanAndExtractCidFromEvolution(evolutionText, existingCodes, templateId, previousConsultationText = '', soapSubtypeHeader = '', patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '') {
+  function cleanAndExtractCidFromEvolution(evolutionText, existingCodes, templateId, previousConsultationText = '', soapSubtypeHeader = '', patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '') {
     let text = fixBrazilianMedicationSpelling(evolutionText || '');
 
     // 1. Limpeza de linguagem informal / gírias no Subjetivo para adequação à semiologia médica formal
@@ -5407,8 +5505,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     // 2. Remove frases metalinguísticas inaceitáveis no Objetivo e padroniza formato fixo + bloqueia sistemas não avaliados
     text = text.replace(/OBJETIVO\s*\n\s*(?:Exame\s+f[íi]sico\s+n[ãa]o\s+detalhado[^\n]*|Exame\s+f[íi]sico\s+n[ãa]o\s+mencionado[^\n]*|N[ãa]o\s+detalhado\s+na\s+transcri[çc][ãa]o[^\n]*)\n*/gi, 'OBJETIVO\nBEG, LOC, MUC\n\n');
 
-    // 2.1 Normalização determinística do bloco OBJETIVO: mantém siglas padronizadas fixas e remove sistemas inventados que não constam no áudio/notas
-    const objSectionMatch = text.match(/(\nOBJETIVO\s*\n)([\s\S]*?)(\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|AVALIAÇÃO|CONDUTA|PLANO)\b|$)/i);
+    // 2.1 Normalização determinística do bloco OBJETIVO: mantém siglas padronizadas fixas e bloqueia
+    // rigorosamente sinais vitais numéricos e sistemas do exame físico inventados que NÃO constam no áudio/notas de hoje!
+    const objSectionMatch = text.match(/(\nOBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?\s*\n)([\s\S]*?)(\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|RASTREAMENTOS|AVALIAÇÃO|CONDUTA|PLANO)\b|$)/i);
     if (objSectionMatch) {
       const objHeader = objSectionMatch[1];
       let objBody = objSectionMatch[2] || '';
@@ -5418,6 +5517,48 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const isLgbt = templateId === 'lgbt_primeira' || templateId === 'lgbt_seguimento';
       const todayExamEvidence = `${rawTranscript || ''}\n${quickNotes || ''}\n${zScoreSummary || ''}`;
       const hasEvidenceToAudit = todayExamEvidence.trim().length >= 30;
+      const normObjEvidence = todayExamEvidence
+        .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/,/g, '.');
+
+      // Verifica se os números de um sinal vital/medida (PA, FC, FR, Tax, SpO2, HGT, Peso, Altura, IMC, Circunferência, AU, BCF)
+      // realmente existem no áudio/notas/Z-score de hoje (aceitando fala brasileira ex.: "12 por 8" <-> "120/80" e números por extenso!)
+      const SPOKEN_PT_NUMS = {
+        5: ['cinco'], 6: ['seis'], 7: ['sete'], 8: ['oito'], 9: ['nove'], 10: ['dez'],
+        11: ['onze'], 12: ['doze'], 13: ['treze'], 14: ['catorze', 'quatorze'], 15: ['quinze'],
+        16: ['dezesseis'], 17: ['dezessete'], 18: ['dezoito'], 19: ['dezenove'], 20: ['vinte'],
+        35: ['trinta e cinco'], 36: ['trinta e seis'], 37: ['trinta e sete'], 38: ['trinta e oito'], 39: ['trinta e nove']
+      };
+      const hasVitalNumberInEvidence = (vitalChunk) => {
+        const cleanChunk = String(vitalChunk || '').replace(/,/g, '.');
+        // PA: ex. 120/80 ou 120x80 -> aceita 120, 80, ou fala reduzida 12 & 8 (ou palavras "doze" / "oito")
+        const paMatch = cleanChunk.match(/\b(\d{2,3})\s*[\/x×]\s*(\d{2,3})\b/i);
+        if (paMatch) {
+          const sys = parseInt(paMatch[1], 10);
+          const dia = parseInt(paMatch[2], 10);
+          const sysShort = sys >= 50 && sys % 10 === 0 ? sys / 10 : Math.floor(sys / 10);
+          const diaShort = dia >= 30 && dia % 10 === 0 ? dia / 10 : Math.floor(dia / 10);
+          const matchNumOrWord = (fullN, shortN) => {
+            if (new RegExp(`\\b${fullN}\\b`).test(normObjEvidence)) return true;
+            if (shortN >= 5 && shortN <= 25 && new RegExp(`\\b${shortN}\\b`).test(normObjEvidence)) return true;
+            const words = SPOKEN_PT_NUMS[shortN] || [];
+            return words.some(w => new RegExp(`\\b${w}\\b`).test(normObjEvidence));
+          };
+          return matchNumOrWord(sys, sysShort) && matchNumOrWord(dia, diaShort);
+        }
+        const nums = cleanChunk.match(/\b\d+(?:\.\d+)?\b/g) || [];
+        if (nums.length === 0) return true;
+        return nums.some(n => {
+          if (normObjEvidence.includes(n)) return true;
+          const intPart = parseInt(n.split('.')[0], 10);
+          if (!isNaN(intPart) && intPart >= 10 && new RegExp(`\\b${intPart}\\b`).test(normObjEvidence)) return true;
+          if (SPOKEN_PT_NUMS[intPart] && SPOKEN_PT_NUMS[intPart].some(w => normObjEvidence.includes(w))) return true;
+          return false;
+        });
+      };
+
+      const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso|Altura|IMC|PC|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
 
       const normalizedObjLines = objBody.split('\n').map(l => {
         let ln = l.trim().replace(/^[-•*]\s*/, '');
@@ -5442,6 +5583,35 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           .replace(/^Frequ[êe]ncia\s+respirat[óo]ria\s*:\s*/i, 'FR: ')
           .replace(/^Temperatura(?:\s+axilar)?\s*:\s*/i, 'Tax: ')
           .replace(/^Satura[çc][ãa]o(?:\s+de\s+O2)?\s*:\s*/i, 'SpO2: ');
+
+        // Se a linha junta vários sinais vitais separados por "|" (ex.: "PA: 120/80 mmHg | FC: 74 bpm | Peso: 78 kg"),
+        // audita CADA sinal vital individualmente e remove qualquer um cujo valor numérico foi inventado!
+        if (hasEvidenceToAudit && isVitalLabelRe.test(ln)) {
+          const chunks = ln.split(/\s*\|\s*/);
+          const keptChunks = [];
+          for (const ch of chunks) {
+            const cTrim = ch.trim();
+            if (!cTrim) continue;
+            const hasDigits = /\d/.test(cTrim);
+            if (!hasDigits) {
+              keptChunks.push(cTrim);
+              continue;
+            }
+            // IMC pode ser calculado pela IA quando Peso e Altura foram citados — permite se Peso+Altura existirem ou o número existir
+            const isImcComputed = /^IMC\s*:/i.test(cTrim) && /\bpeso\b|\bkg\b|\bquilo/i.test(normObjEvidence) && /\baltura\b|\bestatura\b|\b1[.,]\d{2}\b|\b\d{3}\s*cm\b/i.test(normObjEvidence);
+            if (isImcComputed || hasVitalNumberInEvidence(cTrim)) {
+              keptChunks.push(cTrim);
+            } else {
+              console.warn('[Anti-Alucinação Objetivo] Removido sinal vital inventado sem lastro no áudio/notas:', cTrim);
+              // Em modelos com campos fixos (LGBTQIAP+ / Pré-Natal), mantém o rótulo em branco em vez de apagar a linha estrutural
+              const fixedFieldMatch = cTrim.match(/^(Peso|Altura|IMC|PA|Circunfer[êe]ncia\s+Abdominal|AU|BCF)\s*:/i);
+              if ((isLgbt || isPrenatal) && fixedFieldMatch && chunks.length === 1) {
+                keptChunks.push(`${fixedFieldMatch[1]}: —`);
+              }
+            }
+          }
+          ln = keptChunks.join(' | ');
+        }
         return ln;
       }).filter(ln => {
         if (!ln) return false;
@@ -5453,12 +5623,18 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         if (/^Pele\s*:/i.test(ln) && !/\b(?:pele|exantema|mancha|les[ãa]o|les[õo]es|pet[ée]quia|eritema|prurido|descama|ferida|cicatriz|n[óo]dulo|p[áa]pula|ves[íi]cula|bolha|urtic[áa]ria)\b/i.test(todayExamEvidence)) {
           return false;
         }
-        // Em SOAP Geral / VD / Interconsulta (onde o modelo base tem apenas BEG, LOC, MUC), não permite inventar AC/AP/ABD/MMII "normais" se não avaliados
-        if (!isPueri && !isPrenatal && !isLgbt) {
+        // Em SOAP Geral, VD, Interconsulta e LGBTQIAP+ (e Pré-Natal exceto ABD padrão), bloqueia segmentos físicos não examinados!
+        if (!isPueri) {
           if (/^AC\s*:/i.test(ln) && !/\b(?:cora[çc][ãa]o|card[íi]ac|ausculta|sopro|ritmo|bulha|rcr|bnf|2t|ac\b|batimento)\b/i.test(todayExamEvidence)) return false;
           if (/^AP\s*:/i.test(ln) && !/\b(?:pulm[ãa]o|pulmonar|ausculta|respir|murm[úu]rio|sibilo|ronco|estertor|mv\+|mvud|sra|ap\b|tosse|falta\s+de\s+ar|dispneia|peito)\b/i.test(todayExamEvidence)) return false;
-          if (/^ABD\s*:/i.test(ln) && !/\b(?:abd[ôo]m|barriga|palpa[çc][ãa]o|epig[áa]str|fossa\s+il[íi]aca|hipoc[ôo]ndrio|rha|visceromegal|blumberg|murphy|giordano|abd\b|deita|maca)\b/i.test(todayExamEvidence)) return false;
+          if (!isPrenatal && /^ABD\s*:/i.test(ln) && !/\b(?:abd[ôo]m|barriga|palpa[çc][ãa]o|epig[áa]str|fossa\s+il[íi]aca|hipoc[ôo]ndrio|rha|visceromegal|blumberg|murphy|giordano|abd\b|deita|maca)\b/i.test(todayExamEvidence)) return false;
           if (/^MMII\s*:/i.test(ln) && !/\b(?:mmii|membro[s]?\s+inferior|perna|tornozelo|p[ée]s?|edema|incha[çc]o|panturrilha|pulso[s]?\s+pedios|homans|cacifo)\b/i.test(todayExamEvidence)) return false;
+          if (/^Oroscopia\s*:/i.test(ln) && !/\b(?:garganta|oroscopia|orofaringe|am[íi]gdala|faringe|boca|l[íi]ngua|abaixador|esp[áa]tula|exsudato|placa)\b/i.test(todayExamEvidence)) return false;
+          if (/^Otoscopia\s*:/i.test(ln) && !/\b(?:ouvido|otoscopia|otosc[óo]pio|orelha|t[íi]mpano|membrana\s+timp[âa]nica|conduto|cer[úu]men|cerume|otalgia)\b/i.test(todayExamEvidence)) return false;
+          if (/^(?:Tireoide|Pesco[çc]o|Cabe[çc]a\s+e\s+pesco[çc]o|Linfonodos)\s*:/i.test(ln) && !/\b(?:tireoide|pesco[çc]o|cervical|linfonodo|g[âa]nglio|n[óo]dulo|b[óo]cio|palpa[çc][ãa]o)\b/i.test(todayExamEvidence)) return false;
+          if (/^Mamas?\s*:/i.test(ln) && !/\b(?:mama|mamas|seio|broto\s+mam[áa]rio|n[óo]dulo|mamilo|descarga\s+papilar|axila|ginecomastia)\b/i.test(todayExamEvidence)) return false;
+          if (/^(?:Osteomuscular|Aparelho\s+locomotor|Articula[çc][õo]es|Coluna)\s*:/i.test(ln) && !/\b(?:joelho|ombro|punho|m[ãa]o|tornozelo|p[ée]|quadril|coluna|lombar|cervical|articula|mobilidade|for[çc]a|marcha|lasegue|phalen|tinel|edema|crepit|dor\s+a\s+palpa)\b/i.test(todayExamEvidence)) return false;
+          if (/^(?:Genit[áa]lia|Exame\s+ginecol[óo]gico|Toque\s+(?:retal|vaginal)|Especular)\s*:/i.test(ln) && !/\b(?:genit|vagina|vulva|colo|especul|toque|pr[óo]stata|p[êe]nis|test[íi]culo|escroto|corrimento|les[ãa]o\s+genital|preventivo|coleta)\b/i.test(todayExamEvidence)) return false;
         }
         return true;
       });
@@ -5544,7 +5720,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
     }
 
-    text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary);
+    text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText);
 
     // 3.1 Garantia determinística de importação do Controle de HGT e Controle de PA descritos nas Anotações Rápidas
     if (quickNotes && quickNotes.trim() && /\n\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
