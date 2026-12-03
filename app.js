@@ -2758,7 +2758,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_88', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_89', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -9642,9 +9642,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     });
     document.getElementById('tabBtnHistory')?.addEventListener('click', () => switchMainPage('pageHistory'));
 
-    // Botão [ ✕ Fechar ] da Evolução do Paciente + botão flutuante fixo no topo + clique fora do cartão + tecla ESC
+    // Botão [ ✕ ] fixo no cabeçalho da Evolução do Paciente + clique fora do cartão + tecla ESC
     document.getElementById('btnClosePatientModal')?.addEventListener('click', closePatientDetailModal);
-    document.getElementById('btnFloatingClosePatientModal')?.addEventListener('click', closePatientDetailModal);
     document.getElementById('patientDetailModal')?.addEventListener('click', (e) => {
       if (e.target && e.target.id === 'patientDetailModal') {
         closePatientDetailModal();

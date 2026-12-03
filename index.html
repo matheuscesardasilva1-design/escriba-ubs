@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Prontuário Clínico APS - Evolução & Regulação</title>
   <link id="dynamicFavicon" rel="icon" type="image/png" href="" />
-  <link rel="stylesheet" href="styles.css?v=20261202_88" />
+  <link rel="stylesheet" href="styles.css?v=20261202_89" />
   <script>
     (function() {
       try {
@@ -54,7 +54,7 @@
     <div class="brand" id="brandHomeBtn" style="cursor: pointer;" title="Ir para a primeira página">
       <div class="brand-icon">⚕</div>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" style="font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 6px; background: rgba(99, 102, 241, 0.12); color: #6366f1; border: 1px solid rgba(99, 102, 241, 0.25); margin-left: 5px; white-space: nowrap; opacity: 0.85;" title="Versão atual carregada pelo navegador">v2026.12.02-88</span>
+      <span id="appVersionBadge" style="font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 6px; background: rgba(99, 102, 241, 0.12); color: #6366f1; border: 1px solid rgba(99, 102, 241, 0.25); margin-left: 5px; white-space: nowrap; opacity: 0.85;" title="Versão atual carregada pelo navegador">v2026.12.02-89</span>
     </div>
 
     <nav class="nav-tabs">
@@ -702,7 +702,6 @@
        Não sai da lista do Histórico e não perde seus filtros!
        ======================================================================== -->
   <div class="patient-modal-backdrop" id="patientDetailModal">
-    <button type="button" id="btnFloatingClosePatientModal" class="btn-floating-close-x" title="Fechar atendimento (Atalho: ESC)" aria-label="Fechar atendimento">✕</button>
     <div class="patient-modal-sheet">
       <div class="sheet-top-bar">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -712,40 +711,41 @@
           <span id="viewDateLabel" style="font-size: 12.5px; color: var(--text-muted); font-weight: 600;"></span>
         </div>
 
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-primary" id="btnContinueRecordingPatient" title="Abrir novamente a folha deste mesmo paciente para gravar uma continuação e juntar na mesma evolução">
-            ➕ Continuar Atendimento
-          </button>
-          <label id="btnUploadPostVdAudioLabel" class="btn btn-secondary" style="cursor: pointer; font-weight: 700; color: #0284c7; border-color: #7dd3fc;" title="Enviar arquivo de áudio adicional para juntar nesta evolução">
-            <span id="btnUploadPostVdAudioText">📂 + Enviar Áudio Extra</span>
-            <input type="file" id="continuationAudioFileInput" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm" multiple style="display: none;" />
-          </label>
-          <button type="button" class="btn btn-secondary" id="btnToggleEvolvedPEC">
-            📌 Marcar como Evoluído no PEC
-          </button>
-          <audio id="savedAudioPlayer" controls style="display: none;"></audio>
-          <button type="button" class="btn btn-secondary" id="btnDownloadAudio" style="display: none;">
-            ⬇️ Arquivo
-          </button>
-          <button type="button" class="btn btn-secondary" id="btnReprocessConsultation" title="Reprocessar">
-            🔄 Atualizar
-          </button>
-          <button type="button" class="btn btn-secondary" id="btnRetranscribeWithGemini" style="display: none; font-weight: 700; color: #1d4ed8; border-color: #93c5fd; background: #eff6ff;" title="Não gostou da transcrição local? Clique para enviar o áudio gravado direto para o Gemini na nuvem e refazer do zero">
-            ☁️ Re-transcrever no Gemini
-          </button>
-          <button type="button" class="btn btn-secondary" id="btnRestorePrevVersion" style="display: none;" title="Voltar para a versão da evolução que existia antes da última atualização/continuação">
-            ↩️ Versão anterior
-          </button>
-          <button type="button" class="btn btn-secondary" id="btnDeleteConsultation" style="color: var(--danger);">
-            🗑️ Excluir
-          </button>
-          <button type="button" class="btn btn-secondary" id="btnReportBugFromConsultation" title="Reportar um problema ocorrido neste atendimento (diagnóstico técnico anônimo)">
-            🐞 Bug
-          </button>
-          <button type="button" class="btn-close-x" id="btnClosePatientModal" title="Fechar e voltar para a lista (Atalho: Tecla ESC)">
-            ✕ Fechar
-          </button>
-        </div>
+        <button type="button" class="btn-close-x" id="btnClosePatientModal" title="Fechar e voltar para a lista (Atalho: Tecla ESC)" aria-label="Fechar atendimento">
+          ✕
+        </button>
+      </div>
+
+      <div class="sheet-actions-bar">
+        <button type="button" class="btn btn-primary" id="btnContinueRecordingPatient" title="Abrir novamente a folha deste mesmo paciente para gravar uma continuação e juntar na mesma evolução">
+          ➕ Continuar Atendimento
+        </button>
+        <label id="btnUploadPostVdAudioLabel" class="btn btn-secondary" style="cursor: pointer; font-weight: 700; color: #0284c7; border-color: #7dd3fc;" title="Enviar arquivo de áudio adicional para juntar nesta evolução">
+          <span id="btnUploadPostVdAudioText">📂 + Enviar Áudio Extra</span>
+          <input type="file" id="continuationAudioFileInput" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm" multiple style="display: none;" />
+        </label>
+        <button type="button" class="btn btn-secondary" id="btnToggleEvolvedPEC">
+          📌 Marcar como Evoluído no PEC
+        </button>
+        <audio id="savedAudioPlayer" controls style="display: none;"></audio>
+        <button type="button" class="btn btn-secondary" id="btnDownloadAudio" style="display: none;">
+          ⬇️ Arquivo
+        </button>
+        <button type="button" class="btn btn-secondary" id="btnReprocessConsultation" title="Reprocessar">
+          🔄 Atualizar
+        </button>
+        <button type="button" class="btn btn-secondary" id="btnRetranscribeWithGemini" style="display: none; font-weight: 700; color: #1d4ed8; border-color: #93c5fd; background: #eff6ff;" title="Não gostou da transcrição local? Clique para enviar o áudio gravado direto para o Gemini na nuvem e refazer do zero">
+          ☁️ Re-transcrever no Gemini
+        </button>
+        <button type="button" class="btn btn-secondary" id="btnRestorePrevVersion" style="display: none;" title="Voltar para a versão da evolução que existia antes da última atualização/continuação">
+          ↩️ Versão anterior
+        </button>
+        <button type="button" class="btn btn-secondary" id="btnDeleteConsultation" style="color: var(--danger);">
+          🗑️ Excluir
+        </button>
+        <button type="button" class="btn btn-secondary" id="btnReportBugFromConsultation" title="Reportar um problema ocorrido neste atendimento (diagnóstico técnico anônimo)">
+          🐞 Bug
+        </button>
       </div>
 
       <!-- BARRA DE ALTERAÇÃO DE MODELO E REPROCESSAMENTO IMEDIATO -->
@@ -1294,9 +1294,9 @@
   <div class="toast" id="toastNotification"></div>
 
   <!-- SCRIPTS LOCAIS -->
-  <script src="templates.js?v=20261202_88"></script>
-  <script src="zscore.js?v=20261202_88"></script>
-  <script src="db.js?v=20261202_88"></script>
-  <script src="app.js?v=20261202_88"></script>
+  <script src="templates.js?v=20261202_89"></script>
+  <script src="zscore.js?v=20261202_89"></script>
+  <script src="db.js?v=20261202_89"></script>
+  <script src="app.js?v=20261202_89"></script>
 </body>
 </html>
