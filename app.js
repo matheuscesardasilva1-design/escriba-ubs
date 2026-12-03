@@ -4,6 +4,42 @@
 // ============================================================================
 
 (function() {
+  // Buffer circular leve de erros técnicos (LGPD-safe: sanitiza qualquer chave API / token)
+  const recentTechnicalErrors = [];
+  function sanitizeDiagnosticText(str) {
+    return String(str || '')
+      .replace(/AIza[0-9A-Za-z_-]{12,}/g, 'AIza***REDACTED***')
+      .replace(/AQ\.[0-9A-Za-z._-]{12,}/g, 'AQ.***REDACTED***')
+      .replace(/key=[0-9A-Za-z._-]+/gi, 'key=***REDACTED***')
+      .slice(0, 320);
+  }
+  function pushTechnicalError(kind, rawDetail) {
+    const clean = sanitizeDiagnosticText(rawDetail);
+    if (!clean) return;
+    const stamp = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    recentTechnicalErrors.push(`[${stamp}] ${kind}: ${clean}`);
+    if (recentTechnicalErrors.length > 15) {
+      recentTechnicalErrors.shift();
+    }
+  }
+  window.addEventListener('error', (ev) => {
+    const loc = ev?.filename ? ` (${String(ev.filename).split('/').pop()}:${ev.lineno || 0})` : '';
+    pushTechnicalError('JS Error', `${ev?.message || 'Erro desconhecido'}${loc}`);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev?.reason;
+    const msg = reason?.message || (typeof reason === 'string' ? reason : 'Promise rejeitada');
+    pushTechnicalError('Async Error', msg);
+  });
+  const origConsoleError = console.error.bind(console);
+  console.error = (...args) => {
+    try {
+      const joined = args.map(a => (a && a.message) ? a.message : (typeof a === 'string' ? a : '')).filter(Boolean).join(' ');
+      if (joined) pushTechnicalError('console.error', joined);
+    } catch (_) {}
+    origConsoleError(...args);
+  };
+
   const state = {
     selectedTemplateId: 'geral',
     templateLocked: false,
@@ -68,6 +104,12 @@
     return k ? k.slice(-8) : 'default';
   }
 
+  function safeLocalStorageSet(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch (_) {}
+  }
+
   function normalizeCompare(s) {
     return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
   }
@@ -87,7 +129,7 @@
     const list = getDisabledModelsForKey(apiKey);
     if (!list.includes(clean)) {
       list.push(clean);
-      localStorage.setItem(storageKey, JSON.stringify(list));
+      safeLocalStorageSet(storageKey, JSON.stringify(list));
     }
     const workKey = 'ubs_working_model_' + getKeyShortHash(apiKey);
     if (localStorage.getItem(workKey) === clean) {
@@ -95,11 +137,14 @@
     }
   }
 
+  function getDailyExhaustedModelsKey(apiKey) {
+    const today = new Date().toISOString().slice(0, 10);
+    return `ubs_exhausted_${today}_${getKeyShortHash(apiKey)}`;
+  }
+
   function getExhaustedModelsForToday(apiKey) {
     try {
-      const today = new Date().toISOString().slice(0, 10);
-      const storageKey = `ubs_exhausted_${today}_${getKeyShortHash(apiKey)}`;
-      return JSON.parse(localStorage.getItem(storageKey) || '[]');
+      return JSON.parse(localStorage.getItem(getDailyExhaustedModelsKey(apiKey)) || '[]');
     } catch (_) {
       return [];
     }
@@ -108,12 +153,11 @@
   function markModelExhaustedForToday(modelName, apiKey) {
     const clean = String(modelName || '').replace(/^models\//, '').trim();
     if (!clean) return;
-    const today = new Date().toISOString().slice(0, 10);
-    const storageKey = `ubs_exhausted_${today}_${getKeyShortHash(apiKey)}`;
+    const storageKey = getDailyExhaustedModelsKey(apiKey);
     const list = getExhaustedModelsForToday(apiKey);
     if (!list.includes(clean)) {
       list.push(clean);
-      localStorage.setItem(storageKey, JSON.stringify(list));
+      safeLocalStorageSet(storageKey, JSON.stringify(list));
     }
     const workKey = 'ubs_working_model_' + getKeyShortHash(apiKey);
     if (localStorage.getItem(workKey) === clean) {
@@ -124,7 +168,7 @@
   function rememberWorkingModelForKey(modelName, apiKey) {
     const clean = String(modelName || '').replace(/^models\//, '').trim();
     if (clean && !clean.includes('3.7') && !clean.includes('live') && !clean.includes('gemma')) {
-      localStorage.setItem('ubs_working_model_' + getKeyShortHash(apiKey), clean);
+      safeLocalStorageSet('ubs_working_model_' + getKeyShortHash(apiKey), clean);
     }
   }
 
@@ -353,7 +397,7 @@
   }
 
   function saveTemplatesToLocal() {
-    localStorage.setItem('ubs_custom_templates_v11', JSON.stringify(state.templates));
+    safeLocalStorageSet('ubs_custom_templates_v11', JSON.stringify(state.templates));
   }
 
   // Limites diários oficiais por Chave API no Google AI Studio (Modelos Multimodais de Áudio)
@@ -441,7 +485,7 @@
     state.dailyTokensUsed += (tokensAdded || 0);
     state.dailyConsultationsProcessed += 1;
     state.recentApiCallsTimestamps.push(Date.now());
-    localStorage.setItem(getTodayKey(), JSON.stringify({
+    safeLocalStorageSet(getTodayKey(), JSON.stringify({
       tokens: state.dailyTokensUsed,
       count: state.dailyConsultationsProcessed
     }));
@@ -2085,11 +2129,13 @@
     const pctBadge = document.getElementById('liveProcessingPercentBadge');
     const barWrap = document.getElementById('liveProcessingBarWrap');
     const barFill = document.getElementById('liveProcessingBarFill');
+    const bannerSteps = document.getElementById('liveProcessingStepsRow');
     const spinner = document.getElementById('liveProcSpinner');
     const btnCancelBanner = document.getElementById('btnCancelLiveProcessing');
 
     if (!progressObj) {
       if (btnCancelBanner) btnCancelBanner.style.display = 'none';
+      if (bannerSteps) bannerSteps.style.display = 'none';
       return;
     }
 
@@ -2097,6 +2143,14 @@
     const stageText = progressObj.stageLabel || getStageDescriptionForPercent(pct);
     const extraQueue = progressObj.extraQueueCount > 0 ? ` (+${progressObj.extraQueueCount} na fila)` : '';
     const modelSuffix = progressObj.modelStatus ? ` • ${progressObj.modelStatus}` : '';
+
+    const realSteps = [
+      { shortLabel: '1. Áudio', fullLabel: '1. Áudio & Anexos', done: pct >= 15, active: pct < 15 },
+      { shortLabel: '2. Transcrição', fullLabel: '2. Transcrição da Fala', done: pct >= 60, active: pct >= 15 && pct < 60 },
+      { shortLabel: '3. Estrutura SOAP', fullLabel: '3. Estrutura Clínica SOAP', done: pct >= 88, active: pct >= 60 && pct < 88 },
+      { shortLabel: '4. Auditoria', fullLabel: '4. Auditoria & CIAP/CID', done: pct >= 99, active: pct >= 88 && pct < 99 },
+      { shortLabel: '5. Pronto', fullLabel: '5. Pronto', done: pct >= 100, active: false }
+    ];
 
     // 1. Atualiza a barra fixa no topo da tela
     if (banner && bannerText) {
@@ -2112,6 +2166,15 @@
       }
       if (barWrap) barWrap.style.display = 'block';
       if (barFill) barFill.style.width = `${pct}%`;
+      if (bannerSteps) {
+        bannerSteps.style.display = 'flex';
+        bannerSteps.innerHTML = realSteps.map(s => {
+          const icon = s.done ? '✅' : (s.active ? '⏳' : '⚪');
+          const bg = s.done ? '#dcfce7' : (s.active ? '#dbeafe' : 'rgba(255,255,255,0.65)');
+          const col = s.done ? '#166534' : (s.active ? '#1d4ed8' : '#64748b');
+          return `<span style="background:${bg};color:${col};padding:2px 7px;border-radius:99px;border:1px solid rgba(99,102,241,0.18);">${icon} ${s.shortLabel}</span>`;
+        }).join('');
+      }
       bannerText.textContent = `${stageText} "${progressObj.patientLabel}" (${progressObj.elapsedSec || 0}s)${modelSuffix}${extraQueue}`;
     }
 
@@ -2145,18 +2208,11 @@
       if (modalPct) modalPct.textContent = `${pct}%`;
       if (modalFill) modalFill.style.width = `${pct}%`;
       if (modalSteps) {
-        const steps = [
-          { label: '1. Áudio & Anexos', done: pct >= 20, active: pct < 20 },
-          { label: '2. Transcrição da Fala', done: pct >= 56, active: pct >= 20 && pct < 56 },
-          { label: '3. # Condições, Subjetivo & Objetivo', done: pct >= 78, active: pct >= 56 && pct < 78 },
-          { label: '4. Exames, Avaliação & Conduta', done: pct >= 93, active: pct >= 78 && pct < 93 },
-          { label: '5. Revisão Final & CIAP/CID', done: pct >= 100, active: pct >= 93 && pct < 100 }
-        ];
-        modalSteps.innerHTML = steps.map(s => {
+        modalSteps.innerHTML = realSteps.map(s => {
           const icon = s.done ? '✅' : (s.active ? '⏳' : '⚪');
           const bg = s.done ? '#dcfce7' : (s.active ? '#e0e7ff' : '#f1f5f9');
           const col = s.done ? '#166534' : (s.active ? '#3730a3' : '#64748b');
-          return `<span style="background:${bg};color:${col};padding:3px 8px;border-radius:99px;">${icon} ${s.label}</span>`;
+          return `<span style="background:${bg};color:${col};padding:3px 8px;border-radius:99px;">${icon} ${s.fullLabel}</span>`;
         }).join('');
       }
       if (editor) {
@@ -2242,7 +2298,10 @@
       if (whisperWorkerInstance && whisperPendingRequests.size > 0) {
         try { whisperWorkerInstance.terminate(); } catch (_) {}
         whisperWorkerInstance = null;
-        whisperPendingRequests.forEach(({ reject }) => reject(createUserCancelledError()));
+        whisperPendingRequests.forEach(({ reject, timeoutId }) => {
+          if (timeoutId) clearTimeout(timeoutId);
+          reject(createUserCancelledError());
+        });
         whisperPendingRequests.clear();
       }
       return;
@@ -2341,13 +2400,26 @@
           elapsedSec += 0.5;
           const prevPct = state.activeProcessingProgress?.percent || 5;
           const existingCustomStage = state.activeProcessingProgress?.customStageLabel || '';
-          const isWhisperRunning = /Whisper|Decodificando|Baixando/i.test(existingCustomStage);
-          // Enquanto o Whisper reporta progresso real bloco a bloco, NÃO dispara a barra artificialmente até 94% nem apaga o texto dele!
-          const timeRatio = elapsedSec / estTotalSec;
-          const targetByTime = isWhisperRunning
-            ? prevPct
-            : Math.min(94, Math.round(18 + 76 * (1 - Math.exp(-1.55 * timeRatio))));
-          const nextPct = Math.min(94, Math.max(prevPct, targetByTime));
+          const isWhisperRunning = /Whisper|Decodificando|Baixando|Bloco\s+\d+/i.test(existingCustomStage);
+
+          // Limites reais por fase: a barra NUNCA dispara até 94% sem que a etapa real tenha avançado!
+          let nextPct = prevPct;
+          if (!isWhisperRunning) {
+            let phaseCeiling = 14;
+            if (prevPct >= 88) {
+              phaseCeiling = 96;
+            } else if (prevPct >= 60) {
+              phaseCeiling = 84;
+            } else if (prevPct >= 15) {
+              phaseCeiling = 55;
+            }
+            if (prevPct < phaseCeiling) {
+              const span = phaseCeiling - prevPct;
+              const trickleStep = span > 15 ? 1 : (Math.random() < 0.35 ? 1 : 0);
+              nextPct = Math.min(phaseCeiling, prevPct + trickleStep);
+            }
+          }
+
           updateLiveProcessingUI({
             consultId: nextItem.id,
             patientLabel: nextItem.patientLabel,
@@ -2474,6 +2546,8 @@
             nextItem.updatedAt = Date.now();
             await window.ScribeDB.saveConsultation(nextItem);
             if (banner && bannerText) {
+              const bannerStepsEl = document.getElementById('liveProcessingStepsRow');
+              if (bannerStepsEl) bannerStepsEl.style.display = 'none';
               banner.style.background = '#fee2e2';
               banner.style.color = '#991b1b';
               if (spinner) spinner.style.display = 'none';
@@ -2550,8 +2624,8 @@
 
   function setAudioEngineMode(mode) {
     const safe = (mode === 'auto' || mode === 'whisper') ? mode : 'cloud';
-    localStorage.setItem('ubs_audio_engine_mode', safe);
-    localStorage.setItem('ubs_whisper_enabled', safe === 'whisper' ? 'true' : 'false');
+    safeLocalStorageSet('ubs_audio_engine_mode', safe);
+    safeLocalStorageSet('ubs_whisper_enabled', safe === 'whisper' ? 'true' : 'false');
     updateWhisperModeUI();
   }
 
@@ -2593,7 +2667,7 @@
 
   function setLocalWhisperProfile(profile) {
     const safe = (profile === 'auto' || profile === 'small' || profile === 'turbo' || profile === 'turbo_compact') ? profile : 'auto';
-    localStorage.setItem('ubs_whisper_profile', safe);
+    safeLocalStorageSet('ubs_whisper_profile', safe);
     updateWhisperModeUI();
   }
 
@@ -2635,7 +2709,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_86', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_87', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3076,20 +3150,33 @@
       }
 
       let mergedFileText = '';
+      let completedSegCount = 0;
+      let totalSegElapsedMs = 0;
       for (let sIdx = 0; sIdx < segments.length; sIdx++) {
         const segPcm = segments[sIdx];
-        const segPct = 28 + Math.round(((fIdx + ((sIdx + 0.2) / Math.max(1, segments.length))) / Math.max(1, blobsArray.length)) * 34);
+        const segPctBefore = 26 + Math.round(((fIdx + (sIdx / Math.max(1, segments.length))) / Math.max(1, blobsArray.length)) * 34);
+        const avgSecPerSeg = completedSegCount > 0 ? (totalSegElapsedMs / completedSegCount) / 1000 : 0;
+        const remainingSegs = Math.max(0, segments.length - sIdx);
+        const etaSuffixBefore = (avgSecPerSeg > 0 && remainingSegs > 0)
+          ? ` • ~${Math.max(1, Math.round(avgSecPerSeg * remainingSegs))}s restantes`
+          : '';
         if (onProgressMilestone) {
-          const blockInfo = segments.length > 1 ? ` — bloco ${sIdx + 1}/${segments.length}` : '';
+          const blockInfo = segments.length > 1 ? ` — Bloco ${sIdx + 1}/${segments.length}` : '';
           const fileInfo = blobsArray.length > 1 ? ` (áudio ${fIdx + 1}/${blobsArray.length})` : '';
-          onProgressMilestone(segPct, `🎙️ Etapa 1/2 (${profileLabel} • ${devTag})${fileInfo}${blockInfo}...`);
+          onProgressMilestone(segPctBefore, `🎙️ Etapa 1/2 (${profileLabel} • ${devTag})${fileInfo}${blockInfo}${etaSuffixBefore}`);
         }
 
         // Pula janelas de silêncio absoluto (evita alucinação em pausas longas)
         if (computePcmRms(segPcm) < 0.0012) {
+          completedSegCount++;
+          const segPctDone = 26 + Math.round(((fIdx + ((sIdx + 1) / Math.max(1, segments.length))) / Math.max(1, blobsArray.length)) * 34);
+          if (onProgressMilestone) {
+            onProgressMilestone(segPctDone, `🎙️ Etapa 1/2 (${profileLabel} • ${devTag}) — Bloco ${sIdx + 1}/${segments.length} concluído (silêncio)`);
+          }
           continue;
         }
 
+        const segStartedAt = Date.now();
         const segCopy = new Float32Array(segPcm);
         // Watchdog de 55s por bloco de 28s: se o WebGPU travar, encerra e cai imediatamente para o Gemini!
         const segRes = await sendWhisperWorkerRequest(
@@ -3098,8 +3185,19 @@
           null,
           55000
         );
+        totalSegElapsedMs += (Date.now() - segStartedAt);
+        completedSegCount++;
         if (segRes && segRes.text && segRes.text.trim()) {
           mergedFileText = mergeOverlapText(mergedFileText, segRes.text.trim());
+        }
+        const segPctAfter = 26 + Math.round(((fIdx + ((sIdx + 1) / Math.max(1, segments.length))) / Math.max(1, blobsArray.length)) * 34);
+        const avgAfterSec = (totalSegElapsedMs / completedSegCount) / 1000;
+        const remAfterSegs = Math.max(0, segments.length - (sIdx + 1));
+        const etaAfterText = remAfterSegs > 0
+          ? ` • ~${Math.max(1, Math.round(avgAfterSec * remAfterSegs))}s restantes`
+          : '';
+        if (onProgressMilestone) {
+          onProgressMilestone(segPctAfter, `🎙️ Etapa 1/2 (${profileLabel} • ${devTag}) — Bloco ${sIdx + 1}/${segments.length} concluído${etaAfterText}`);
         }
       }
 
@@ -7450,7 +7548,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         c.autoRetryCount = tries + 1;
         c.status = 'queued';
         c.errorMessage = '';
-        if (c.chunkCount > 0) {
+        const hasFreshStage1 = Boolean(
+          c.rawTranscript
+          && c.rawTranscript.trim().length >= 30
+          && c.rawTranscript.trim() !== String(c.previousRawTranscript || '').trim()
+        );
+        if (c.chunkCount > 0 && !hasFreshStage1) {
           if (c.previousRawTranscript && c.previousRawTranscript.length >= 50) {
             c.previousEvolutionText = '';
           }
@@ -7563,8 +7666,23 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     }
   }
 
+  let activeAudioObjectUrl = null;
+
+  function revokeActiveAudioObjectUrl() {
+    if (activeAudioObjectUrl) {
+      try { URL.revokeObjectURL(activeAudioObjectUrl); } catch (_) {}
+      activeAudioObjectUrl = null;
+    }
+    const audioPlayer = document.getElementById('savedAudioPlayer');
+    if (audioPlayer) {
+      try { audioPlayer.pause(); } catch (_) {}
+      audioPlayer.removeAttribute('src');
+    }
+  }
+
   function closePatientDetailModal() {
     state.activeConsultationId = null;
+    revokeActiveAudioObjectUrl();
     const modal = document.getElementById('patientDetailModal');
     if (modal) modal.style.display = 'none';
   }
@@ -7859,8 +7977,10 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const fullDateStr = dt.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' }) +
       ', ' + dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
-    document.getElementById('viewPatientTitle').textContent = consult.patientLabel;
-    document.getElementById('viewTemplateBadge').textContent = `${consult.templateIcon || '🩺'} ${consult.templateName}`;
+    const titleEl = document.getElementById('viewPatientTitle');
+    if (titleEl) titleEl.textContent = consult.patientLabel;
+    const badgeEl = document.getElementById('viewTemplateBadge');
+    if (badgeEl) badgeEl.textContent = `${consult.templateIcon || '🩺'} ${consult.templateName}`;
     const srcBadge = document.getElementById('viewTranscriptionSourceBadge');
     if (srcBadge) {
       if (consult.transcriptionEngine === 'whisper-local') {
@@ -7948,11 +8068,14 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     }
 
     const errBanner = document.getElementById('viewErrorBanner');
-    if (consult.status === 'error') {
-      errBanner.style.display = 'flex';
-      document.getElementById('viewErrorText').textContent = `Registro salvo no disco local. Detalhe: ${consult.errorMessage}`;
-    } else {
-      errBanner.style.display = 'none';
+    const errTextEl = document.getElementById('viewErrorText');
+    if (errBanner) {
+      if (consult.status === 'error') {
+        errBanner.style.display = 'flex';
+        if (errTextEl) errTextEl.textContent = `Registro salvo no disco local. Detalhe: ${consult.errorMessage}`;
+      } else {
+        errBanner.style.display = 'none';
+      }
     }
 
     // Revalida deterministicamente alertas de auditoria da evolução aberta para eliminar qualquer falso positivo salvo anteriormente
@@ -8073,24 +8196,30 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     const audioPlayer = document.getElementById('savedAudioPlayer');
     const btnDownloadAudio = document.getElementById('btnDownloadAudio');
+    revokeActiveAudioObjectUrl();
     if (consult.chunkCount > 0 && !consult.audioDeleted) {
       const blob = await window.ScribeDB.assembleAudioBlob(consult.id, consult.mimeType);
       if (blob) {
         const url = URL.createObjectURL(blob);
-        audioPlayer.src = url;
-        audioPlayer.style.display = 'none'; // Oculto para manter discrição visual no consultório
-        btnDownloadAudio.style.display = 'inline-flex';
-        btnDownloadAudio.textContent = '⬇️ Arquivo';
-        btnDownloadAudio.onclick = () => {
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `${consult.patientLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.webm`;
-          a.click();
-        };
+        activeAudioObjectUrl = url;
+        if (audioPlayer) {
+          audioPlayer.src = url;
+          audioPlayer.style.display = 'none'; // Oculto para manter discrição visual no consultório
+        }
+        if (btnDownloadAudio) {
+          btnDownloadAudio.style.display = 'inline-flex';
+          btnDownloadAudio.textContent = '⬇️ Arquivo';
+          btnDownloadAudio.onclick = () => {
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${consult.patientLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.webm`;
+            a.click();
+          };
+        }
       }
     } else {
-      audioPlayer.style.display = 'none';
-      btnDownloadAudio.style.display = 'none';
+      if (audioPlayer) audioPlayer.style.display = 'none';
+      if (btnDownloadAudio) btnDownloadAudio.style.display = 'none';
     }
   }
 
@@ -8462,7 +8591,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
   function setSavedSyncPin(pin) {
     const clean = (pin || '').trim();
     if (clean) {
-      localStorage.setItem('ubs_sync_fixed_pin', clean);
+      safeLocalStorageSet('ubs_sync_fixed_pin', clean);
     } else {
       localStorage.removeItem('ubs_sync_fixed_pin');
     }
@@ -8924,6 +9053,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       a.href = url;
       a.download = `Plantao_UBS_${dateStr}.ubs.json`;
       a.click();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 5000);
       showToast(`📤 Arquivo do plantão (${exportList.length} pacientes) baixado!`);
     } catch (err) {
       alert('Erro ao exportar plantão: ' + err.message);
@@ -8973,7 +9103,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
       await refreshQueueSidebar();
       updateStorageStatsUI();
-      document.getElementById('cloudSyncModal').style.display = 'none';
+      const cloudSyncModal = document.getElementById('cloudSyncModal');
+      if (cloudSyncModal) cloudSyncModal.style.display = 'none';
       switchMainPage('pageHistory');
       showToast(`📂 ${count} atendimento(s) importados para este computador!`);
       processQueueInBackground();
@@ -9263,7 +9394,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               const currentExhausted = getExhaustedModelsForToday(apiKey).filter(
                 m => normalizeModelForQuota(m) !== modelId
               );
-              localStorage.setItem(storageKey, JSON.stringify(currentExhausted));
+              safeLocalStorageSet(storageKey, JSON.stringify(currentExhausted));
               recordKeyModelUsage(apiKey, modelId, 2);
             } else if (resp.status === 429) {
               const errJson = await resp.json().catch(() => ({}));
@@ -9272,7 +9403,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                 markModelExhaustedForToday(modelId, apiKey);
               }
             } else if (resp.status === 404) {
-              markModelDisabledForKey(modelId, apiKey);
+              markModelAsDisabledForKey(modelId, apiKey);
             }
           } catch (_) {}
         }
@@ -9391,17 +9522,23 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     });
     document.getElementById('tabBtnHistory')?.addEventListener('click', () => switchMainPage('pageHistory'));
 
-    // Botão [ ✕ Fechar ] da Evolução do Paciente + clique fora do cartão + tecla ESC
+    // Botão [ ✕ Fechar ] da Evolução do Paciente + botão flutuante fixo no topo + clique fora do cartão + tecla ESC
     document.getElementById('btnClosePatientModal')?.addEventListener('click', closePatientDetailModal);
+    document.getElementById('btnFloatingClosePatientModal')?.addEventListener('click', closePatientDetailModal);
     document.getElementById('patientDetailModal')?.addEventListener('click', (e) => {
       if (e.target && e.target.id === 'patientDetailModal') {
         closePatientDetailModal();
       }
     });
 
-    // Atalho discreto de teclado (Alt + R) e Tecla ESC para fechar evolução
+    // Atalho discreto de teclado (Alt + R) e Tecla ESC para fechar modais abertos
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const bModal = document.getElementById('bugReportModal');
+        if (bModal && bModal.style.display === 'flex') {
+          bModal.style.display = 'none';
+          return;
+        }
         const pModal = document.getElementById('patientDetailModal');
         if (pModal && pModal.style.display === 'flex') {
           closePatientDetailModal();
@@ -9426,7 +9563,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     document.getElementById('micSelect')?.addEventListener('change', (e) => {
       state.selectedMicDeviceId = e.target.value;
-      localStorage.setItem('ubs_selected_mic', state.selectedMicDeviceId);
+      safeLocalStorageSet('ubs_selected_mic', state.selectedMicDeviceId);
     });
 
     // Proteção global contra comportamento padrão do navegador ao arrastar arquivos:
@@ -10116,7 +10253,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     });
     document.getElementById('chkAutoCloudSync')?.addEventListener('change', (e) => {
       state.autoCloudSync = Boolean(e.target.checked);
-      localStorage.setItem('ubs_auto_cloud_sync', String(state.autoCloudSync));
+      safeLocalStorageSet('ubs_auto_cloud_sync', String(state.autoCloudSync));
     });
     document.getElementById('btnSaveSyncFixedPin')?.addEventListener('click', () => {
       const pinInput = document.getElementById('syncFixedPinInput');
@@ -10127,7 +10264,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
       setSavedSyncPin(pin);
       state.autoCloudSync = true;
-      localStorage.setItem('ubs_auto_cloud_sync', 'true');
+      safeLocalStorageSet('ubs_auto_cloud_sync', 'true');
       const chk = document.getElementById('chkAutoCloudSync');
       if (chk) chk.checked = true;
       showToast('💾 PIN salvo! Sincronizando com a nuvem...');
@@ -10152,7 +10289,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     document.getElementById('btnTestApiKeysValidity')?.addEventListener('click', testSavedApiKeysValidity);
     document.getElementById('btnResetTodayQuotaStats')?.addEventListener('click', resetTodayQuotaStats);
     document.getElementById('btnCloseApiKeyModal')?.addEventListener('click', () => {
-      document.getElementById('apiKeyModal').style.display = 'none';
+      const modal = document.getElementById('apiKeyModal');
+      if (modal) modal.style.display = 'none';
     });
 
     let lastApiKeySaveTs = 0;
@@ -10220,7 +10358,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         delete cachedDiscoveredModelsByKey[getKeyShortHash(k)];
       }
 
-      document.getElementById('apiKeyModal').style.display = 'none';
+      const apiModalEl = document.getElementById('apiKeyModal');
+      if (apiModalEl) apiModalEl.style.display = 'none';
       showToast(savedKeysList.length > 1
         ? `🔒 ${savedKeysList.length} Chaves API salvas com rotação automática!`
         : '🔒 Credencial salva com sucesso!');
@@ -10263,19 +10402,24 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     document.getElementById('btnOpenTemplatesModal')?.addEventListener('click', openTemplateEditorModal);
     document.getElementById('btnCloseTemplatesModal')?.addEventListener('click', () => {
-      document.getElementById('templatesModal').style.display = 'none';
+      const tModal = document.getElementById('templatesModal');
+      if (tModal) tModal.style.display = 'none';
     });
     document.getElementById('tplEditorSelect')?.addEventListener('change', (e) => {
       const tpl = state.templates[e.target.value];
-      if (tpl) document.getElementById('tplEditorTextarea').value = tpl.templateText;
+      const tplTa = document.getElementById('tplEditorTextarea');
+      if (tpl && tplTa) tplTa.value = tpl.templateText;
     });
     document.getElementById('btnSaveTemplateEdit')?.addEventListener('click', () => {
-      const id = document.getElementById('tplEditorSelect').value;
-      if (state.templates[id]) {
-        state.templates[id].templateText = document.getElementById('tplEditorTextarea').value;
+      const selEl = document.getElementById('tplEditorSelect');
+      const taEl = document.getElementById('tplEditorTextarea');
+      const id = selEl ? selEl.value : '';
+      if (id && state.templates[id] && taEl) {
+        state.templates[id].templateText = taEl.value;
         saveTemplatesToLocal();
         showToast('✅ Modelo atualizado!');
-        document.getElementById('templatesModal').style.display = 'none';
+        const tModal = document.getElementById('templatesModal');
+        if (tModal) tModal.style.display = 'none';
       }
     });
     document.getElementById('btnResetTemplatesDefault')?.addEventListener('click', () => {
@@ -10299,7 +10443,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     document.getElementById('btnSelectDiskFolder')?.addEventListener('click', async () => {
       try {
         const folderName = await window.ScribeDB.selectPhysicalFolder();
-        document.getElementById('btnSelectDiskFolder').textContent = `📁 Pasta: ${folderName}`;
+        const btnSel = document.getElementById('btnSelectDiskFolder');
+        if (btnSel) btnSel.textContent = `📁 Pasta: ${folderName}`;
         showToast(`📁 Backup ativado na pasta "${folderName}"!`);
       } catch (err) {
         if (err.name !== 'AbortError') alert(err.message);
@@ -10315,6 +10460,112 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       updateStorageStatsUI();
       showToast('🧹 Registros locais limpos!');
     });
+
+    // Modal de Reportar Bug (100% anônimo / LGPD-safe)
+    document.getElementById('btnOpenBugReportModal')?.addEventListener('click', () => {
+      openBugReportModal(null);
+    });
+    document.getElementById('btnReportBugFromConsultation')?.addEventListener('click', () => {
+      openBugReportModal(state.activeConsultationId || null);
+    });
+    document.getElementById('btnCloseBugReportModal')?.addEventListener('click', () => {
+      const m = document.getElementById('bugReportModal');
+      if (m) m.style.display = 'none';
+    });
+    document.getElementById('bugReportModal')?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'bugReportModal') {
+        e.target.style.display = 'none';
+      }
+    });
+    document.getElementById('bugReportCategorySelect')?.addEventListener('change', refreshBugReportPreview);
+    document.getElementById('bugReportDescriptionInput')?.addEventListener('input', refreshBugReportPreview);
+    document.getElementById('btnCopyBugReport')?.addEventListener('click', async () => {
+      const md = await buildBugReportMarkdown(bugReportContextConsultId);
+      copyToClipboard(md, '📋 Relatório técnico copiado! Cole no chat ou WhatsApp.');
+    });
+    document.getElementById('btnOpenGithubBugIssue')?.addEventListener('click', async () => {
+      const md = await buildBugReportMarkdown(bugReportContextConsultId);
+      copyToClipboard(md, '📋 Relatório copiado e abrindo GitHub...');
+      const cat = document.getElementById('bugReportCategorySelect')?.value || 'Outro';
+      const title = `[Bug] ${cat}`.slice(0, 120);
+      const safeBody = md.length > 3400 ? `${md.slice(0, 3400)}\n\n... (relatório completo já copiado para a área de transferência — cole com Ctrl+V)` : md;
+      const url = `https://github.com/matheuscesardasilva1-design/escriba-ubs/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(safeBody)}`;
+      window.open(url, '_blank', 'noopener');
+    });
+  }
+
+  let bugReportContextConsultId = null;
+
+  async function buildBugReportMarkdown(contextConsultId = null) {
+    const versionBadge = document.getElementById('appVersionBadge')?.textContent?.trim() || 'desconhecida';
+    const category = document.getElementById('bugReportCategorySelect')?.value || 'Outro';
+    const description = (document.getElementById('bugReportDescriptionInput')?.value || '').trim();
+    const audioMode = getAudioEngineMode();
+    const whisperProf = getLocalWhisperProfile();
+    const prefModel = localStorage.getItem('ubs_preferred_model') || 'auto';
+    const keysCount = getSavedApiKeysList().length;
+    const gpuInfo = whisperCachedCaps
+      ? `WebGPU=${whisperCachedCaps.hasWebGpu ? 'sim' : 'não'}, FP16=${whisperCachedCaps.hasF16 ? 'sim' : 'não'}, StrongGPU=${whisperCachedCaps.isStrongGpu ? 'sim' : 'não'}, RAM=${whisperCachedCaps.ramGB || '?'}GB, Cores=${whisperCachedCaps.cores || '?'}`
+      : `WebGPU=${navigator.gpu ? 'disponível (não testado)' : 'não'}`;
+
+    let consultMetaText = 'Nenhum atendimento selecionado.';
+    if (contextConsultId) {
+      try {
+        const c = await window.ScribeDB.getConsultation(contextConsultId);
+        if (c) {
+          consultMetaText = [
+            `- templateId: ${c.templateId || 'geral'}`,
+            `- status: ${c.status || '?'}`,
+            `- transcriptionEngine: ${c.transcriptionEngine || 'desconhecido'}${c.whisperModelUsed ? ` (${c.whisperModelUsed})` : ''}`,
+            `- modelUsed: ${c.modelUsed || 'não registrado'}`,
+            `- durationSeconds: ${c.durationSeconds || 0}s | chunks: ${c.chunkCount || 0} | anexos: ${c.examFileCount || 0}`,
+            c.errorMessage ? `- errorMessage: ${sanitizeDiagnosticText(c.errorMessage)}` : ''
+          ].filter(Boolean).join('\n');
+        }
+      } catch (_) {}
+    }
+
+    const errorsList = recentTechnicalErrors.slice(-10);
+    const errorsSection = errorsList.length > 0
+      ? errorsList.map(e => `- ${e}`).join('\n')
+      : 'Nenhum erro técnico capturado nesta sessão.';
+
+    return [
+      `### Relatório Técnico — Prontuário APS (${versionBadge})`,
+      `**Categoria:** ${category}`,
+      `**Descrição do usuário:**\n${description || '(não preenchida)'}`,
+      '',
+      '### Ambiente & Configuração (Anônimo)',
+      `- Versão do App: ${versionBadge}`,
+      `- Navegador/SO: ${navigator.userAgent}`,
+      `- Hardware/GPU: ${gpuInfo}`,
+      `- Modo de Áudio: ${audioMode} | Perfil Whisper: ${whisperProf}`,
+      `- Modelo Gemini preferido: ${prefModel} | Chaves configuradas: ${keysCount}`,
+      `- Fila ativa: ${state.queueRunning ? 'sim' : 'não'} | Dark Mode: ${document.documentElement.classList.contains('dark-mode') ? 'sim' : 'não'}`,
+      '',
+      '### Metadados Técnicos do Atendimento (Sem Dados Pessoais)',
+      consultMetaText,
+      '',
+      '### Últimos Erros Técnicos Capturados',
+      errorsSection
+    ].join('\n');
+  }
+
+  async function refreshBugReportPreview() {
+    const pre = document.getElementById('bugReportDiagPreview');
+    if (!pre) return;
+    pre.textContent = await buildBugReportMarkdown(bugReportContextConsultId);
+  }
+
+  async function openBugReportModal(contextConsultId = null) {
+    bugReportContextConsultId = contextConsultId;
+    const modal = document.getElementById('bugReportModal');
+    const descEl = document.getElementById('bugReportDescriptionInput');
+    if (descEl && !modal?.style?.display?.includes('flex')) {
+      descEl.value = '';
+    }
+    await refreshBugReportPreview();
+    if (modal) modal.style.display = 'flex';
   }
 
   function openTemplateEditorModal() {

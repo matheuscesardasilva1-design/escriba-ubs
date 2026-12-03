@@ -168,12 +168,16 @@ body {
 
 /* --- BARRA DE PROGRESSO DE TRANSCRIÇÃO EM TEMPO REAL --- */
 .live-processing-banner {
+  position: sticky;
+  top: 0;
+  z-index: 850;
   background: #eef2ff;
   border-bottom: 1px solid #c7d2fe;
   color: #3730a3;
   padding: 9px 20px;
   font-size: 13px;
   font-weight: 700;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
 
 .live-proc-inner {
@@ -868,6 +872,34 @@ body {
   background: #e2e8f0;
 }
 
+.btn-floating-close-x {
+  position: fixed;
+  top: 14px;
+  right: 20px;
+  z-index: 960;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 2px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 20px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+  transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-floating-close-x:hover {
+  background: #fee2e2;
+  color: #b91c1c;
+  border-color: #ef4444;
+  transform: scale(1.06);
+}
+
 .copy-toolbar {
   display: flex;
   align-items: center;
@@ -1416,6 +1448,18 @@ body.dark-mode,
   background: #374151;
 }
 
+.dark-mode .btn-floating-close-x {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: #64748b;
+}
+
+.dark-mode .btn-floating-close-x:hover {
+  background: #7f1d1d;
+  color: #fecaca;
+  border-color: #f87171;
+}
+
 .dark-mode .evolution-editor {
   background: #1b2434 !important;
   color: #f8fafc !important;
@@ -1760,4 +1804,16 @@ body.dark-mode,
   background: #164e63 !important;
   color: #cffafe !important;
   border-color: #22d3ee !important;
+}
+
+.dark-mode #bugReportLgpdBanner {
+  background: #064e3b !important;
+  border-color: #10b981 !important;
+  color: #d1fae5 !important;
+}
+
+.dark-mode #bugReportDiagPreview {
+  background: #0f172a !important;
+  border-color: #334155 !important;
+  color: #cbd5e1 !important;
 }
