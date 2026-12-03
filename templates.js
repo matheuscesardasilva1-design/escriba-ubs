@@ -458,6 +458,83 @@ window.detectExamsInText = function(rawText) {
 };
 
 // ============================================================================
+// CLASSIFICADORES COMPARTILHADOS DE CONDIÇÕES CRÔNICAS x AGUDAS NAS "#"
+// ============================================================================
+window.ACUTE_OR_ROUTINE_CONDITION_RE = /\b(?:agud[oa]s?|crise\s+(?:hipertensiva|asm[áa]tica|de\s+ansiedade|de\s+p[âa]nico|convulsiva|renal|biliar|[áa]lgica|enxaquecosa|vertiginosa|de\s+gota)|descompensa[çc][ãa]o\s+aguda|exacerba[çc][ãa]o|epis[óo]dio\s+agudo|quadro\s+(?:agudo|viral|gripal|infeccioso|diarreico|respirat[óo]rio|febril|em[ée]tico)|ivas\b|infec[çc][ãa]o\s+de\s+vias\s+a[ée]reas(?:\s+superiores)?|nasofaringite|resfriado(?:\s+comum)?|gripe|s[íi]ndrome\s+gripal|estado\s+gripal|influenza|covid(?:-?19)?|sars-cov-?2|amigdalite|faringite|faringoamigdalite|laringite|sinusite|rinossinusite|otite(?:\s+m[ée]dia|\s+externa)?|labirintite|traqueobronquite|bronquite|bronquiolite|pneumonia|pac\b|tosse|odinofagia|dor\s+de\s+garganta|dor\s+de\s+ouvido|otalgia|coriza|congest[ãa]o\s+nasal|rouquid[ãa]o|disfonia|epistaxe|gastroenterite|geca\b|diarreia|virose|dengue|zika|chikungunya|arbovirose|febre(?:\s+sem\s+sinais)?|n[áa]useas?|v[ôo]mitos?|dor\s+abdominal|epigastralgia|dispepsia|pirose|azia|c[óo]lica\s+(?:nefr[ée]tica|renal|biliar|abdominal|menstrual|do\s+lactente)|constipa[çc][ãa]o|disquesia|hematoquezia|enterorragia|cistite|infec[çc][ãa]o\s+(?:urin[áa]ria|do\s+trato\s+urin[áa]rio)|itu\b|pielonefrite|uretrite|dis[úu]ria|polaci[úu]ria|corrimento|vulvovaginite|vaginose|candid[íi]ase|tricomon[íi]ase|balanopostite|balanite|dismenorreia|sangramento\s+vaginal|metrorragia|conjuntivite|hord[ée]olo|ter[çc]ol|cal[áa]zio|celulite|erisipela|impetigo|fur[úu]nculo|abscesso|foliculite|paron[íi]quia|escabiose|pediculose|herpes\s+(?:zoster|simples|labial)|tinea|tinha|micose(?:\s+superficial)?|dermatite\s+de\s+contato|urtic[áa]ria\s+aguda|exantema|prurido|entorse|contus[ãa]o|distens[ãa]o|estiramento|contratura|torcicolo|tendinite\s+aguda|bursite\s+aguda|trauma\b|traumatismo|fratura\s+aguda|luxa[çc][ãa]o|ferimento|corte\b|lacera[çc][ãa]o|escoria[çc][ãa]o|queimadura|picada|mordedura|corpo\s+estranho|lombalgia|cervicalgia|dorsalgia|ciatalgia|lombociatalgia|dor\s+lombar|dor\s+cervical|dor\s+tor[áa]cica|dor\s+muscular|mialgia|artralgia|cefaleia|vertigem|tontura|s[íi]ncope|palpita[çc][õo]es|dispneia|edema\s+agudo|astenia|mal-?estar|fraqueza|sof\s+positivo|puericultura|crescimento\s+e\s+desenvolvimento|eutrofia|pr[ée]-natal\s+de\s+(?:risco\s+habitual|baixo\s+risco)|gesta[çc][ãa]o\s+t[óo]pica|consulta\s+de\s+rotina|rotina|check-?up|exames?\s+de\s+rotina|avalia[çc][ãa]o\s+de\s+exames|solicita[çc][ãa]o\s+de\s+exames|renova[çc][ãa]o\s+de\s+receita|emiss[ãa]o\s+de\s+laudo|atestado|orienta[çc][õo]es|sem\s+queixas|h[íi]gido|saud[áa]vel|pendente\s+realiza[çc][ãa]o|teste\s+do\s+(?:olhinho|pezinho|orelhinha|linguinha|cora[çc][ãa]ozinho)|rea[çc][ãa]o\s+vacinal|icter[íi]cia\s+neonatal|anemia\s+fisiol[óo]gica|estrabismo\s+fisiol[óo]gico|h[ée]rnia\s+umbilical\s+fisiol[óo]gica|demanda\s+espont[âa]nea|retorno\s+m[ée]dico)\b/i;
+
+window.CHRONIC_OR_IMPORTANT_CONDITION_RE = /\b(?:hipertens[ãa]o|has\b|diabet|dm\b|dm1\b|dm2\b|dmg\b|pr[ée]-diabet|intoler[âa]ncia\s+[àa]\s+glicose|resist[êe]ncia\s+insul[íi]nica|dislipidemia|dlp\b|hipercolesterolemia|hipertrigliceridemia|hipotireoidismo|hipertireoidismo|tireoidite|hashimoto|graves|b[óo]cio|n[óo]dulo\s+(?:tireoid|mam[áa]rio|pulmonar|hep[áa]tico|renal)|cisto\s+(?:ovariano|renal|hep[áa]tico|tireoid)|obesidade|sobrepeso|baixo\s+peso|desnutri[çc][ãa]o|s[íi]ndrome\s+metab[óo]lica|asma\b|dpoc\b|doen[çc]a\s+pulmonar\s+obstrutiva|bronquiectasia|fibrose\s+pulmonar|rinite\s+al[ée]rgica|apneia\s+do\s+sono|saos\b|insufici[êe]ncia\s+card[íi]aca|ic\b|icc\b|icfer\b|icfep\b|cardiopatia|coronariopatia|doen[çc]a\s+arterial\s+coronariana|dac\b|angina|infarto\s+pr[ée]vio|iam\b|fibrila[çc][ãa]o\s+atrial|flutter|arritmia|valvopatia|estenose\s+a[óo]rtica|insufici[êe]ncia\s+mitral|marca-?passo|avc\b|ave\b|ait\b|acidente\s+vascular|doen[çc]a\s+arterial\s+perif[ée]rica|daop\b|insufici[êe]ncia\s+venosa|varizes|trombose\s+venosa|tvp\b|tep\b|embolia\s+pulmonar|trombofilia|doen[çc]a\s+renal\s+cr[ôo]nica|drc\b|insufici[êe]ncia\s+renal\s+cr[ôo]nica|irc\b|nefropatia|nefrolit[íi]ase|lit[íi]ase\s+renal|c[áa]lculo\s+renal|rins?\s+polic[íi]sticos?|colelit[íi]ase|colecistolit[íi]ase|calculose\s+biliar|esteatose\s+hep[áa]tica|dheg\b|mash\b|nash\b|cirrose|hepatopatia|hepatite\s+[bc]\b|hepatite\s+cr[ôo]nica|hiv\b|aids\b|drge\b|doen[çc]a\s+do\s+refluxo|esofagite|barrett|gastrite\s+cr[ôo]nica|[úu]lcera\s+p[ée]ptica|polipose|p[óo]lipo|doen[çc]a\s+cel[íi]aca|doen[çc]a\s+de\s+crohn|retocolite\s+ulcerativa|doen[çc]a\s+inflamat[óo]ria\s+intestinal|s[íi]ndrome\s+do\s+intestino\s+irrit[áa]vel|diverticulose|doen[çc]a\s+diverticular|constipa[çc][ãa]o\s+cr[ôo]nica|hemorroid|depress[ãa]o|transtorno\s+depressivo|ansiedade|tag\b|transtorno\s+(?:misto\s+ansioso\s+e\s+depressivo|de\s+ansiedade|do\s+p[âa]nico|obsessivo|afetivo\s+bipolar|bipolar|psic[óo]tico|de\s+personalidade|alimentar|do\s+espectro\s+autista)|tab\b|toc\b|tea\b|autismo|tdah\b|esquizofrenia|ins[ôo]nia\s+cr[ôo]nica|depend[êe]ncia\s+qu[íi]mica|etilismo|alcoolismo|dem[êe]ncia|alzheimer|parkinson|epilepsia|enxaqueca|migr[âa]nea|cefaleia\s+cr[ôo]nica|neuropatia|neuralgia|esclerose\s+m[úu]ltipla|sequela|fibromialgia|osteoartrose|osteoartrite|artrose|gonartrose|coxartrose|espondiloartrose|h[ée]rnia\s+(?:de\s+disco|inguinal|incisional|epig[áa]strica|hiatal|de\s+hiato)|lombalgia\s+cr[ôo]nica|osteoporose|osteopenia|gota\b|hiperuricemia|artrite\s+reumatoide|l[úu]pus|les\b|espondilite|psor[íi]ase|dermatite\s+at[óo]pica|vitiligo|ros[áa]cea|hidradenite|anemia\s+(?:ferropriva|cr[ôo]nica|megalobl[áa]stica|falciforme)|talassemia|defici[êe]ncia\s+de\s+vitamina\s+(?:b12|d)|hiperplasia\s+prost[áa]tica|hpb\b|incontin[êe]ncia\s+urin[áa]ria|bexiga\s+hiperativa|s[íi]ndrome\s+dos\s+ov[áa]rios\s+polic[íi]sticos|sop\b|endometriose|adenomiose|miomatose|leiomioma|climat[ée]rio|menopausa|infertilidade|incongru[êe]ncia\s+de\s+g[êe]nero|neoplasia|c[âa]ncer|carcinoma|linfoma|leucemia|melanoma|tumor|glaucoma|catarata|retinopatia|surdez|hipoacusia|cirurgia\s+bari[áa]trica|p[óo]s-?bari[áa]trica|colecistectomia|histerectomia|mastectomia|tireoidectomia|revasculariza[çc][ãa]o|angioplastia|stent\b|pr[ée]-?ecl[âa]mpsia|ecl[âa]mpsia|diabetes\s+gestacional|placenta\s+pr[ée]via|aloimuniza[çc][ãa]o|incompet[êe]ncia\s+istmocervical|gesta[çc][ãa]o\s+gemelar|gesta[çc][ãa]o\s+de\s+alto\s+risco|risco\s+(?:aumentado|elevado)\s+para\s+pr[ée]-?ecl[âa]mpsia|tuberculose|hansen[íi]ase|s[íi]filis|chagas|cr[ôo]nic[oa])\b/i;
+
+window.isStructuralHashLine = function(line) {
+  const tr = String(line || '').trim();
+  if (/^##/.test(tr)) return true;
+  return /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(tr);
+};
+
+window.isAcuteHeaderCondition = function(line) {
+  const tr = String(line || '').trim();
+  if (!tr || window.isStructuralHashLine(tr)) return false;
+  const clean = tr.replace(/^#+\s*/, '').trim();
+  if (!clean) return false;
+  if (/\b(?:cr[ôo]nic[ao]s?|persistente|recorrente|de\s+repeti[çc][ãa]o|pr[ée]vi[oa]|p[óo]s-?operat[óo]rio|PO\s+de|sequela|hist[óo]rico\s+de|antecedente\s+de|cong[êe]nit[ao]|heredit[áa]ri[oa])\b/i.test(clean)) {
+    return false;
+  }
+  if (/\b(?:agud[oa]s?|crise\s+(?:hipertensiva|asm[áa]tica|de\s+ansiedade|de\s+p[âa]nico|convulsiva|renal|biliar|[áa]lgica|enxaquecosa|vertiginosa|de\s+gota)|descompensa[çc][ãa]o\s+aguda|exacerba[çc][ãa]o|epis[óo]dio\s+agudo|quadro\s+agudo)\b/i.test(clean)) {
+    return true;
+  }
+  if (window.CHRONIC_OR_IMPORTANT_CONDITION_RE.test(clean)) {
+    return false;
+  }
+  return window.ACUTE_OR_ROUTINE_CONDITION_RE.test(clean);
+};
+
+window.isChronicOrImportantCondition = function(line) {
+  const clean = String(line || '').trim().replace(/^#+\s*/, '').trim();
+  if (!clean) return false;
+  return !window.isAcuteHeaderCondition(clean) && window.CHRONIC_OR_IMPORTANT_CONDITION_RE.test(clean);
+};
+
+window.areMedicalConditionsEquivalent = function(a, b) {
+  const normCond = (s) => String(s || '')
+    .replace(/^#\s*/, '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '');
+
+  const synonymGroups = [
+    ['has', 'hipertensao', 'hipertensaoarterial', 'hipertensaoarterialsistemica'],
+    ['dm', 'dm2', 'diabetes', 'diabetesmellitus', 'diabetesmellitustipo2', 'diabetestipo2'],
+    ['dm1', 'diabetesmellitustipo1', 'diabetestipo1'],
+    ['dmg', 'diabetesgestacional', 'diabetesmellitusgestacional'],
+    ['dlp', 'dislipidemia', 'hipercolesterolemia', 'hipertrigliceridemia', 'dislipidemiamista'],
+    ['tag', 'transtornodeansiedadegeneralizada', 'ansiedade', 'transtornodeansiedade'],
+    ['tdm', 'depressao', 'transtornodepressivo', 'transtornodepressivomaior', 'episodiodepressivo'],
+    ['drc', 'doencarenalcronica', 'insuficienciarenalcronica', 'irc'],
+    ['dpoc', 'doencapulmonarobstrutivacronica', 'enfisemapulmonar'],
+    ['drge', 'doencadorefluxogastroesofagico', 'refluxogastroesofagico'],
+    ['hpb', 'hiperplasiaprostaticabenigna', 'hiperplasiaprostatica'],
+    ['sop', 'sindromedosovariospolicisticos', 'ovariospolicisticos'],
+    ['ic', 'icc', 'icfer', 'icfep', 'icfemr', 'icfelr', 'insuficienciacardiaca', 'insuficienciacardiacacongestiva', 'insuficienciacardiacacomfracaodeejecaoreduzida', 'insuficienciacardiacacomfracaodeejecaopreservada'],
+    ['iam', 'iamcsst', 'iamssst', 'infartoagudodomiocardio', 'infartodomiocardio', 'infartoprevio'],
+    ['dac', 'doencaarterialcoronariana', 'coronariopatia', 'cardiopatiaisquemica'],
+    ['avc', 'ave', 'acidentevascularcerebral', 'acidentevascularencefalico'],
+    ['fa', 'fibrilacaoatrial'],
+    ['tab', 'transtornoafetivobipolar', 'transtornobipolar']
+  ];
+
+  const na = normCond(a);
+  const nb = normCond(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.length >= 6 && nb.length >= 6 && (na.includes(nb) || nb.includes(na))) return true;
+  for (const grp of synonymGroups) {
+    const aIn = grp.some(k => na === k || (k.length >= 5 && na.includes(k)));
+    const bIn = grp.some(k => nb === k || (k.length >= 5 && nb.includes(k)));
+    if (aIn && bIn) return true;
+  }
+  return false;
+};
+
+// ============================================================================
 // EXTRATOR E ESTRUTURADOR DETERMINÍSTICO DA EVOLUÇÃO ANTERIOR (BLINDAGEM DE #,
 // SUB-ITENS "-", IG POR ECO, VACINAS, SOROLOGIAS E HISTÓRICO DE EXAMES)
 // ============================================================================
@@ -703,77 +780,93 @@ window.parsePreviousConsultationData = function(prevRawText) {
 
   const updatedIgGroup = headerGroups.find(g => /^#\s*IG\b/i.test(g.hashLine));
 
-  // Promove patologias CRÔNICAS ou IMPORTANTES da AVALIAÇÃO anterior para o cabeçalho "#",
-  // bloqueando estritamente queixas agudas, infecções transitórias e itens administrativos/rotina.
-  const acuteOrRoutineRegex = /\b(?:agud[oa]s?|ivas\b|resfriado|gripe|influenza|covid|sars-cov|dengue|zika|chikungunya|amigdalite|faringite|faringoamigdalite|sinusite|rinossinusite|otite|labirintite|traqueobronquite|bronquite\s+aguda|pneumonia|gastroenterite|geca\b|diarreia\s+aguda|virose|cistite|infec[çc][ãa]o\s+urin[áa]ria|infec[çc][ãa]o\s+do\s+trato\s+urin[áa]rio|itu\b|pielonefrite|uretrite|vaginose|candid[íi]ase|tricomon[íi]ase|conjuntivite|hord[ée]olo|ter[çc]ol|celulite|erisipela|impetigo|fur[úu]nculo|abscesso|escabiose|pediculose|herpes\s+zoster|tinea|micose\s+superficial|entorse|contus[ãa]o|distens[ãa]o|estiramento|contratura|trauma\b|ferimento|escoria[çc][ãa]o|queimadura|picada|mordedura|lombalgia\s+aguda|cervicalgia\s+aguda|dorsalgia\s+aguda|ciatalgia\s+aguda|cefaleia\s+aguda|dispepsia\s+aguda|epigastralgia\s+aguda|c[óo]lica\s+nefr[ée]tica|c[óo]lica\s+biliar|constipa[çc][ãa]o\s+aguda|disquesia|c[óo]lica\s+do\s+lactente|icter[íi]cia\s+neonatal|anemia\s+fisiol[óo]gica|estrabismo\s+fisiol[óo]gico|h[ée]rnia\s+umbilical\s+fisiol[óo]gica|rea[çc][ãa]o\s+vacinal|febre\s+sem\s+sinais|estado\s+gripal|tosse\s+aguda|odinofagia|dis[úu]ria|n[áa]useas|v[ôo]mitos|vertigem\s+aguda|puericultura|crescimento\s+e\s+desenvolvimento|eutrofia|pr[ée]-natal\s+de\s+(?:risco\s+habitual|baixo\s+risco)|gesta[çc][ãa]o\s+t[óo]pica|consulta\s+de\s+rotina|rotina|check-?up|exames\s+de\s+rotina|avalia[çc][ãa]o\s+de\s+exames|solicita[çc][ãa]o\s+de\s+exames|renova[çc][ãa]o\s+de\s+receita|emiss[ãa]o\s+de\s+laudo|atestado|orienta[çc][õo]es|sem\s+queixas|h[íi]gido|saud[áa]vel|pendente\s+realiza[çc][ãa]o|teste\s+do\s+olhinho|teste\s+do\s+pezinho|teste\s+da\s+orelhinha|teste\s+da\s+linguinha)/i;
+  // Filtra queixas agudas/pontuais que eventualmente estavam nas "#" da evolução anterior, preservando 100% das crônicas e estruturais
+  const filteredHeaderGroups = headerGroups.filter(g => window.isStructuralHashLine(g.hashLine) || !window.isAcuteHeaderCondition(g.hashLine));
+  headerGroups.length = 0;
+  headerGroups.push(...filteredHeaderGroups);
 
-  const chronicOrImportantRegex = /\b(?:hipertens[ãa]o|has\b|diabet|dm\b|dm1\b|dm2\b|dmg\b|pr[ée]-diabet|resist[êe]ncia\s+insul[íi]nica|dislipidemia|dlp\b|hipercolesterolemia|hipertrigliceridemia|hipotireoidismo|hipertireoidismo|tireoidite|hashimoto|graves|b[óo]cio|n[óo]dulo\s+tireoid|obesidade|sobrepeso|s[íi]ndrome\s+metab[óo]lica|asma\b|dpoc\b|doen[çc]a\s+pulmonar\s+obstrutiva|bronquiectasia|fibrose\s+pulmonar|rinite\s+al[ée]rgica|apneia\s+do\s+sono|saos\b|insufici[êe]ncia\s+card[íi]aca|ic\b|icc\b|icfer\b|icfep\b|cardiopatia|coronariopatia|doen[çc]a\s+arterial\s+coronariana|dac\b|angina|infarto\s+pr[ée]vio|iam\b|fibrila[çc][ãa]o\s+atrial|flutter|arritmia|valvopatia|estenose\s+a[óo]rtica|insufici[êe]ncia\s+mitral|marca-?passo|avc\b|ave\b|ait\b|acidente\s+vascular|doen[çc]a\s+arterial\s+perif[ée]rica|daop\b|insufici[êe]ncia\s+venosa|varizes|trombose\s+venosa|tvp\b|tep\b|embolia\s+pulmonar|trombofilia|doen[çc]a\s+renal\s+cr[ôo]nica|drc\b|insufici[êe]ncia\s+renal\s+cr[ôo]nica|irc\b|nefropatia|nefrolit[íi]ase|lit[íi]ase\s+renal|c[áa]lculo\s+renal|rins?\s+polic[íi]sticos?|colelit[íi]ase|calculose\s+biliar|esteatose\s+hep[áa]tica|dheg\b|mash\b|nash\b|cirrose|hepatopatia|hepatite\s+[bc]\b|hepatite\s+cr[ôo]nica|hiv\b|aids\b|drge\b|doen[çc]a\s+do\s+refluxo|gastrite\s+cr[ôo]nica|[úu]lcera\s+p[ée]ptica|doen[çc]a\s+cel[íi]aca|doen[çc]a\s+de\s+crohn|retocolite\s+ulcerativa|doen[çc]a\s+inflamat[óo]ria\s+intestinal|s[íi]ndrome\s+do\s+intestino\s+irrit[áa]vel|diverticulose|doen[çc]a\s+diverticular|constipa[çc][ãa]o\s+cr[ôo]nica|hemorroid|depress[ãa]o|transtorno\s+depressivo|ansiedade|tag\b|transtorno\s+(?:de\s+ansiedade|do\s+p[âa]nico|obsessivo|afetivo\s+bipolar|bipolar|psic[óo]tico|de\s+personalidade|alimentar|do\s+espectro\s+autista)|tab\b|toc\b|tea\b|autismo|tdah\b|esquizofrenia|ins[ôo]nia\s+cr[ôo]nica|depend[êe]ncia\s+qu[íi]mica|etilismo|alcoolismo|dem[êe]ncia|alzheimer|parkinson|epilepsia|enxaqueca|migr[âa]nea|cefaleia\s+cr[ôo]nica|neuropatia|neuralgia|esclerose\s+m[úu]ltipla|sequela|fibromialgia|osteoartrose|osteoartrite|artrose|gonartrose|coxartrose|espondiloartrose|h[ée]rnia\s+de\s+disco|lombalgia\s+cr[ôo]nica|osteoporose|osteopenia|gota\b|hiperuricemia|artrite\s+reumatoide|l[úu]pus|les\b|espondilite|psor[íi]ase|dermatite\s+at[óo]pica|vitiligo|ros[áa]cea|hidradenite|anemia\s+(?:ferropriva|cr[ôo]nica|megalobl[áa]stica|falciforme)|talassemia|defici[êe]ncia\s+de\s+vitamina\s+(?:b12|d)|hiperplasia\s+prost[áa]tica|hpb\b|incontin[êe]ncia\s+urin[áa]ria|bexiga\s+hiperativa|s[íi]ndrome\s+dos\s+ov[áa]rios\s+polic[íi]sticos|sop\b|endometriose|adenomiose|miomatose|leiomioma|climat[ée]rio|menopausa|infertilidade|neoplasia|c[âa]ncer|carcinoma|linfoma|leucemia|melanoma|tumor|glaucoma|catarata|retinopatia|surdez|hipoacusia|cirurgia\s+bari[áa]trica|p[óo]s-?bari[áa]trica|colecistectomia|histerectomia|mastectomia|tireoidectomia|revasculariza[çc][ãa]o|angioplastia|stent\b|pr[ée]-?ecl[âa]mpsia|ecl[âa]mpsia|diabetes\s+gestacional|placenta\s+pr[ée]via|aloimuniza[çc][ãa]o|incompet[êe]ncia\s+istmocervical|gesta[çc][ãa]o\s+gemelar|gesta[çc][ãa]o\s+de\s+alto\s+risco|risco\s+(?:aumentado|elevado)\s+para\s+pr[ée]-?ecl[âa]mpsia|tuberculose|hansen[íi]ase|s[íi]filis|chagas|cr[ôo]nic[oa])/i;
-
-  const normCond = (s) => String(s || '')
-    .replace(/^#\s*/, '')
-    .toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]/g, '');
-
-  const synonymGroups = [
-    ['has', 'hipertensao', 'hipertensaoarterial', 'hipertensaoarterialsistemica'],
-    ['dm', 'dm2', 'diabetes', 'diabetesmellitus', 'diabetesmellitustipo2', 'diabetestipo2'],
-    ['dm1', 'diabetesmellitustipo1', 'diabetestipo1'],
-    ['dmg', 'diabetesgestacional', 'diabetesmellitusgestacional'],
-    ['dlp', 'dislipidemia', 'hipercolesterolemia', 'hipertrigliceridemia', 'dislipidemiamista'],
-    ['tag', 'transtornodeansiedadegeneralizada', 'ansiedade', 'transtornodeansiedade'],
-    ['tdm', 'depressao', 'transtornodepressivo', 'transtornodepressivomaior', 'episodiodepressivo'],
-    ['drc', 'doencarenalcronica', 'insuficienciarenalcronica', 'irc'],
-    ['dpoc', 'doencapulmonarobstrutivacronica', 'enfisemapulmonar'],
-    ['drge', 'doencadorefluxogastroesofagico', 'refluxogastroesofagico'],
-    ['hpb', 'hiperplasiaprostaticabenigna', 'hiperplasiaprostatica'],
-    ['sop', 'sindromedosovariospolicisticos', 'ovariospolicisticos'],
-    ['ic', 'icc', 'icfer', 'icfep', 'icfemr', 'icfelr', 'insuficienciacardiaca', 'insuficienciacardiacacongestiva', 'insuficienciacardiacacomfracaodeejecaoreduzida', 'insuficienciacardiacacomfracaodeejecaopreservada'],
-    ['iam', 'iamcsst', 'iamssst', 'infartoagudodomiocardio', 'infartodomiocardio', 'infartoprevio'],
-    ['dac', 'doencaarterialcoronariana', 'coronariopatia', 'cardiopatiaisquemica'],
-    ['avc', 'ave', 'acidentevascularcerebral', 'acidentevascularencefalico'],
-    ['fa', 'fibrilacaoatrial'],
-    ['tab', 'transtornoafetivobipolar', 'transtornobipolar']
-  ];
-
-  const areSameCondition = (a, b) => {
-    const na = normCond(a);
-    const nb = normCond(b);
-    if (!na || !nb) return false;
-    if (na === nb) return true;
-    if (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na))) return true;
-    for (const grp of synonymGroups) {
-      const aIn = grp.some(k => na === k || (k.length >= 5 && na.includes(k)));
-      const bIn = grp.some(k => nb === k || (k.length >= 5 && nb.includes(k)));
-      if (aIn && bIn) return true;
+  const filteredHeaderLines = [];
+  let droppingAcuteHeaderSubs = false;
+  for (const hl of headerLines) {
+    const tr = String(hl || '').trim();
+    if (tr.startsWith('#')) {
+      if (!window.isStructuralHashLine(tr) && window.isAcuteHeaderCondition(tr)) {
+        droppingAcuteHeaderSubs = true;
+        continue;
+      }
+      droppingAcuteHeaderSubs = false;
+      filteredHeaderLines.push(hl);
+    } else if (droppingAcuteHeaderSubs && (tr.startsWith('-') || tr.startsWith('>'))) {
+      continue;
+    } else {
+      droppingAcuteHeaderSubs = false;
+      filteredHeaderLines.push(hl);
     }
-    return false;
-  };
-  window.areMedicalConditionsEquivalent = areSameCondition;
+  }
+  headerLines.length = 0;
+  headerLines.push(...filteredHeaderLines);
 
+  const areSameCondition = window.areMedicalConditionsEquivalent;
+
+  // Promove patologias CRÔNICAS ou IMPORTANTES da AVALIAÇÃO anterior (e de blocos "Comorbidades:" / "Antecedentes:" não-estruturados)
+  // para o cabeçalho "#", bloqueando estritamente queixas agudas, diagnósticos apenas suspeitos e itens administrativos/rotina.
   const promotedFromAvaliacao = [];
+  const tryPromoteChronicCandidate = (rawPart) => {
+    if (!rawPart) return;
+    if (/\b(?:suspeit[ao]|a\s+esclarecer|investigar|em\s+investiga[çc][ãa]o|descartar|poss[íi]vel|prov[áa]vel|hip[óo]tese\s+de|rastreamento|rastreio|d[úu]vida)\b|\?/i.test(rawPart)) {
+      return;
+    }
+    const cleaned = rawPart
+      .replace(/^[\s\-\*#•\d\.\)]+/, '')
+      .replace(/^(?:Hip[óo]tese(?:s)?(?:\s+diagn[óo]stica[s]?)?|Diagn[óo]stico(?:s)?|Comorbidades?|Antecedentes?(?:\s+pessoais)?|Lista\s+de\s+problemas|Patologias?)\s*:\s*/i, '')
+      .replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '')
+      .replace(/\s*(?:,|—|-|\()\s*(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+de|ajuste)[^\n,)]*|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida|sem\s+controle|de\s+longa\s+data)\)?\s*$/i, '')
+      .trim();
+
+    if (!cleaned || cleaned.length < 2 || cleaned.length > 95) return;
+    if (window.isAcuteHeaderCondition(cleaned)) return;
+    if (!window.CHRONIC_OR_IMPORTANT_CONDITION_RE.test(cleaned)) return;
+
+    const candidateHash = `# ${cleaned.replace(/^#\s*/, '')}`;
+    const alreadyInHeader = headerLines.some(hl => hl.startsWith('#') && !window.isStructuralHashLine(hl) && areSameCondition(hl, candidateHash));
+    const alreadyPromoted = promotedFromAvaliacao.some(pl => areSameCondition(pl, candidateHash));
+
+    if (!alreadyInHeader && !alreadyPromoted) {
+      promotedFromAvaliacao.push(candidateHash);
+    }
+  };
+
+  let inComorbUnstructured = false;
+  for (const uLine of unstructuredHeaderLines) {
+    const uTrim = String(uLine || '').trim();
+    if (!uTrim) { inComorbUnstructured = false; continue; }
+    const comorbHeaderMatch = uTrim.match(/^(?:Comorbidades?|Antecedentes?(?:\s+pessoais|\s+patol[óo]gicos)?|Problemas?\s+de\s+sa[úu]de|Lista\s+de\s+problemas|Doen[çc]as?\s+pr[ée]vias?)\s*:\s*(.*)$/i);
+    if (comorbHeaderMatch) {
+      inComorbUnstructured = true;
+      const inlineList = (comorbHeaderMatch[1] || '').trim();
+      if (inlineList && !/^(?:nenhum|nenhuma|nega)\b/i.test(inlineList)) {
+        for (const chunk of inlineList.split(/\s*[;,\/]\s*/)) {
+          tryPromoteChronicCandidate(chunk);
+        }
+      }
+      continue;
+    }
+    if (inComorbUnstructured) {
+      if (/^[-•*]/.test(uTrim)) {
+        for (const chunk of uTrim.split(/\s*[;,\/]\s*/)) {
+          tryPromoteChronicCandidate(chunk);
+        }
+      } else if (/^[A-Za-zÀ-ÿ][^:]{2,50}:/.test(uTrim)) {
+        inComorbUnstructured = false;
+      }
+    }
+  }
+
   for (const rawEvalLine of avaliacaoLines) {
     // Divide apenas se houver separação explícita por " / " entre patologias distintas
     const parts = rawEvalLine.split(/\s+\/\s+/);
     for (const part of parts) {
-      let cleaned = part
-        .replace(/^[\s\-\*#•\d\.\)]+/, '')
-        .replace(/^(?:Hip[óo]tese(?:s)?(?:\s+diagn[óo]stica[s]?)?|Diagn[óo]stico(?:s)?)\s*:\s*/i, '')
-        .replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '')
-        .replace(/\s*(?:,|—|-|\()\s*(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+de)[^\n,)]*|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida)\)?\s*$/i, '')
-        .trim();
-
-      if (!cleaned || cleaned.length < 3 || cleaned.length > 95) continue;
-      if (acuteOrRoutineRegex.test(cleaned) && !/\bcr[ôo]nic[oa]\b/i.test(cleaned)) continue;
-      if (!chronicOrImportantRegex.test(cleaned)) continue;
-
-      const candidateHash = `# ${cleaned.replace(/^#\s*/, '')}`;
-      const alreadyInHeader = headerLines.some(hl => hl.startsWith('#') && areSameCondition(hl, candidateHash));
-      const alreadyPromoted = promotedFromAvaliacao.some(pl => areSameCondition(pl, candidateHash));
-
-      if (!alreadyInHeader && !alreadyPromoted) {
-        promotedFromAvaliacao.push(candidateHash);
-      }
+      tryPromoteChronicCandidate(part);
     }
   }
 
@@ -999,26 +1092,27 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
   * É TERMINANTEMENTE PROIBIDO copiar, imitar ou adotar a estrutura ou layout da evolução antiga!
   * É TERMINANTEMENTE PROIBIDO copiar lista de medicações soltas com traço ("- Omeprazol 20mg...", "- Sinvastatina...") para cima da linha "# MUC:"! Todas as medicações em uso contínuo devem ficar UNIFICADAS exclusivamente dentro da linha "# MUC: ...".
   * A evolução de HOJE DEVE SER GERADA RIGOROSAMENTE NO MODELO DE REFERÊNCIA SELECIONADO (${templateObj.name}), contendo todas as seções obrigatórias:
-    1) Cabeçalho "#" com comorbidades (# Comorbidade), # MUC:, # Tabagista:, # Alergias:
+    1) Cabeçalho "#" EXCLUSIVO para condições CRÔNICAS / comorbidades permanentes / antecedentes cirúrgicos relevantes (# Comorbidade) + # MUC:, # Tabagista:, # Alergias: (PROIBIDO colocar queixas agudas de hoje nas "#")
     2) SUBJETIVO (Anamnese completa e queixas em linguagem médica formal)
     3) OBJETIVO (Ectoscopia base, sinais vitais e exame físico estruturado)
     4) EXAMES COMPLEMENTARES (e ULTRASSONOGRAFIA apenas no Pré-Natal)
     5) AVALIAÇÃO (Hipóteses diagnósticas sem traços e sem códigos CID-10 no texto)
     6) CONDUTA (Em 1ª pessoa verbal do médico: Prescrevo, Oriento, Explico, Renovo medicações de uso contínuo, sem tópicos)
+    7) PLANO (OBRIGATÓRIO criar o título isolado "PLANO" em maiúsculas ao final, separado abaixo da CONDUTA, sempre que houver qualquer ação, exame, encaminhamento, reavaliação ou meta planejada para próximas consultas ou condicionada a resultados/evolução!)
 
 === REGRAS CRÍTICAS E OBRIGATÓRIAS (VALEM PARA O PRÉ-NATAL E TODOS OS 8 MODELOS!) ===
 
-1. PADRÃO ESTRITO DO CABEÇALHO "#" (CONDIÇÕES DE SAÚDE, TABAGISMO/EX-TABAGISTA/PASSIVO, ALERGIAS, GPVPCA, IG POR ECO, VACINAS, SOROLOGIAS, TOXO E MUC):
+1. PADRÃO ESTRITO DO CABEÇALHO "#" (CONDIÇÕES CRÔNICAS DE SAÚDE, TABAGISMO/EX-TABAGISTA/PASSIVO, ALERGIAS, GPVPCA, IG POR ECO, VACINAS, SOROLOGIAS, TOXO E MUC):
    - CAPTAÇÃO OBRIGATÓRIA DE TABAGISMO (ATIVO, EX-TABAGISTA, TABAGISTA PASSIVO OU NEGA) E ALERGIAS A PARTIR DA TRANSCRIÇÃO E DA EVOLUÇÃO ANTERIOR:
      * Verifique atentamente tanto a evolução anterior quanto a transcrição da consulta de hoje para preencher "# Tabagista:" e "# Alergias:".
      * Se o paciente negar tabagismo na consulta ou na evolução anterior (ex.: "# Nega tabagismo"), preencha: "# Tabagista: Nega" (e NUNCA deixe "# Nega tabagismo" duplicado com "# Tabagista:" em branco!).
      * Se o paciente for EX-TABAGISTA (relatar que já fumou e parou), NUNCA escreva "# Tabagista: Ex-tabagista" nem "# Tabagismo: Ex-tabagista" e NUNCA deixe "# Tabagista:" duplicado! Escreva EXCLUSIVAMENTE uma única linha limpa: "# Ex-tabagista" (ou "# Ex-tabagista (cessou há X anos)").
      * Se o paciente for TABAGISTA PASSIVO (relatar que não fuma, mas esposo/familiar fuma em casa), preencha claramente: "# Tabagista: Tabagista passivo(a)" (ex.: "# Tabagista: Tabagista passiva (esposo tabagista)").
      * Se o paciente negar alergias na consulta ou na evolução anterior (ex.: "# Nega alergias"), preencha: "# Alergias: Nega" (e se tiver alergia, especifique qual medicação/substância: "# Alergias: Dipirona").
-   - PRESERVAÇÃO FIEL DAS "#" ANTERIORES + PROMOÇÃO DE PATOLOGIAS CRÔNICAS/IMPORTANTES DA AVALIAÇÃO ANTERIOR (BLOQUEANDO QUEIXAS AGUDAS!):
-     * Quando houver evolução prévia, você DEVE MANTER EXATAMENTE as linhas "#" de patologias crônicas (ex.: "# HAS", "# Dislipidemia", "# Colelitiase", "# TAG") E as sub-linhas clínicas com traço ("- ...") vinculadas a cada condição (ex.: "- Aguardando com CX geral via gercon", "- Gestação atual planejada", "- Acompanhamento com PNAR"). PORÉM, se uma pendência cirúrgica antiga (ex.: "- Plano CX no HVN", "- Aguardando cirurgia") JÁ FOI REALIZADA (ex.: paciente relata pós-operatório de herniorrafia em maio/2023), SUBSTITUA a sub-linha obsoleta pelo status pós-operatório real (JAMAIS deixe "- Plano CX" junto com "- Pós-operatório"!).
-     * PROMOÇÃO OBRIGATÓRIA DE PATOLOGIAS CRÔNICAS DA AVALIAÇÃO ANTERIOR PARA AS "#": Se na seção "AVALIAÇÃO" da consulta anterior constar alguma PATOLOGIA CRÔNICA ou CONDIÇÃO CLÍNICA IMPORTANTE que ainda não estava listada nas "#" do topo (ex.: Hipertensão arterial, Diabetes Mellitus, Dislipidemia, Hipotireoidismo, Depressão, Ansiedade/TAG, Asma, DPOC, Doença renal crônica, Colelitíase, Esteatose hepática, Obesidade, Fibromialgia, Osteoporose, Cardiopatia, Miomatose uterina, etc.), você DEVE PUXÁ-LA para o cabeçalho "#" como uma nova linha limpa (ex.: "# Diabetes Mellitus tipo 2", "# Hipotireoidismo"), removendo adjetivos transitórios como "controle irregular" ou "em tratamento" e evitando duplicar caso já exista sinônimo nas "#" (ex.: não adicione "# Hipertensão" se já houver "# HAS").
-     * PROIBIÇÃO ABSOLUTA DE PUXAR QUEIXAS AGUDAS PARA AS "#": JAMAIS puxe queixas agudas, infecções transitórias ou motivos pontuais da Avaliação anterior (como IVAS, resfriado, amigdalite, sinusite, gastroenterite/diarreia aguda, cistite/ITU, lombalgia aguda, dengue, puericultura/rotina) para dentro do cabeçalho "#"! As queixas agudas de hoje ficam exclusivamente na seção "AVALIAÇÃO" de hoje.
+   - MANUTENÇÃO OBRIGATÓRIA DE 100% DAS CONDIÇÕES CRÔNICAS NAS "#" + PROIBIÇÃO ABSOLUTA DE CONDIÇÕES AGUDAS NAS "#" (TANTO DA CONSULTA DE HOJE QUANTO DA EVOLUÇÃO ANTERIOR!):
+     * Quando houver evolução prévia, você DEVE MANTER 100% das linhas "#" de patologias crônicas e antecedentes importantes (ex.: "# HAS", "# DM2", "# Dislipidemia", "# Hipotireoidismo", "# Colelitíase", "# TAG", "# HIV", "# IC", "# FA", "# TAB") E as sub-linhas clínicas com traço ("- ...") vinculadas a cada condição (ex.: "- Aguardando com CX geral via gercon", "- Gestação atual planejada", "- Acompanhamento com PNAR") — NUNCA apague nem omita uma condição crônica da lista "#"! PORÉM, se uma pendência cirúrgica antiga (ex.: "- Plano CX no HVN", "- Aguardando cirurgia") JÁ FOI REALIZADA (ex.: paciente relata pós-operatório de herniorrafia em maio/2023), SUBSTITUA a sub-linha obsoleta pelo status pós-operatório real (JAMAIS deixe "- Plano CX" junto com "- Pós-operatório"!).
+     * PROMOÇÃO OBRIGATÓRIA DE PATOLOGIAS CRÔNICAS PARA AS "#": Tanto da "AVALIAÇÃO" da consulta anterior quanto de diagnósticos crônicos confirmados relatados ou diagnosticados na consulta de HOJE (ex.: Hipertensão arterial, Diabetes Mellitus, Dislipidemia, Hipotireoidismo, Depressão, Ansiedade/TAG, Transtorno bipolar/TAB, Asma, DPOC, Insuficiência cardíaca, Fibrilação atrial, Doença renal crônica, Colelitíase, Esteatose hepática, Obesidade, Fibromialgia, Osteoporose, Cardiopatia, Miomatose uterina, Enxaqueca crônica, etc.), inclua-as no cabeçalho "#" em linha limpa (ex.: "# Diabetes Mellitus tipo 2", "# Hipotireoidismo"), removendo adjetivos transitórios como "controle irregular" ou "descompensada" e evitando duplicar caso já exista sinônimo nas "#" (ex.: não adicione "# Hipertensão" se já houver "# HAS").
+     * PROIBIÇÃO ABSOLUTA DE COLOCAR QUEIXAS OU DOENÇAS AGUDAS NAS "#" (NEM DA CONSULTA ANTERIOR NEM DA CONSULTA DE HOJE!): JAMAIS escreva queixas, sintomas ou infecções agudas/transitórias/pontuais nas linhas "#" do topo (como IVAS, resfriado, gripe, sinusite aguda, amigdalite, otite, pneumonia, gastroenterite, diarreia aguda, cistite/ITU, lombalgia aguda, dor lombar, dor abdominal, cefaleia aguda, febre, tosse, conjuntivite, dengue, entorse, trauma, ferimento, escabiose, candidíase, crise aguda ou puericultura/rotina)! Doenças e queixas agudas de hoje pertencem ESTRITAMENTE ao "SUBJETIVO" e à "AVALIAÇÃO" — NUNCA às "#"!
    - PADRÃO OBRIGATÓRIO DO HISTÓRICO OBSTÉTRICO (PARIDADE) NO PRÉ-NATAL:
      * NUNCA assuma "G01" como padrão se a paridade não foi informada!
      * Quando a paridade constar na evolução anterior, nas notas ou for falada no áudio, escreva SEMPRE no formato compacto sem espaços com 2 dígitos após o G: exemplo "# G01PV0PC0A0", "# G02PV1PC0A0", "# G03PV1PC1A0", mantendo na linha de baixo qualquer observação com traço "- " que já existia (ex.: "- Gestação atual planejada"). Se a paridade não foi informada em lugar nenhum, mantenha "# G PV PC A" em branco para o médico preencher.
@@ -1135,12 +1229,12 @@ ${hasAnyExamsToFormat ? `     * Use OBRIGATORIAMENTE este formato de siglas (sub
    - Se o médico renovou receitas de uso contínuo, escreva na CONDUTA: "Renovo medicações de uso contínuo" (ou "Renovo receitas de medicações de uso contínuo"). É TERMINANTEMENTE PROIBIDO escrever "#MUC", "# MUC" ou "(conforme # MUC)" dentro da CONDUTA!
    - Use sempre a grafia oficial brasileira ("Sinvastatina" com N, "Anlodipino" com N, "Hidroclorotiazida" com I, "Levotiroxina", "Ácido Acetilsalicílico", etc.).
 
-7. REGRA DA SEÇÃO PLANO (OPCIONAL — MAS OBRIGATÓRIA SEMPRE QUE HOUVER AÇÃO PARA PRÓXIMA CONSULTA!):
-   - A seção PLANO é OPCIONAL e só existe quando o médico DISSE ações/exames/encaminhamentos/metas para as PRÓXIMAS CONSULTAS (ex: "na próxima consulta a gente pede perfil lipídico", "no retorno solicitar TSH", "se mantiver a queixa, encaminho para Oftalmologia no retorno").
-   - SEMPRE que o médico falar algo para a próxima consulta/retorno, NÃO deixe essa frase dentro da CONDUTA — coloque OBRIGATORIAMENTE abaixo do título "PLANO" ao final, com cada item em sua própria linha, sem numeração!
-   - Se o médico NÃO falou nada para próximas consultas: NÃO escreva a palavra "PLANO", NÃO crie a seção e NÃO invente texto. O atendimento termina na CONDUTA.
+7. REGRA DA SEÇÃO PLANO (SEMPRE COM O TÍTULO ISOLADO "PLANO" SEPARADO AO FINAL QUANDO HOUVER AÇÃO FUTURA!):
+   - A seção PLANO existe sempre que o médico CITOU ou PROJETOU ações, exames, encaminhamentos, ajustes de medicação, reavaliações ou metas para as PRÓXIMAS CONSULTAS / RETORNO ou condicionadas à evolução/resultados (ex.: "na próxima consulta pedir perfil lipídico", "no retorno solicitar TSH / checar exames", "se mantiver a queixa, encaminho para Oftalmologia", "avaliar desmame/ajuste no retorno", "aguardar resultado para definir conduta").
+   - REGRA OBRIGATÓRIA DA DIVISÃO VISÍVEL: Quando houver qualquer item de plano futuro, É TERMINANTEMENTE OBRIGATÓRIO criar uma linha isolada contendo EXATAMENTE a palavra "PLANO" em maiúsculas (sem dois-pontos e sem asteriscos) separada abaixo da seção CONDUTA (depois de "Ciente, concordante e sem dúvidas."), listando os itens futuros abaixo dela (1 item por linha, sem numeração)! NUNCA deixe frases de plano futuro misturadas dentro da CONDUTA sem o título "PLANO"!
+   - Se o médico NÃO falou absolutamente nada para próximas consultas/retorno futuro (nem reavaliação condicional): NÃO escreva a palavra "PLANO", NÃO crie a seção e NÃO invente texto. O atendimento termina na CONDUTA.
    - É TERMINANTEMENTE PROIBIDO usar frases genéricas no PLANO (como "Seguimento ambulatorial na APS conforme necessidade clínica", "Sem pendências", "Acompanhamento ambulatorial").
-   - Retorno/agendamento já combinado ("retorno em 30 dias") pertence à CONDUTA, não ao PLANO.
+   - Um agendamento simples sem ação clínica associada ("Retorno em 30 dias") pertence à CONDUTA, não ao PLANO.
 
 8. REGRAS ESPECÍFICAS DE TELESSAÚDE, INTERCONSULTA, PUERICULTURA, PRÉ-NATAL E VISITA DOMICILIAR:
    - No PRÉ-NATAL (OBSTETRÍCIA):

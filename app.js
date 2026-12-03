@@ -2758,7 +2758,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_89', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_90', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3975,9 +3975,16 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     // Preserva 100% o cabeçalho já aprovado da 1ª parte
     let mergedHeader = prevSections.header || '';
     if (newSections.header) {
+      const existingHeaderHashes = (mergedHeader.match(/^#\s+[^\n]+/gm) || []).filter(l => !(window.isStructuralHashLine && window.isStructuralHashLine(l)));
       const newCondLines = (newSections.header.match(/^#\s+[^\n]+/gm) || []).filter(line => {
+        if (window.isStructuralHashLine && window.isStructuralHashLine(line)) return false;
+        if (window.isAcuteHeaderCondition && window.isAcuteHeaderCondition(line)) return false;
         const norm = normalizeCompare(line.replace(/^#\s+/i, ''));
-        return norm && !normalizeCompare(mergedHeader).includes(norm) && !norm.startsWith('muc') && !norm.startsWith('alergia') && !norm.startsWith('tabag');
+        if (!norm) return false;
+        return !existingHeaderHashes.some(ex =>
+          (window.areMedicalConditionsEquivalent && window.areMedicalConditionsEquivalent(ex, line))
+          || normalizeCompare(ex.replace(/^#\s+/i, '')) === norm
+        );
       });
       if (newCondLines.length > 0 && mergedHeader) {
         mergedHeader = mergedHeader.replace(/(?=\n*#\s*MUC:|\n*#\s*Tabagista:|\s*$)/i, `\n${newCondLines.join('\n')}`);
@@ -5064,31 +5071,41 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           .replace(/[^a-z0-9]/g, '');
 
         // Agrupa o cabeçalho anterior + patologias crônicas promovidas da AVALIAÇÃO anterior em blocos
+        // (nunca re-injeta queixas agudas antigas que estavam com "#" na evolução anterior)
         const prevSourceLines = [
           ...(parsedPrev.headerLines || []),
           ...(parsedPrev.promotedFromAvaliacao || [])
         ];
         const prevBlocks = [];
+        let skipPrevAcuteSubs = false;
         for (const line of prevSourceLines) {
           const t = line.trim();
-          if (!t || t === '#') continue;
+          if (!t || t === '#') {
+            skipPrevAcuteSubs = false;
+            continue;
+          }
           if (t.startsWith('#')) {
+            if (window.isAcuteHeaderCondition && window.isAcuteHeaderCondition(t)) {
+              skipPrevAcuteSubs = true;
+              continue;
+            }
+            skipPrevAcuteSubs = false;
             prevBlocks.push({ main: t, subs: [] });
-          } else if ((t.startsWith('-') || t.startsWith('>')) && prevBlocks.length > 0) {
+          } else if ((t.startsWith('-') || t.startsWith('>')) && !skipPrevAcuteSubs && prevBlocks.length > 0) {
             const formattedSub = t.startsWith('>>') ? t : t.replace(/^>\s*/, '- ');
             prevBlocks[prevBlocks.length - 1].subs.push(formattedSub);
           }
         }
 
-        // Normaliza apenas prefixo "# Hipótese:" e remove queixas agudas pontuais do cabeçalho "#" (preservando demais descrições clínicas!)
-        headerPart = headerPart
-          .replace(/^#\s*Hip[óo]tese\s*:\s*/gim, '# ')
-          .replace(/^#\s*(?:IVAS|Infec[çc][ãa]o\s+de\s+vias\s+a[ée]reas\s+superiores|Nasofaringite\s+aguda|Resfriado\s+comum|S[íi]ndrome\s+gripal|Gripe|Amigdalite\s+aguda|Faringoamigdalite|Faringite\s+aguda|Sinusite\s+aguda|Rinossinusite\s+aguda|Otite\s+m[ée]dia\s+aguda|Otite\s+externa\s+aguda|Gastroenterite\s+aguda|GECA|Diarreia\s+aguda|Viroses?|Dengue|Cistite\s+aguda|Infec[çc][ãa]o\s+do\s+trato\s+urin[áa]rio|ITU\s+baixa|ITU\s+aguda|Lombalgia\s+aguda|Cervicalgia\s+aguda|Cefaleia\s+aguda|SOF\s+positivo|Puericultura\s+de\s+rotina|Consulta\s+de\s+rotina|Check-?up|Renova[çc][ãa]o\s+de\s+receita)[^\n]*\n?/gim, '');
+        // Normaliza prefixo "# Hipótese:" (a filtragem completa de queixas agudas roda sempre na etapa 6c)
+        headerPart = headerPart.replace(/^#\s*Hip[óo]tese\s*:\s*/gim, '# ');
 
         for (const block of prevBlocks) {
           const mainUpper = block.main.toUpperCase();
-          // Campos estruturais fixos dos 7 modelos (G/P, IG, TS, TOXO, SOROLOGIAS, VACINAS, MUC, TABAGISTA, ALERGIAS, ODONTO, HISTÓRICO DO PARTO, TRIAGEM NEONATAL, EQUIPE VD, FAMILIAR VD)
-          const isStructuralKey = /^#\s*(?:G\d|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(mainUpper);
+          // Campos estruturais fixos dos modelos (G/P, IG, TS, TOXO, SOROLOGIAS, VACINAS, MUC, TABAGISTA, ALERGIAS, ODONTO, HISTÓRICO DO PARTO, TRIAGEM NEONATAL, EQUIPE VD, FAMILIAR VD)
+          const isStructuralKey = window.isStructuralHashLine
+            ? window.isStructuralHashLine(block.main)
+            : /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(mainUpper);
 
           if (isStructuralKey) {
             // 1) Se um campo estrutural de linha única (ex.: # Tabagista: nega, # Alergias: dipirona, # TS: O positivo) ficou em branco na evolução nova, restaura o valor anterior!
@@ -5129,15 +5146,19 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             continue;
           }
 
-          // É uma condição clínica/cirúrgica/hábito/diagnóstico crônico (ex.: "# Hipertensão arterial sistêmica", "# DM2", "# Hipotireoidismo", etc.)
+          // É uma condição clínica/cirúrgica/hábito/diagnóstico crônico (ex.: "# Hipertensão arterial sistêmica", "# DM2", "# Hipotireoidismo", "# TAB", "# IC", "# FA", etc.)
+          // Compara ESTRITAMENTE com as linhas "#" não-estruturais do cabeçalho (jamais usa substring no header inteiro, evitando que "# TAB" colida com "# Tabagista" ou "# IC" com "Medicações"!)
           const mainNorm = normalizeCompare(block.main);
-          const existingHeaderLines = headerPart.split('\n').map(l => l.trim()).filter(l => l.startsWith('#'));
-          const alreadyEquivalentInHeader = existingHeaderLines.some(existingLine =>
-            normalizeCompare(existingLine).includes(mainNorm) ||
+          const existingConditionHashes = headerPart
+            .split('\n')
+            .map(l => l.trim())
+            .filter(l => l.startsWith('#') && !l.startsWith('##') && !(window.isStructuralHashLine && window.isStructuralHashLine(l)));
+          const matchedExistingLine = existingConditionHashes.find(existingLine =>
             (window.areMedicalConditionsEquivalent && window.areMedicalConditionsEquivalent(existingLine, block.main))
+            || normalizeCompare(existingLine) === mainNorm
           );
 
-          if (mainNorm && !normalizeCompare(headerPart).includes(mainNorm) && !alreadyEquivalentInHeader) {
+          if (mainNorm && !matchedExistingLine) {
             const fullBlockText = [block.main, ...block.subs].join('\n');
             // Insere no local exato conforme o modelo (Pré-Natal, LGBTQIAP+, Puericultura, Visita Domiciliar, Interconsulta ou SOAP Geral)
             if (/^Medica[çc][õo]es em uso:/im.test(headerPart)) {
@@ -5152,7 +5173,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             } else {
               headerPart = `${headerPart.trimEnd()}\n${fullBlockText}\n`;
             }
-          } else if (block.subs.length > 0) {
+          } else if (block.subs.length > 0 && matchedExistingLine) {
             // A condição "#" existe, mas verifica se alguma sub-linha ("- " ou ">> ") abaixo dela foi omitida.
             // NÃO re-injeta sub-linhas cirúrgicas obsoletas ("- Plano CX...", "- Aguardando cirurgia...") se o cabeçalho já registrou Pós-operatório / cirurgia realizada!
             const headerHasPostOp = /\b(?:p[óo]s-?operat[óo]rio|PO\s+de|realizou\s+cirurgia|operad[oa]|herniorrafia|colecistectomia|histerectomia)\b/i.test(headerPart);
@@ -5165,7 +5186,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               return true;
             });
             if (missingCondSubs.length > 0) {
-              const escapedMain = block.main.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const escapedMain = matchedExistingLine.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
               const reMain = new RegExp(`^(${escapedMain}[^\\n]*)$`, 'im');
               if (reMain.test(headerPart)) {
                 headerPart = headerPart.replace(reMain, `$1\n${missingCondSubs.join('\n')}`);
@@ -5188,19 +5209,21 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
     }
 
-    // 6c. Consolidação determinística do cabeçalho "#" (mesmo quando não há evolução anterior ou após mesclar com a evolução anterior):
+    // 6c. Consolidação determinística do cabeçalho "#" (SEMPRE executada — mesmo sem evolução anterior!):
+    // - Remove condições agudas/pontuais que a IA tenha colocado por engano nas "#" (preservando sempre as crônicas!)
+    // - Promove condições crônicas confirmadas da AVALIAÇÃO de hoje que ainda não estejam nas "#"
     // - Remove sub-linhas soltas de medicamentos com traço ("- Omeprazol 20mg (1-0-0)") abaixo de diagnósticos "#"
-    // - Consolida e desduplica "# VACINAS:" (nunca mantendo "Pendente" se já houver data para a mesma vacina e unificando DT/ANTITETANICA, VSR/VVSR, COVID/COVID19)
-    // - Ordena cronologicamente "# SOROLOGIAS:"
-    // - Extrai e padroniza "# Tabagista:" (incluindo Ex-tabagista e Tabagista passiva) e "# Alergias:"
+    // - Consolida e desduplica "# VACINAS:" e ordena cronologicamente "# SOROLOGIAS:"
     const headerSubjSplit = text.match(/^([\s\S]*?)(\n\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
     if (headerSubjSplit) {
       let cleanHeader = headerSubjSplit[1];
       const restBody = headerSubjSplit[2];
 
-      // Remove sub-linhas "- Medicamento Xmg (1-0-0)" que tenham vazado abaixo de patologias "#" (movendo para # MUC se necessário)
-      // Remove sub-linhas soltas de medicamentos com traço ("- Omeprazol 20mg...") abaixo de diagnósticos "#"
-      // e desduplica condições "#" equivalentes (ex.: "# ICFER" e "# Insuficiência cardíaca com fração de ejeção reduzida")
+      const normalizeHeaderCond = (s) => String(s || '')
+        .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]/g, '');
+
       const hLines = cleanHeader.split('\n');
       const filteredHLines = [];
       const rescuedMeds = [];
@@ -5208,6 +5231,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const headerHasEtilismoLine = /^(?:#\s*)?Etilismo\s*:\s*\S+/im.test(cleanHeader);
       let currentHSection = '';
       let skippingDuplicateCondition = false;
+      let skippingAcuteCondition = false;
       for (let hIdx = 0; hIdx < hLines.length; hIdx++) {
         const hl = hLines[hIdx];
         const tr = hl.trim();
@@ -5216,16 +5240,27 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           const isTopDocumentTitle = hIdx === 0 && /^##\s*[^\n#]+##\s*$/.test(tr);
           if (!isTopDocumentTitle && (/^#\s+[^#].*##\s*$/.test(tr) || /^#\s*(?:ATENDIMENTO\s+DA\s+PESSOA|CONSULTA\s+(?:GERAL|M[ÉE]DICA|DE\s+PR[ÉE]-NATAL|DE\s+PUERICULTURA|AGENDADA)|DEMANDA\s+ESPONT[ÂA]NEA|RETORNO\s+M[ÉE]DICO|VISITA\s+DOMICILIAR|INTERCONSULTA|DISCUSS[ÃA]O\s+COM\s+TELESSA[ÚU]DE)\b/i.test(tr))) {
             skippingDuplicateCondition = false;
+            skippingAcuteCondition = false;
             continue;
           }
           currentHSection = tr.toUpperCase();
           skippingDuplicateCondition = false;
-          const isStructuralHdr = /^#\s*(?:G\d|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(currentHSection);
-          if (!isStructuralHdr && window.areMedicalConditionsEquivalent) {
-            const isDupCond = seenConditionHashes.some(prevH => window.areMedicalConditionsEquivalent(prevH, tr));
-            if (isDupCond) {
-              skippingDuplicateCondition = true;
+          skippingAcuteCondition = false;
+          const isStructuralHdr = /^##/.test(tr) || (window.isStructuralHashLine
+            ? window.isStructuralHashLine(tr)
+            : /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(currentHSection));
+          if (!isStructuralHdr) {
+            // Nunca permite condições agudas/queixas pontuais no cabeçalho "#"
+            if (window.isAcuteHeaderCondition && window.isAcuteHeaderCondition(tr)) {
+              skippingAcuteCondition = true;
               continue;
+            }
+            if (window.areMedicalConditionsEquivalent) {
+              const isDupCond = seenConditionHashes.some(prevH => window.areMedicalConditionsEquivalent(prevH, tr));
+              if (isDupCond) {
+                skippingDuplicateCondition = true;
+                continue;
+              }
             }
             seenConditionHashes.push(tr);
           }
@@ -5240,9 +5275,11 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           filteredHLines.push(hl);
           continue;
         }
-        if (skippingDuplicateCondition && (tr.startsWith('-') || tr.startsWith('>'))) {
+        if ((skippingDuplicateCondition || skippingAcuteCondition) && (tr.startsWith('-') || tr.startsWith('>'))) {
           continue;
         }
+        skippingDuplicateCondition = false;
+        skippingAcuteCondition = false;
         // Remove sub-linha deslocada de etilismo (ex.: "- consome cerveja...") abaixo de condição não relacionada quando já existe linha "Etilismo:"
         if (tr.startsWith('-') && headerHasEtilismoLine && !/^#\s*(?:ETILISM|[ÁA]LCOOL|USO\s+DE\s+SUBST|DEPEND[ÊE]NCIA|H[ÁA]BITOS)/i.test(currentHSection)) {
           if (/^-\s*(?:(?:eventualmente\s+)?consome\s+(?:cerveja|vinho|[áa]lcool|destilado|bebida\s+alco[óo]lica)|etilismo\b)/i.test(tr)) {
@@ -5271,6 +5308,66 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           }
           return `${prefix}${updatedMuc}`;
         });
+      }
+
+      // Promove condições crônicas confirmadas presentes na AVALIAÇÃO da consulta atual que ainda não estejam nas "#"
+      const usesHashHeaderTemplate = templateId !== 'telessaude'
+        && templateId !== 'ditado_tecnico'
+        && !(templateId === 'interconsulta' && soapSubtypeHeader && /resumid/i.test(soapSubtypeHeader));
+      if (usesHashHeaderTemplate) {
+        const todayEvalMatch = restBody.match(/\n\s*(?:\d+\.\s*)?AVALIA[ÇC][ÃA]O(?:\s+E\s+CRIT[ÉE]RIOS)?\s*\n([\s\S]*?)(?=\n\s*(?:\d+\.\s*)?(?:CONDUTA|PLANO)\b|$)/i);
+        if (todayEvalMatch && todayEvalMatch[1]) {
+          const chronicToInsert = [];
+          for (const rawEvalLine of todayEvalMatch[1].split('\n')) {
+            const evalTrim = rawEvalLine.trim();
+            if (!evalTrim) continue;
+            if (/^\s*(?:\([ xX]?\)|Hip[óo]tese\s+Diagn[óo]stica|Crit[ée]rios\s+Cl[íi]nicos)/i.test(evalTrim)) continue;
+            for (const part of evalTrim.split(/\s+\/\s+/)) {
+              if (/\b(?:suspeit[ao]|a\s+esclarecer|investigar|em\s+investiga[çc][ãa]o|descartar|poss[íi]vel|prov[áa]vel|hip[óo]tese\s+de|rastreamento|rastreio|d[úu]vida)\b|\?/i.test(part)) {
+                continue;
+              }
+              const cleaned = part
+                .replace(/^[\s\-\*#•\d\.\)]+/, '')
+                .replace(/^(?:Hip[óo]tese(?:s)?(?:\s+diagn[óo]stica[s]?)?|Diagn[óo]stico(?:s)?)\s*:\s*/i, '')
+                .replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '')
+                .replace(/\s*(?:,|—|-|\()\s*(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+de|ajuste)[^\n,)]*|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida|sem\s+controle|de\s+longa\s+data)\)?\s*$/i, '')
+                .trim();
+
+              if (!cleaned || cleaned.length < 2 || cleaned.length > 95) continue;
+              if (!(window.isChronicOrImportantCondition && window.isChronicOrImportantCondition(cleaned))) continue;
+
+              const candidateHash = `# ${cleaned.replace(/^#\s*/, '')}`;
+              const alreadyExists = seenConditionHashes.some(ex =>
+                (window.areMedicalConditionsEquivalent && window.areMedicalConditionsEquivalent(ex, candidateHash))
+                || normalizeHeaderCond(ex) === normalizeHeaderCond(candidateHash)
+              );
+              if (!alreadyExists) {
+                seenConditionHashes.push(candidateHash);
+                chronicToInsert.push(candidateHash);
+              }
+            }
+          }
+          if (chronicToInsert.length > 0) {
+            const insertText = chronicToInsert.join('\n');
+            if (/^Medica[çc][õo]es em uso:/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^(Medica[çc][õo]es em uso:)/im, `${insertText}\n$1`);
+            } else if (/^#\s*TS:/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^(#\s*TS:)/im, `${insertText}\n$1`);
+            } else if (/^#\s*MUC:/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^(#\s*MUC:)/im, `${insertText}\n$1`);
+            } else if (/^#\s*Tabagis/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^(#\s*Tabagis)/im, `${insertText}\n$1`);
+            } else if (/^#\s*Alergia/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^(#\s*Alergia)/im, `${insertText}\n$1`);
+            } else {
+              cleanHeader = `${cleanHeader.trimEnd()}\n${insertText}\n`;
+            }
+          }
+        }
+        // Remove linha "#" vazia do esqueleto caso exista alguma condição crônica real preenchida
+        if (cleanHeader.split('\n').some(l => /^#\s+[^#\s]/.test(l.trim()))) {
+          cleanHeader = cleanHeader.replace(/^#\s*$\n?/gm, '');
+        }
       }
 
       if (templateId === 'prenatal' || /CONSULTA DE PRÉ-NATAL/i.test(text)) {
@@ -5678,14 +5775,22 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     // 1.2 Garante padronização dos títulos de seções em formatos diversos/antigos para o padrão oficial UBS (SOAP)
     text = text
+      .replace(/^[ \t]*\*{1,2}[ \t]*(SUBJETIVO|OBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?|EXAMES\s+COMPLEMENTARES|ULTRASSONOGRAFIA|AVALIA[ÇC][ÃA]O|CONDUTA|PLANO)[ \t]*\*{1,2}[ \t]*:?[ \t]*$/gim, '$1')
       .replace(/^(?:\d+[\.\-\)]\s*)?S\s*[:\-]\s*/gim, 'SUBJETIVO\n')
       .replace(/^(?:\d+[\.\-\)]\s*)?ANAMNESE\s*[:\-]?\s*$/gim, 'SUBJETIVO')
       .replace(/^(?:\d+[\.\-\)]\s*)?O\s*[:\-]\s*/gim, 'OBJETIVO\n')
       .replace(/^(?:\d+[\.\-\)]\s*)?EXAME\s+F[ÍI]SICO\s*[:\-]?\s*$/gim, 'OBJETIVO')
       .replace(/^(?:\d+[\.\-\)]\s*)?A\s*[:\-]\s*/gim, 'AVALIAÇÃO\n')
       .replace(/^(?:\d+[\.\-\)]\s*)?HIP[ÓO]TESE(?:S)?(?:\s+DIAGN[ÓO]STICA[S]?)?\s*[:\-]?\s*$/gim, 'AVALIAÇÃO')
+      .replace(/^(?:\d+[\.\-\)]\s*)?AVALIA[ÇC][ÃA]O\s*:\s*$/gim, 'AVALIAÇÃO')
       .replace(/^(?:\d+[\.\-\)]\s*)?(?:P|CD)\s*[:\-]\s*/gim, 'CONDUTA\n')
-      .replace(/^(?:\d+[\.\-\)]\s*)?PLANO\s+TERAP[ÊE]UTICO\s*[:\-]?\s*$/gim, 'CONDUTA');
+      .replace(/^(?:\d+[\.\-\)]\s*)?CONDUTA\s*:\s*$/gim, 'CONDUTA')
+      .replace(/^(?:\d+[\.\-\)]\s*)?PLANO\s+TERAP[ÊE]UTICO\s*[:\-]?\s*$/gim, (m, offset) => (
+        /^[ \t]*(?:\d+[\.\-\)]\s*)?CONDUTA\b/im.test(text.slice(0, offset)) ? 'PLANO' : 'CONDUTA'
+      ))
+      .replace(/^(?:\d+[\.\-\)]\s*)?(?:PLANO(?:\s+(?:FUTURO|DE\s+SEGUIMENTO|DE\s+CUIDADOS|PARA\s+A?\s*PR[ÓO]XIMA\s+CONSULTA))?|PLANEJAMENTO)\s*:\s*$/gim, 'PLANO')
+      .replace(/^(?:\d+[\.\-\)]\s*)?(?:PLANO\s+(?:FUTURO|DE\s+SEGUIMENTO|DE\s+CUIDADOS|PARA\s+A?\s*PR[ÓO]XIMA\s+CONSULTA)|PLANEJAMENTO)\s*$/gim, 'PLANO')
+      .replace(/^[ \t]*(?:\d+[\.\-\)]\s*)?Plano[ \t]*$/gm, 'PLANO');
 
     // 1.3 Se for Consulta Geral (SOAP) e faltar os campos # Alergias: ou # Tabagista: no cabeçalho, garante sua estrutura
     if (templateId === 'geral' && /SUBJETIVO\b/i.test(text)) {
@@ -6064,10 +6169,14 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     let currentSectionName = '';
     for (let rawLine of allLines) {
       const trimmed = rawLine.trim();
-      if (/^(?:\d+\.\s*)?(?:AVALIAÇÃO|CONDUTA|PLANO)\s*:?\s*$|^>>\s*PENDÊNCIAS/.test(trimmed)) {
+      if (/^(?:\d+\.\s*)?(?:AVALIA[ÇC][ÃA]O|CONDUTA|PLANO)\s*:?\s*$|^>>\s*PEND[ÊE]NCIAS/i.test(trimmed)) {
         inAvaliacaoOrConduta = true;
         currentSectionName = trimmed.toUpperCase();
-        cleanedLines.push(rawLine);
+        if (!/^>>\s*PEND[ÊE]NCIAS/i.test(trimmed)) {
+          cleanedLines.push(trimmed.replace(/\s*:\s*$/, '').toUpperCase());
+        } else {
+          cleanedLines.push(rawLine);
+        }
         continue;
       }
       if (/^(?:\d+\.\s*)?(?:SUBJETIVO|OBJETIVO|EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|RASTREAMENTOS|SOROLOGIAS)/i.test(trimmed)) {
@@ -6138,59 +6247,103 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     // Remove boilerplate genérico, placeholder de prompt ou clichê da seção PLANO (somente quando "PLANO" está sozinho em sua própria linha)
     spacedText = spacedText
-      .replace(/\n+^[ \t]*PLANO[ \t]*\n+[ \t]*(?:\[Apenas se o m[ée]dico citou[^\]]*\]|Seguimento ambulatorial na APS(?: conforme necessidade cl[íi]nica)?\.?|Sem pend[êe]ncias(?: futuras)?\.?|Nenhuma a[çc][ãa]o futura espec[íi]fica\.?)[ \t]*$/gm, '')
-      .replace(/\n+^[ \t]*PLANO[ \t]*$(?=\s*$)/gm, '');
+      .replace(/\n+^[ \t]*PLANO[ \t]*\n+[ \t]*(?:\[Apenas se o m[ée]dico citou[^\]]*\]|Seguimento ambulatorial na APS(?: conforme necessidade cl[íi]nica)?\.?|Sem pend[êe]ncias(?: futuras)?\.?|Nenhuma a[çc][ãa]o futura espec[íi]fica\.?)[ \t]*$/gim, '')
+      .replace(/\n+^[ \t]*PLANO[ \t]*$(?=\s*$)/gim, '');
 
-    // Se a IA colocou ações da próxima consulta / seguimento futuro dentro de CONDUTA sem criar a seção PLANO, promove-as para PLANO automaticamente
-    if (!/^[ \t]*PLANO[ \t]*$/m.test(spacedText) && /^[ \t]*CONDUTA[ \t]*$/m.test(spacedText)) {
-      const condutaBlockMatch = spacedText.match(/(^[ \t]*CONDUTA[ \t]*\n)([\s\S]*?)(\n+[ \t]*>>\s*PENDÊNCIAS[\s\S]*)?$/m);
-      if (condutaBlockMatch) {
-        const condHeader = condutaBlockMatch[1];
-        const condBody = condutaBlockMatch[2] || '';
-        const pendSuffix = condutaBlockMatch[3] || '';
-        const condLines = condBody.split('\n');
-        const keptCondLines = [];
-        const extractedPlanLines = [];
-        const isFuturePlanLine = (ln) => {
-          const t = ln.trim();
-          if (!t) return false;
-          if (/^(?:Agendo|Oriento)\s+retorno\b/i.test(t) && !/\b(?:na\s+pr[óo]xima|para\s+(?:solicitar|pedir|encaminhar|avaliar|reavaliar|checar|repetir|coletar|definir))/i.test(t)) {
-            return false;
-          }
-          return /\b(?:na\s+pr[óo]xima\s+consulta|em\s+pr[óo]xima\s+consulta|na\s+pr[óo]xima\s+avalia[çc][ãa]o|na\s+pr[óo]xima\s+visita|no\s+pr[óo]ximo\s+atendimento|na\s+consulta\s+seguinte|na\s+consulta\s+subsequente|no\s+pr[óo]ximo\s+retorno|no\s+pr[óo]ximo\s+acompanhamento|para\s+a\s+pr[óo]xima\s+consulta|segunda\s+etapa\s+da\s+triagem|M-CHAT-R\/F|para\s+definir\s+necessidade\s+de\s+(?:investiga|encaminh))\b/i.test(t)
-            || /\b(?:no\s+retorno|em\s+retorno|ap[óo]s\s+retorno)\b[^.\n]{0,60}\b(?:solicitar|solicitarei|pedir|pedirei|encaminhar|encaminharei|avaliar|avaliarei|reavaliar|considerar|iniciar|trocar|ajustar|titular|repetir|checar|verificar|definir|decidir|coletar|dosar|exame)\b/i.test(t)
-            || /^(?:Planejo|Programo|Fica\s+planejad[oa]|Fica\s+programad[oa]|Plano\s*:|Aguardar\s+resultado[^.\n]*para\s+(?:definir|avaliar|encaminhar|solicitar)|Reavaliar\b|Avaliar\s+(?:necessidade|indica[çc][ãa]o|desmame|suspens[ãa]o|introdu[çc][ãa]o|ajuste|troca|encaminhamento|manuten[çc][ãa]o)\b|Considerar\s+|Se\s+retorno\s+em\b|Checar\s+resultados?|Repetir\s+exames?)\b/i.test(t)
-            || /\b(?:conforme\s+resultados?\s+(?:de|dos)\s+(?:exames?|imagem)|conforme\s+evolu[çc][ãa]o\s+d[oa])\b/i.test(t)
-            || /\b(?:se\s+(?:os\s+sintomas\s+)?(?:mantiver|persistir|retornarem|persistirem|mantiverem|n[ãa]o\s+houver\s+melhora)|caso\s+(?:os\s+sintomas[^\n]{0,30})?(?:persista|mantenha|retornem|recidive|n[ãa]o\s+melhore))\b[^.\n]{0,90}\b(?:encaminh|solicit|pedir|iniciar|trocar|associar|indica[çc][ãa]o|investiga[çc][ãa]o|eda|endoscopia|fisioterapia)\b/i.test(t);
-        };
-        const cienteLineRe = /^(?:(?:Paciente|Familiar|Respons[áa]vel|Gestante|M[ãa]e)\s+)?ciente,\s*concordante\s+e\s+sem\s+d[úu]vidas\.?$/i;
-        let seenCienteLine = false;
-        for (const ln of condLines) {
-          const tr = ln.trim();
+    const cienteLineRe = /^(?:(?:Paciente|Familiar|Respons[áa]vel|Gestante|M[ãa]e|Pai|Cuidador(?:a)?)\s+)?ciente(?:,\s*concordante(?:\s+e\s+sem\s+d[úu]vidas)?|\s+e\s+concordante|\s+das?\s+orienta[çc][õo]es|\s+e\s+sem\s+d[úu]vidas)?\.?$/i;
+    const explicitPlanPrefixRe = /^(?:Plano(?:\s+(?:futuro|de\s+seguimento|de\s+cuidados|terap[êe]utico\s+futuro|para\s+a?\s*pr[óo]xima\s+consulta))?|Planejamento(?:\s+futuro)?|Pr[óo]xima\s+consulta|No\s+pr[óo]ximo\s+retorno|A[çc][õo]es?\s+futuras?)\s*[:\-–]\s*/i;
+    const stripExplicitPlanPrefix = (lineStr) => {
+      const cleaned = String(lineStr || '').trim().replace(explicitPlanPrefixRe, '').trim();
+      return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : String(lineStr || '').trim();
+    };
+
+    // Se a IA colocou ações da próxima consulta / seguimento futuro dentro de CONDUTA sem criar a seção PLANO, promove-as para PLANO automaticamente.
+    // IMPORTANTE: Não usar "/m" com "([\s\S]*?)...$" (senão "$" casa o fim da primeira linha da CONDUTA e ignora o restante!).
+    const condutaHdrMatch = spacedText.match(/^[ \t]*(?:\d+\.\s*)?CONDUTA[ \t]*$/im);
+    const hasExistingPlanoHdr = /^[ \t]*(?:\d+\.\s*)?PLANO[ \t]*$/im.test(spacedText);
+
+    if (!hasExistingPlanoHdr && condutaHdrMatch) {
+      const condStart = condutaHdrMatch.index;
+      const condHeader = `${condutaHdrMatch[0]}\n`;
+      const condRestRaw = spacedText.slice(condStart + condutaHdrMatch[0].length).replace(/^\n+/, '');
+      const pendMatch = condRestRaw.match(/\n+[ \t]*>>\s*PEND[ÊE]NCIAS[\s\S]*$/i);
+      const condBody = pendMatch ? condRestRaw.slice(0, pendMatch.index) : condRestRaw;
+      const pendSuffix = pendMatch ? condRestRaw.slice(pendMatch.index) : '';
+      const condLines = condBody.split('\n');
+      const keptCondLines = [];
+      const extractedPlanLines = [];
+      const isFuturePlanLine = (ln) => {
+        const t = ln.trim();
+        if (!t) return false;
+        if (explicitPlanPrefixRe.test(t)) return true;
+        if (/^(?:Agendo|Oriento|Marco)\s+retorno\b/i.test(t)
+          && !/\b(?:na\s+pr[óo]xima|para\s+(?:solicitar|pedir|encaminhar|avaliar|reavaliar|checar|verificar|conferir|repetir|coletar|definir|reavalia[çc][ãa]o|avalia[çc][ãa]o|verifica[çc][ãa]o|checagem|ajuste|titula[çc][ãa]o|troca|desmame|resultado|exames))\b/i.test(t)) {
+          return false;
+        }
+        return /\b(?:na\s+pr[óo]xima\s+consulta|em\s+pr[óo]xima\s+consulta|na\s+pr[óo]xima\s+avalia[çc][ãa]o|na\s+pr[óo]xima\s+visita|no\s+pr[óo]ximo\s+atendimento|na\s+consulta\s+seguinte|na\s+consulta\s+subsequente|no\s+pr[óo]ximo\s+retorno|no\s+pr[óo]ximo\s+acompanhamento|para\s+a\s+pr[óo]xima\s+consulta|segunda\s+etapa\s+da\s+triagem|M-CHAT-R\/F|para\s+definir\s+necessidade\s+de\s+(?:investiga|encaminh))\b/i.test(t)
+          || /\b(?:no\s+retorno|em\s+retorno|ao\s+retorno|ap[óo]s\s+retorno)\b[^.\n]{0,75}\b(?:solicitar(?:ei)?|solicita[çc][ãa]o|pedir(?:ei)?|encaminhar(?:ei)?|encaminhamento|avaliar(?:ei)?|avalia[çc][ãa]o|reavaliar(?:ei)?|reavalia[çc][ãa]o|considerar(?:ei)?|iniciar(?:ei)?|trocar(?:ei)?|troca|ajustar(?:ei)?|ajuste|titular(?:ei)?|titula[çc][ãa]o|suspender(?:ei)?|suspens[ãa]o|desmame|repetir(?:ei)?|repeti[çc][ãa]o|checar|checagem|verificar|verifica[çc][ãa]o|conferir|definir|decidir|coletar|coleta|dosar|dosagem|revisar|revis[ãa]o|rastreamento|rastreio|exames?|resultados?)\b/i.test(t)
+          || /^(?:Planejo|Programo|Fica\s+planejad[oa]|Fica\s+programad[oa]|Aguardar\s+resultado|Ap[óo]s\s+resultado|Com\s+(?:os?\s+)?resultados?|Trazer\s+(?:resultados?|exames?|controle|caderneta|mrpa)|Reavaliar\b|Reavalia[çc][ãa]o\b|Avaliar\s+(?:necessidade|indica[çc][ãa]o|desmame|suspens[ãa]o|introdu[çc][ãa]o|ajuste|troca|encaminhamento|manuten[çc][ãa]o|resultados?|exames?|controle|resposta)\b|Considerar\s+|Checar\s+(?:resultados?|exames?)|Verificar\s+(?:resultados?|exames?)|Conferir\s+(?:resultados?|exames?)|Repetir\s+(?:exames?|coleta|hemograma|tsh|glicemia|hba1c|creatinina|pot[áa]ssio|perfil)|Solicitarei\b|Encaminharei\b|Pedirei\b|Avaliarei\b|Reavaliarei\b|Considerarei\b|Iniciarei\b|Ajustarei\b|Acompanhar\s+(?:evolu[çc][ãa]o|resposta|fila|regula[çc][ãa]o|resultado)|Manter\s+seguimento\s+para)\b/i.test(t)
+          || /\b(?:conforme\s+resultados?\s+(?:de|dos)\s+(?:exames?|imagem)|conforme\s+evolu[çc][ãa]o\s+d[oa]|ap[óo]s\s+resultados?\s+(?:de|dos)\s+exames?)\b/i.test(t)
+          || /\b(?:se\s+(?:(?:os\s+)?sintomas\s+|(?:a\s+)?(?:queixa|dor|febre|dispneia|tosse)\s+|(?:o\s+)?quadro\s+)?(?:mantiver(?:em)?|persistir(?:em)?|retornar(?:em)?|piorar(?:em)?|continuar(?:em)?|n[ãa]o\s+(?:houver\s+melhora|melhorar(?:em)?))|caso\s+(?:(?:os\s+)?sintomas[^\n]{0,30})?(?:persista(?:m)?|mantenha(?:m)?|retorne(?:m)?|recidive(?:m)?|piore(?:m)?|n[ãa]o\s+melhore(?:m)?)|em\s+caso\s+de\s+(?:persist[êe]ncia|falha|refratariedade|n[ãa]o\s+melhora)|na\s+aus[êe]ncia\s+de\s+melhora)\b[^.\n]{0,100}\b(?:encaminh|solicit|pedir|pedirei|iniciar|iniciarei|trocar|trocarei|associar|associarei|ajust|indica[çc][ãa]o|investiga[çc][ãa]o|avaliar|avaliarei|reavaliar|reavaliarei|considerar|considerarei|exame|eda\b|endoscopia|fisioterapia|cirurgia|especialista|usg\b|tc\b|rm\b|bi[óo]psia)/i.test(t);
+      };
+
+      let seenCienteLine = false;
+      for (const ln of condLines) {
+        const tr = ln.trim();
+        if (cienteLineRe.test(tr)) {
+          seenCienteLine = true;
+          keptCondLines.push(ln);
+          continue;
+        }
+        // Qualquer linha de ação futura (ou linha clínica escrita DEPOIS de "Ciente, concordante e sem dúvidas." que não seja um simples "Retorno em X dias") vai para PLANO!
+        if (isFuturePlanLine(ln) || (seenCienteLine && tr.length > 10 && !/^(?:Retorno|Agendo\s+retorno|Oriento\s+retorno|Marco\s+retorno)\b/i.test(tr))) {
+          extractedPlanLines.push(stripExplicitPlanPrefix(tr));
+        } else {
+          keptCondLines.push(ln);
+        }
+      }
+      // Mantém "Ciente, concordante e sem dúvidas." sempre como ÚLTIMA linha da CONDUTA (nunca no meio dela!)
+      const cienteIdx = keptCondLines.findIndex(l => cienteLineRe.test(l.trim()));
+      if (cienteIdx >= 0 && cienteIdx < keptCondLines.length - 1) {
+        const [cienteLine] = keptCondLines.splice(cienteIdx, 1);
+        keptCondLines.push(cienteLine);
+      }
+      if (extractedPlanLines.length > 0 && keptCondLines.some(l => l.trim().length > 0)) {
+        spacedText = spacedText.slice(0, condStart)
+          + `${condHeader}${keptCondLines.join('\n').trimEnd()}\n\n\nPLANO\n${extractedPlanLines.join('\n')}${pendSuffix}`;
+      } else if (cienteIdx >= 0) {
+        spacedText = spacedText.slice(0, condStart)
+          + `${condHeader}${keptCondLines.join('\n').trimEnd()}${pendSuffix}`;
+      }
+    } else if (hasExistingPlanoHdr) {
+      // Se PLANO já existe: move eventual "Ciente, concordante..." para o fim de CONDUTA e limpa prefixos redundantes "Plano:" dentro de PLANO
+      const planHdrMatch = spacedText.match(/^[ \t]*(?:\d+\.\s*)?PLANO[ \t]*$/im);
+      if (planHdrMatch) {
+        const planStart = planHdrMatch.index;
+        const planHeader = `${planHdrMatch[0]}\n`;
+        const planRestRaw = spacedText.slice(planStart + planHdrMatch[0].length).replace(/^\n+/, '');
+        const pendMatch = planRestRaw.match(/\n+[ \t]*>>\s*PEND[ÊE]NCIAS[\s\S]*$/i);
+        const planBody = pendMatch ? planRestRaw.slice(0, pendMatch.index) : planRestRaw;
+        const pendSuffix = pendMatch ? planRestRaw.slice(pendMatch.index) : '';
+        const movedCienteLines = [];
+        const cleanPlanLines = [];
+        for (const pl of planBody.split('\n')) {
+          const tr = pl.trim();
+          if (!tr) continue;
           if (cienteLineRe.test(tr)) {
-            seenCienteLine = true;
-            keptCondLines.push(ln);
-            continue;
-          }
-          // Qualquer linha de ação futura (ou linha clínica escrita DEPOIS de "Ciente, concordante e sem dúvidas." que não seja um simples "Retorno em X dias") vai para PLANO!
-          if (isFuturePlanLine(ln) || (seenCienteLine && tr.length > 10 && !/^(?:Retorno|Agendo\s+retorno|Oriento\s+retorno)\b/i.test(tr))) {
-            extractedPlanLines.push(tr);
+            movedCienteLines.push(tr);
           } else {
-            keptCondLines.push(ln);
+            cleanPlanLines.push(stripExplicitPlanPrefix(tr));
           }
         }
-        // Mantém "Ciente, concordante e sem dúvidas." sempre como ÚLTIMA linha da CONDUTA (nunca no meio dela!)
-        const cienteIdx = keptCondLines.findIndex(l => /^(?:(?:Paciente|Familiar|Respons[áa]vel|Gestante|M[ãa]e)\s+)?ciente,\s*concordante\s+e\s+sem\s+d[úu]vidas\.?$/i.test(l.trim()));
-        if (cienteIdx >= 0 && cienteIdx < keptCondLines.length - 1) {
-          const [cienteLine] = keptCondLines.splice(cienteIdx, 1);
-          keptCondLines.push(cienteLine);
+        let beforePlan = spacedText.slice(0, planStart).trimEnd();
+        if (movedCienteLines.length > 0 && condutaHdrMatch) {
+          beforePlan = `${beforePlan}\n${movedCienteLines.join('\n')}`;
         }
-        if (extractedPlanLines.length > 0 && keptCondLines.some(l => l.trim().length > 0)) {
-          const newCondutaPart = `${condHeader}${keptCondLines.join('\n').trimEnd()}\n\n\nPLANO\n${extractedPlanLines.join('\n')}${pendSuffix}`;
-          spacedText = spacedText.replace(condutaBlockMatch[0], newCondutaPart);
-        } else if (cienteIdx >= 0) {
-          const newCondutaPart = `${condHeader}${keptCondLines.join('\n').trimEnd()}${pendSuffix}`;
-          spacedText = spacedText.replace(condutaBlockMatch[0], newCondutaPart);
+        if (cleanPlanLines.length > 0) {
+          spacedText = `${beforePlan}\n\n\n${planHeader.trim().toUpperCase()}\n${cleanPlanLines.join('\n')}${pendSuffix}`;
+        } else {
+          spacedText = `${beforePlan}${pendSuffix}`;
         }
       }
     }
