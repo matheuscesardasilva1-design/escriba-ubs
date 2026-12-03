@@ -918,6 +918,29 @@
     return raw;
   }
 
+  function getPosteriorRecordFormState() {
+    const chk = document.getElementById('chkPosteriorRecord');
+    const dateEl = document.getElementById('posteriorDateInput');
+    const isPosteriorRecord = Boolean(chk && chk.checked);
+    let posteriorDateStr = '';
+    const raw = dateEl ? dateEl.value.trim() : '';
+    if (raw) {
+      const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      posteriorDateStr = m ? `${m[3]}/${m[2]}/${m[1]}` : raw;
+    }
+    return { isPosteriorRecord, posteriorDateStr };
+  }
+
+  function resetPosteriorFormInputs() {
+    const chk = document.getElementById('chkPosteriorRecord');
+    const dateEl = document.getElementById('posteriorDateInput');
+    if (chk) chk.checked = false;
+    if (dateEl) {
+      dateEl.value = '';
+      dateEl.style.display = 'none';
+    }
+  }
+
   function togglePuericulturaZScorePanel() {
     const soapPanel = document.getElementById('geralSoapSubtypeBox');
     const interPanel = document.getElementById('interconsultaSubtypeBox');
@@ -1323,6 +1346,7 @@
       let consultId;
       const currentSoapSubtype = getSelectedSoapSubtypeHeader();
       const currentVdVisitDate = getFormattedVdVisitDate();
+      const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
       if (state.isContinuingConsultation && state.recordingConsultationId) {
         // Continuação de atendimento do MESMO paciente (após já ter parado/encaminhado a 1ª parte)
         consultId = state.recordingConsultationId;
@@ -1335,6 +1359,8 @@
           }
           existing.soapSubtypeHeader = currentSoapSubtype || existing.soapSubtypeHeader || '';
           if (currentVdVisitDate) existing.vdVisitDate = currentVdVisitDate;
+          if (currentPosteriorFlag) existing.isPosteriorRecord = true;
+          if (currentPosteriorDate) existing.posteriorDateStr = currentPosteriorDate;
           await window.ScribeDB.deleteAudioChunksOnly(consultId);
           existing.status = 'recording';
           existing.chunkCount = 0;
@@ -1356,6 +1382,8 @@
           templateIcon: tpl.icon,
           soapSubtypeHeader: currentSoapSubtype,
           vdVisitDate: currentVdVisitDate,
+          isPosteriorRecord: currentPosteriorFlag,
+          posteriorDateStr: currentPosteriorDate,
           createdAt: now,
           updatedAt: now,
           status: 'recording',
@@ -1498,6 +1526,7 @@
 
     document.querySelectorAll('input[name="soapVisitSubtype"]').forEach(r => { r.checked = false; });
 
+    resetPosteriorFormInputs();
     clearZScoreInputs();
     renderPendingExamFilesUI();
     renderPendingExternalAudioUI();
@@ -1626,6 +1655,7 @@
     const currentTpl = state.templates[state.selectedTemplateId];
     const currentSoapSubtype = getSelectedSoapSubtypeHeader();
     const currentVdVisitDate = getFormattedVdVisitDate();
+    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
     const attachedExams = [...state.pendingExamFiles];
     const { age: currentPatientAge, sex: currentPatientSex } = getCurrentPatientAgeAndSex();
     const ageInput = document.getElementById('patientAgeInput');
@@ -1694,6 +1724,8 @@
       consult.templateIcon = currentTpl.icon;
       consult.soapSubtypeHeader = currentSoapSubtype !== undefined ? currentSoapSubtype : (consult.soapSubtypeHeader || '');
       if (currentVdVisitDate) consult.vdVisitDate = currentVdVisitDate;
+      if (currentPosteriorFlag) consult.isPosteriorRecord = true;
+      if (currentPosteriorDate) consult.posteriorDateStr = currentPosteriorDate;
       consult.durationSeconds = finalSeconds;
       consult.examFileCount = attachedExams.length;
       consult.quickNotes = currentNotes;
@@ -1738,6 +1770,7 @@
     if (liveRefCond) liveRefCond.value = '';
     if (liveRefExtra) liveRefExtra.value = '';
     if (liveRefEditor) liveRefEditor.value = '';
+    resetPosteriorFormInputs();
     clearZScoreInputs();
 
     showToast('✅ Atendimento salvo e enviado para o Histórico! Tela pronta para o próximo paciente.');
@@ -1890,6 +1923,7 @@
     const tpl = state.templates[state.selectedTemplateId] || window.DEFAULT_TEMPLATES.geral;
     const currentSoapSubtype = getSelectedSoapSubtypeHeader();
     const currentVdVisitDate = getFormattedVdVisitDate();
+    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
     const baseLabel = patientInput ? patientInput.value.trim() : '';
     const currentNotes = (quickNotesInput && quickNotesInput.value) || '';
     const currentPrevConsult = (prevConsultInput && prevConsultInput.value.trim()) || '';
@@ -1923,6 +1957,8 @@
       templateIcon: tpl.icon,
       soapSubtypeHeader: currentSoapSubtype,
       vdVisitDate: currentVdVisitDate,
+      isPosteriorRecord: currentPosteriorFlag,
+      posteriorDateStr: currentPosteriorDate,
       createdAt: now,
       updatedAt: now,
       status: 'queued',
@@ -1991,6 +2027,7 @@
     if (liveRefCond) liveRefCond.value = '';
     if (liveRefExtra) liveRefExtra.value = '';
     if (liveRefEditor) liveRefEditor.value = '';
+    resetPosteriorFormInputs();
     clearZScoreInputs();
     updateQuickNotesExamBadge();
     showToast(`▶️ Transcrevendo ${files.length} áudio(s) com os dados preenchidos!`);
@@ -2031,6 +2068,7 @@
     const { age: currentPatientAge, sex: currentPatientSex } = getCurrentPatientAgeAndSex();
     const currentSoapSubtype = getSelectedSoapSubtypeHeader();
     const currentVdVisitDate = getFormattedVdVisitDate();
+    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
     const tpl = state.templates[state.selectedTemplateId] || window.DEFAULT_TEMPLATES.geral;
     const now = Date.now();
     const consultId = 'cons_' + now + '_txt';
@@ -2045,6 +2083,8 @@
       templateIcon: tpl.icon,
       soapSubtypeHeader: currentSoapSubtype,
       vdVisitDate: currentVdVisitDate,
+      isPosteriorRecord: currentPosteriorFlag,
+      posteriorDateStr: currentPosteriorDate,
       createdAt: now,
       updatedAt: now,
       status: 'queued',
@@ -2101,6 +2141,7 @@
     if (liveRefCond) liveRefCond.value = '';
     if (liveRefExtra) liveRefExtra.value = '';
     if (liveRefEditor) liveRefEditor.value = '';
+    resetPosteriorFormInputs();
     clearZScoreInputs();
     updateQuickNotesExamBadge();
     showToast('📄 Laudos / Notas enviados para a fila de estruturação!');
@@ -2152,6 +2193,12 @@
       { shortLabel: '5. Pronto', fullLabel: '5. Pronto', done: pct >= 100, active: false }
     ];
 
+    const stepsKey = realSteps.map(s => `${s.done ? 1 : 0}${s.active ? 1 : 0}`).join('');
+    const shouldRenderSteps = (`${progressObj.consultId}:${stepsKey}` !== window.__lastProgressStepsKey);
+    if (shouldRenderSteps) {
+      window.__lastProgressStepsKey = `${progressObj.consultId}:${stepsKey}`;
+    }
+
     // 1. Atualiza a barra fixa no topo da tela
     if (banner && bannerText) {
       banner.style.display = 'block';
@@ -2168,12 +2215,14 @@
       if (barFill) barFill.style.width = `${pct}%`;
       if (bannerSteps) {
         bannerSteps.style.display = 'flex';
-        bannerSteps.innerHTML = realSteps.map(s => {
-          const icon = s.done ? '✅' : (s.active ? '⏳' : '⚪');
-          const bg = s.done ? '#dcfce7' : (s.active ? '#dbeafe' : 'rgba(255,255,255,0.65)');
-          const col = s.done ? '#166534' : (s.active ? '#1d4ed8' : '#64748b');
-          return `<span style="background:${bg};color:${col};padding:2px 7px;border-radius:99px;border:1px solid rgba(99,102,241,0.18);">${icon} ${s.shortLabel}</span>`;
-        }).join('');
+        if (shouldRenderSteps || !bannerSteps.innerHTML) {
+          bannerSteps.innerHTML = realSteps.map(s => {
+            const icon = s.done ? '✅' : (s.active ? '⏳' : '⚪');
+            const bg = s.done ? '#dcfce7' : (s.active ? '#dbeafe' : 'rgba(255,255,255,0.65)');
+            const col = s.done ? '#166534' : (s.active ? '#1d4ed8' : '#64748b');
+            return `<span style="background:${bg};color:${col};padding:2px 7px;border-radius:99px;border:1px solid rgba(99,102,241,0.18);">${icon} ${s.shortLabel}</span>`;
+          }).join('');
+        }
       }
       bannerText.textContent = `${stageText} "${progressObj.patientLabel}" (${progressObj.elapsedSec || 0}s)${modelSuffix}${extraQueue}`;
     }
@@ -2207,7 +2256,7 @@
       if (modalStage) modalStage.textContent = `${stageText}${modelSuffix}`;
       if (modalPct) modalPct.textContent = `${pct}%`;
       if (modalFill) modalFill.style.width = `${pct}%`;
-      if (modalSteps) {
+      if (modalSteps && (shouldRenderSteps || !modalSteps.innerHTML)) {
         modalSteps.innerHTML = realSteps.map(s => {
           const icon = s.done ? '✅' : (s.active ? '⏳' : '⚪');
           const bg = s.done ? '#dcfce7' : (s.active ? '#e0e7ff' : '#f1f5f9');
@@ -2397,7 +2446,7 @@
 
         if (procInterval) clearInterval(procInterval);
         procInterval = setInterval(() => {
-          elapsedSec += 0.5;
+          elapsedSec += 1;
           const prevPct = state.activeProcessingProgress?.percent || 5;
           const existingCustomStage = state.activeProcessingProgress?.customStageLabel || '';
           const isWhisperRunning = /Whisper|Decodificando|Baixando|Bloco\s+\d+/i.test(existingCustomStage);
@@ -2415,7 +2464,7 @@
             }
             if (prevPct < phaseCeiling) {
               const span = phaseCeiling - prevPct;
-              const trickleStep = span > 15 ? 1 : (Math.random() < 0.35 ? 1 : 0);
+              const trickleStep = span > 15 ? 2 : 1;
               nextPct = Math.min(phaseCeiling, prevPct + trickleStep);
             }
           }
@@ -2430,7 +2479,7 @@
             extraQueueCount,
             modelStatus: state.activeProcessingProgress?.modelStatus || ''
           });
-        }, 500);
+        }, 1000);
 
         try {
           const result = await processSingleConsultationWithGemini(nextItem, apiKey, (milestonePct, customStage, modelInfo) => {
@@ -2709,7 +2758,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_87', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_88', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3506,7 +3555,9 @@
       consultPatientAge,
       consultPatientSex,
       consultVdVisitDate,
-      activeTranscriptionSource
+      activeTranscriptionSource,
+      Boolean(consultation.isPosteriorRecord),
+      consultation.posteriorDateStr || ''
     );
 
     const parts = [];
@@ -3596,14 +3647,16 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     }
 
     checkCancelled();
-    const stage2ThinkingBudget = (hasPreTranscribedDialogue && verbatimTranscript.length >= 2500) ? 1024 : 512;
+    const isFreeDictation = consultation.templateId === 'ditado_tecnico';
+    const stage2ThinkingBudget = (!isFreeDictation && hasPreTranscribedDialogue && verbatimTranscript.length >= 3500) ? 256 : 0;
     const stage2Res = await callGeminiWithFallbackAndRetry(requestBody, apiKey, (statusMsg) => {
       if (onProgressMilestone) {
         onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
       }
     }, {
       allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0),
-      thinkingBudget: stage2ThinkingBudget,
+      disableThinking: stage2ThinkingBudget === 0,
+      thinkingBudget: stage2ThinkingBudget || undefined,
       signal: cancelSignal
     });
     const { responseJson, modelUsed, keyIndex: stage2KeyIndex, keysTotal: stage2KeysTotal } = stage2Res;
@@ -3628,6 +3681,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     // (mas sem ser o alerta de áudio sem conteúdo clínico), faz uma passagem rápida de estruturação!
     const isNonClinicalWarning = /Áudio sem conteúdo de consulta médica/i.test(finalEvolution);
     const looksLikeStructuredEvolution = isNonClinicalWarning
+      || (isFreeDictation && finalEvolution.length >= 15)
       || (/(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(finalEvolution)
         && !/^\[(?:MÉDICO|PACIENTE)\]:/i.test(finalEvolution));
 
@@ -3646,7 +3700,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         consultPatientAge,
         consultPatientSex,
         consultVdVisitDate,
-        activeTranscriptionSource
+        activeTranscriptionSource,
+        Boolean(consultation.isPosteriorRecord),
+        consultation.posteriorDateStr || ''
       );
       const rescueBody = {
         systemInstruction: medicalSystemInstruction,
@@ -3687,6 +3743,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     // verifica se houve truncamento por MAX_TOKENS, verifica se um modelo Lite/Gemma encurtou uma consulta longa,
     // e confere se os dados clínicos/doses da SEGUNDA METADE da transcrição realmente entraram na evolução!
     const isShortFormatTemplate = consultation.templateId === 'telessaude'
+      || consultation.templateId === 'ditado_tecnico'
       || (consultation.templateId === 'interconsulta' && soapSubtypeHeader && /resumid/i.test(soapSubtypeHeader));
     if (hasPreTranscribedDialogue && !isNonClinicalWarning && !isShortFormatTemplate && verbatimTranscript.length >= 900) {
       const subjIdxInEvo = finalEvolution.search(/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i);
@@ -3713,9 +3770,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
       const usedWeakerModel = /lite|gemma/i.test(String(modelUsed || ''));
       const hitMaxTokens = stage2FinishReason === 'MAX_TOKENS';
-      const tooShortForTranscript = clinicalBodyLen < Math.min(3400, verbatimTranscript.length * 0.36);
-      const liteShortenedLongConsult = usedWeakerModel && verbatimTranscript.length >= 2200 && clinicalBodyLen < Math.min(4200, verbatimTranscript.length * 0.45);
-      const missedSecondHalfOfConsult = secondHalfFacts.length >= 4 && secondHalfCoverage < 0.45;
+      const tooShortForTranscript = clinicalBodyLen < Math.min(2000, verbatimTranscript.length * 0.22);
+      const liteShortenedLongConsult = usedWeakerModel && verbatimTranscript.length >= 3000 && clinicalBodyLen < Math.min(2400, verbatimTranscript.length * 0.25);
+      const missedSecondHalfOfConsult = secondHalfFacts.length >= 5 && secondHalfCoverage < 0.35;
 
       if (hitMaxTokens || tooShortForTranscript || liteShortenedLongConsult || missedSecondHalfOfConsult) {
         if (onProgressMilestone) {
@@ -3747,7 +3804,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { thinkingBudget: 1024, signal: cancelSignal });
+          }, { thinkingBudget: 256, signal: cancelSignal });
           const expandRaw = expandRes.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '';
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
           if (expandParsed.evolucao_completa && expandParsed.evolucao_completa.length > finalEvolution.length) {
@@ -3781,15 +3838,17 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       consultation.quickNotes || '',
       consultation.zScoreSummary || '',
       examFiles.length > 0 || Boolean(preExams),
-      preExams
+      preExams,
+      Boolean(consultation.isPosteriorRecord),
+      consultation.posteriorDateStr || ''
     );
 
     // Filtra alertas falsos gerados pela IA sobre alergia/tabagismo e faz auditoria determinística real sobre o texto final limpo
     const combinedAuditAlerts = (Array.isArray(parsed.alertas_auditoria) ? [...parsed.alertas_auditoria] : [])
       .filter(a => !/alergia|tabag|fumo|fumante/i.test(String(a || '')));
 
-    // Auditoria Determinística de Alergias e Tabagismo para atendimentos clínicos estruturados (exceto Telessaúde)
-    if (consultation.templateId !== 'telessaude') {
+    // Auditoria Determinística de Alergias e Tabagismo para atendimentos clínicos estruturados (exceto Telessaúde e Ditado Livre)
+    if (consultation.templateId !== 'telessaude' && consultation.templateId !== 'ditado_tecnico') {
       const dynamicAlerts = getActiveAuditAlertsForEvolution(cleanText, consultation.templateId);
       combinedAuditAlerts.push(...dynamicAlerts);
     }
@@ -4049,7 +4108,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
   // Auditoria Determinística de Alergias e Tabagismo para atendimentos clínicos estruturados (elimina falsos positivos)
   function getActiveAuditAlertsForEvolution(evolutionText, templateId) {
-    if (templateId === 'telessaude') return [];
+    if (templateId === 'telessaude' || templateId === 'ditado_tecnico') return [];
     const text = String(evolutionText || '');
     if (!text.trim()) return [];
     if (templateId === 'interconsulta' && !/^\s*SUBJETIVO\b/im.test(text)) return [];
@@ -4773,16 +4832,40 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
   // Garante deterministicamente via código que NENHUMA condição de saúde anterior ("#"), NENHUMA sub-linha ("- "),
   // NENHUMA informação de Ecografia na IG, NENHUM exame anterior e NENHUMA formatação de Vacinas/Sorologias/Paridade sejam perdidos!
-  function enforcePreviousHeaderAndExams(evolutionText, previousConsultationText, templateId, soapSubtypeHeader, patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '') {
+  function enforcePreviousHeaderAndExams(evolutionText, previousConsultationText, templateId, soapSubtypeHeader, patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '', isPosteriorFlag = false, posteriorDateStrExplicit = '') {
     let text = String(evolutionText || '');
     if (!text || /Áudio sem conteúdo de consulta médica/i.test(text)) return text;
 
-    // 0. Detecta se o médico declarou "registro posterior de atendimento" (no áudio ou nas Anotações Rápidas)
-    // para garantir que NUNCA seja ignorado nem sobrescrito em nenhum dos 8 modelos!
-    const combinedPosteriorSource = `${rawTranscript || ''}\n${quickNotes || ''}`;
-    const isPosteriorRecord = /\b(?:registro\s+posterior(?:\s+(?:de|do)\s+atendimento)?|evolu[çc][ãa]o\s+posterior|registro\s+(?:tardio|retroativo)|atendimento\s+(?:foi\s+)?(?:realizado\s+)?(?:ontem|anteriormente|no\s+dia\s+\d{1,2}\/\d{1,2}))\b/i.test(combinedPosteriorSource);
-    const posteriorDateMatch = combinedPosteriorSource.match(/(?:registro\s+posterior(?:\s+(?:de|do)\s+atendimento)?|evolu[çc][ãa]o\s+posterior|registro\s+(?:tardio|retroativo)|atendimento\s+(?:foi\s+)?(?:realizado\s+)?|consulta\s+(?:foi\s+)?(?:realizada\s+)?)\s*(?:d[eo]\s+dia|em|no\s+dia|de|do)?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
-    const posteriorDateStr = posteriorDateMatch ? posteriorDateMatch[1].trim() : '';
+    // 0. Detecta se o médico declarou "registro posterior de atendimento" (no botão, no áudio ou nas Anotações Rápidas)
+    // Checa ANTES de qualquer substituição de cabeçalho (evita que soapSubtypeHeader apague o "- REGISTRO POSTERIOR" que a IA escreveu!).
+    const modelAlreadyMarkedPosterior = /REGISTRO\s+POSTERIOR/i.test(text.slice(0, 300));
+    const combinedPosteriorSourceRaw = `${rawTranscript || ''}\n${quickNotes || ''}`;
+    const combinedPosteriorNorm = combinedPosteriorSourceRaw
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+    const spokenPosteriorMatch = /\b(?:registro(?:\s*,|\s+de\s+atendimento|\s+do\s+atendimento|\s+de\s+consulta|\s+da\s+consulta)?\s+posterior|atendimento\s+posterior|evolucao\s+(?:posterior|tardia|retroativa)|registro\s+(?:tardio|retroativo)|(?:registrando|evoluindo)\s+(?:posteriormente|depois|agora\s+(?:o|um)\s+atendimento|tardiamente)|(?:atendimento|consulta)\s+(?:foi\s+)?(?:realizad[oa]\s+)?(?:ontem|anteontem|anteriormente|de\s+ontem|do\s+dia\s+\d{1,2}|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2}|na\s+data\s+de\s+\d{1,2})|(?:atendi|realizei\s+(?:esse|este|o)\s+atendimento)\s+(?:ontem|anteontem|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2}))\b/i.test(combinedPosteriorNorm);
+
+    let extractedSpokenDate = '';
+    const numericPosteriorDateMatch = combinedPosteriorNorm.match(/(?:registro(?:\s+de|\s+do)?\s+(?:atendimento\s+)?posterior|evolucao\s+posterior|registro\s+(?:tardio|retroativo)|atendimento\s+(?:foi\s+)?(?:realizad[oa]\s+)?|consulta\s+(?:foi\s+)?(?:realizada\s+)?|atendi\s+)\s*(?:d[eo]\s+dia|em|no\s+dia|na\s+data\s+de|de|do)?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
+    if (numericPosteriorDateMatch && numericPosteriorDateMatch[1]) {
+      extractedSpokenDate = numericPosteriorDateMatch[1].trim();
+    } else {
+      const PT_MONTHS = {
+        janeiro: '01', fevereiro: '02', marco: '03', abril: '04', maio: '05', junho: '06',
+        julho: '07', agosto: '08', setembro: '09', outubro: '10', novembro: '11', dezembro: '12'
+      };
+      const spokenMonthMatch = combinedPosteriorNorm.match(/(?:registro(?:\s+de|\s+do)?\s+(?:atendimento\s+)?posterior|evolucao\s+posterior|atendimento(?:\s+(?:foi\s+)?realizad[oa])?|consulta(?:\s+(?:foi\s+)?realizada)?|atendi)\b[^\n.]{0,45}?\b(?:dia\s+)?(\d{1,2})\s+de\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+(\d{4}))?/i);
+      if (spokenMonthMatch) {
+        const dPad = spokenMonthMatch[1].padStart(2, '0');
+        const mPad = PT_MONTHS[spokenMonthMatch[2].toLowerCase()] || '';
+        const yPart = spokenMonthMatch[3] ? `/${spokenMonthMatch[3]}` : '';
+        if (mPad) extractedSpokenDate = `${dPad}/${mPad}${yPart}`;
+      }
+    }
+
+    const isPosteriorRecord = Boolean(isPosteriorFlag || modelAlreadyMarkedPosterior || spokenPosteriorMatch);
+    const posteriorDateStr = String(posteriorDateStrExplicit || '').trim() || extractedSpokenDate || '';
 
     const applyPosteriorHeaderIfNeeded = (txt) => {
       if (!isPosteriorRecord) return txt;
@@ -4801,6 +4884,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
       return `## REGISTRO POSTERIOR DE ATENDIMENTO${posteriorDateStr ? ` (${posteriorDateStr})` : ''} ##\n\n${txt.trimStart()}`;
     };
+
+    // No modo Ditado Livre (Termos Técnicos), preserva o texto médico livre sem impor cabeçalho SOAP e respeita Registro Posterior
+    if (templateId === 'ditado_tecnico') {
+      text = text.replace(/^\s*##\s*(?:MODELO\s+SOAP|DEMANDA\s+ESPONT[ÂA]NEA|CONSULTA\s+GERAL)\s*##\s*\n*/i, '');
+      return applyPosteriorHeaderIfNeeded(text.trim());
+    }
 
     // 1. Garante o cabeçalho da modalidade na Consulta Geral (SOAP):
     // ## CONSULTA AGENDADA - 0800 ## | ## RETORNO MÉDICO ## | ## DEMANDA ESPONTÂNEA ## | Sem ##
@@ -5559,7 +5648,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     return beforeSubj + subjContent + '\n' + afterSubj;
   }
 
-  function cleanAndExtractCidFromEvolution(evolutionText, existingCodes, templateId, previousConsultationText = '', soapSubtypeHeader = '', patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '') {
+  function cleanAndExtractCidFromEvolution(evolutionText, existingCodes, templateId, previousConsultationText = '', soapSubtypeHeader = '', patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '', isPosteriorFlag = false, posteriorDateStr = '') {
     let text = fixBrazilianMedicationSpelling(evolutionText || '');
 
     // 1. Limpeza de linguagem informal / gírias no Subjetivo para adequação à semiologia médica formal
@@ -5575,6 +5664,14 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       .replace(/\bStatus\s+p[óo]s-?operat[óo]rio\b/gi, 'Pós-operatório')
       .replace(/\bacompanhad[oa]\s+(?:por|pelo|pela|de)\s+(?:um(?:a)?\s+)?acompanhante\b/gi, 'com acompanhante')
       .replace(/\bTermo\s+de\s+Consentimento\s+Livre\s+e\s+Esclarido\b/gi, 'Termo de Consentimento Livre e Esclarecido');
+
+    // No modo Ditado Livre (Termos Técnicos), preserva o texto livre técnico sem forçar divisões SOAP
+    if (templateId === 'ditado_tecnico') {
+      const freeCodes = Array.isArray(existingCodes) ? [...existingCodes] : [];
+      text = text.replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '').trim();
+      text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText, isPosteriorFlag, posteriorDateStr);
+      return { cleanText: text, codes: freeCodes };
+    }
 
     // 1.1 Limpeza estrita de contaminação do SUBJETIVO com condutas médicas ou frases de IA em 3ª pessoa
     text = sanitizeSubjectiveAndConductPerspectives(text);
@@ -5818,7 +5915,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
     }
 
-    text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText);
+    text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText, isPosteriorFlag, posteriorDateStr);
 
     // 3.1 Garantia determinística de importação do Controle de HGT e Controle de PA descritos nas Anotações Rápidas
     if (quickNotes && quickNotes.trim() && /\n\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
@@ -8003,21 +8100,22 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         : '📂 + Enviar Áudio Extra';
     }
 
+    let hasRealLocalChunks = false;
+    if (consult.chunkCount > 0 && !consult.audioDeleted && window.ScribeDB.getAudioChunks) {
+      try {
+        const chs = await window.ScribeDB.getAudioChunks(consult.id);
+        hasRealLocalChunks = Boolean(chs && chs.some(ch => ch && ch.blob && ch.blob.size > 0));
+        if (!hasRealLocalChunks) {
+          consult.chunkCount = 0;
+          consult.audioBytes = 0;
+          consult.audioDeleted = true;
+          window.ScribeDB.saveConsultation(consult).catch(() => {});
+        }
+      } catch (_) {}
+    }
+
     const btnRetranscribeGemini = document.getElementById('btnRetranscribeWithGemini');
     if (btnRetranscribeGemini) {
-      let hasRealLocalChunks = false;
-      if (consult.chunkCount > 0 && !consult.audioDeleted && window.ScribeDB.getAudioChunks) {
-        try {
-          const chs = await window.ScribeDB.getAudioChunks(consult.id);
-          hasRealLocalChunks = Boolean(chs && chs.some(ch => ch && ch.blob && ch.blob.size > 0));
-          if (!hasRealLocalChunks) {
-            consult.chunkCount = 0;
-            consult.audioBytes = 0;
-            consult.audioDeleted = true;
-            window.ScribeDB.saveConsultation(consult).catch(() => {});
-          }
-        } catch (_) {}
-      }
       const hasRawAudioSaved = Boolean(hasRealLocalChunks || consult.remoteFileUri);
       btnRetranscribeGemini.style.display = hasRawAudioSaved ? 'inline-flex' : 'none';
       if (consult.transcriptionEngine === 'whisper-local') {
@@ -8197,29 +8295,34 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const audioPlayer = document.getElementById('savedAudioPlayer');
     const btnDownloadAudio = document.getElementById('btnDownloadAudio');
     revokeActiveAudioObjectUrl();
-    if (consult.chunkCount > 0 && !consult.audioDeleted) {
-      const blob = await window.ScribeDB.assembleAudioBlob(consult.id, consult.mimeType);
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        activeAudioObjectUrl = url;
-        if (audioPlayer) {
-          audioPlayer.src = url;
-          audioPlayer.style.display = 'none'; // Oculto para manter discrição visual no consultório
+    if (audioPlayer) audioPlayer.style.display = 'none';
+    if (hasRealLocalChunks && btnDownloadAudio) {
+      btnDownloadAudio.style.display = 'inline-flex';
+      btnDownloadAudio.textContent = '⬇️ Arquivo';
+      btnDownloadAudio.onclick = async () => {
+        if (activeAudioObjectUrl) {
+          const a = document.createElement('a');
+          a.href = activeAudioObjectUrl;
+          a.download = `${consult.patientLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.webm`;
+          a.click();
+          return;
         }
-        if (btnDownloadAudio) {
-          btnDownloadAudio.style.display = 'inline-flex';
-          btnDownloadAudio.textContent = '⬇️ Arquivo';
-          btnDownloadAudio.onclick = () => {
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${consult.patientLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.webm`;
-            a.click();
-          };
+        const blob = await window.ScribeDB.assembleAudioBlob(consult.id, consult.mimeType);
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          activeAudioObjectUrl = url;
+          if (audioPlayer) audioPlayer.src = url;
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${consult.patientLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.webm`;
+          a.click();
+        } else {
+          showToast('⚠️ Áudio não encontrado no disco local.');
         }
-      }
-    } else {
-      if (audioPlayer) audioPlayer.style.display = 'none';
-      if (btnDownloadAudio) btnDownloadAudio.style.display = 'none';
+      };
+    } else if (btnDownloadAudio) {
+      btnDownloadAudio.style.display = 'none';
+      btnDownloadAudio.onclick = null;
     }
   }
 
@@ -9475,6 +9578,23 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const vdDateEl = document.getElementById('vdVisitDateInput');
       if (vdDateEl) vdDateEl.value = '';
     });
+    const syncPosteriorToggleToRecording = async () => {
+      const { isPosteriorRecord, posteriorDateStr } = getPosteriorRecordFormState();
+      const postDateInput = document.getElementById('posteriorDateInput');
+      if (postDateInput) {
+        postDateInput.style.display = isPosteriorRecord ? 'inline-block' : 'none';
+      }
+      if (state.isRecording && state.recordingConsultationId) {
+        const existing = await window.ScribeDB.getConsultation(state.recordingConsultationId);
+        if (existing) {
+          existing.isPosteriorRecord = isPosteriorRecord;
+          existing.posteriorDateStr = posteriorDateStr;
+          await window.ScribeDB.saveConsultation(existing);
+        }
+      }
+    };
+    document.getElementById('chkPosteriorRecord')?.addEventListener('change', syncPosteriorToggleToRecording);
+    document.getElementById('posteriorDateInput')?.addEventListener('change', syncPosteriorToggleToRecording);
     document.getElementById('btnStartExternalAudioTranscription')?.addEventListener('click', startStagedExternalAudioTranscription);
     document.getElementById('btnClearExternalAudio')?.addEventListener('click', () => {
       state.pendingAudioFiles = [];
@@ -10423,7 +10543,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
     });
     document.getElementById('btnResetTemplatesDefault')?.addEventListener('click', () => {
-      if (confirm('Restaurar todos os 8 modelos para o texto original padrão?')) {
+      if (confirm('Restaurar todos os 9 modelos para o texto original padrão?')) {
         localStorage.removeItem('ubs_custom_templates_v10');
         localStorage.removeItem('ubs_custom_templates_v11');
         loadCustomOrDefaultTemplates();

@@ -1817,3 +1817,9 @@ body.dark-mode,
   border-color: #334155 !important;
   color: #cbd5e1 !important;
 }
+
+.dark-mode #posteriorRecordToggleWrap {
+  background: #451a03 !important;
+  border-color: #d97706 !important;
+  color: #fde68a !important;
+}

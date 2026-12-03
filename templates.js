@@ -409,6 +409,15 @@ Oriento sobre manutenção/ajustes de THAG, adesão e monitoramento laboratorial
 Oriento sinais de alarme (eventos tromboembólicos, alterações visuais, dor torácica, dispneia, cefaleia intensa) e na presença procurar emergência imediatamente. Ciente.
 Orientações gerais e acolhimento
 Ciente, concordante e sem dúvidas`
+  },
+
+  ditado_tecnico: {
+    id: 'ditado_tecnico',
+    name: 'Ditado Livre (Termos Técnicos)',
+    badge: 'Sem Máscara / Rápido',
+    icon: '🎙️',
+    description: 'Fale livremente e o sistema converte tudo em texto médico técnico formal, sem impor formato SOAP.',
+    templateText: `Texto clínico livre em terminologia médica técnica formal (sem cabeçalho # e sem divisões SOAP).`
   }
 };
 
@@ -837,7 +846,7 @@ Responda APENAS com a transcrição literal completa, linha por linha, do iníci
 // ============================================================================
 // GERADOR DE PROMPT CLÍNICO PARA EVOLUÇÃO SOAP + PDF DE EXAMES COMPLEMENTARES
 // ============================================================================
-window.buildMedicalEvolutionPrompt = function(templateObj, quickNotes, zScoreSummary, hasExamFiles, previousEvolutionContext, previousConsultationText, preTranscribedExamsText, soapSubtypeHeader, hasPreTranscribedAudio = false, patientAge = '', patientSex = '', vdVisitDate = '', transcriptionSource = 'gemini') {
+window.buildMedicalEvolutionPrompt = function(templateObj, quickNotes, zScoreSummary, hasExamFiles, previousEvolutionContext, previousConsultationText, preTranscribedExamsText, soapSubtypeHeader, hasPreTranscribedAudio = false, patientAge = '', patientSex = '', vdVisitDate = '', transcriptionSource = 'gemini', isPosteriorFlag = false, posteriorDateStr = '') {
   const todayStr = new Date().toLocaleDateString('pt-BR');
   const notesExamDetection = window.detectExamsInText(quickNotes);
   const parsedPrev = window.parsePreviousConsultationData(previousConsultationText);
@@ -845,6 +854,7 @@ window.buildMedicalEvolutionPrompt = function(templateObj, quickNotes, zScoreSum
   const effectivePatientSex = isPrenatalTemplate ? 'F' : (patientSex || '');
   const isTelessaudeTemplate = templateObj.id === 'telessaude';
   const isVdTemplate = templateObj.id === 'visita_domiciliar';
+  const isFreeDictationTemplate = templateObj.id === 'ditado_tecnico';
   const isWhisperSource = transcriptionSource === 'whisper-local';
   const hasAnyExamsToFormat = Boolean(
     hasExamFiles ||
@@ -852,6 +862,35 @@ window.buildMedicalEvolutionPrompt = function(templateObj, quickNotes, zScoreSum
     notesExamDetection.hasAny ||
     (isPrenatalTemplate && parsedPrev && parsedPrev.hasPreviousExams)
   );
+
+  // Modo rápido e sem máscara fixa: Ditado Livre convertido em terminologia médica técnica formal
+  if (isFreeDictationTemplate) {
+    const posteriorInstruction = isPosteriorFlag
+      ? `\n- REGISTRO POSTERIOR CONFIRMADO PELO MÉDICO: Comece o texto OBRIGATORIAMENTE com o título "## REGISTRO POSTERIOR DE ATENDIMENTO${posteriorDateStr ? ` (${posteriorDateStr})` : ''} ##" na primeira linha, seguido de uma linha em branco.`
+      : `\n- REGISTRO POSTERIOR (SE FALADO): Se o médico disser no áudio ou nas notas que este atendimento é um registro posterior / retroativo / de ontem / de outro dia, comece o texto OBRIGATORIAMENTE com "## REGISTRO POSTERIOR DE ATENDIMENTO ##" (incluindo "(DD/MM/AAAA)" se a data foi dita).`;
+    const extraBlocks = [
+      preTranscribedExamsText ? `\n=== EXAMES COMPLEMENTARES FORNECIDOS HOJE ===\n${preTranscribedExamsText}\n` : '',
+      quickNotes && quickNotes.trim() ? `\n=== NOTAS RÁPIDAS DO MÉDICO ===\n${quickNotes.trim()}\n` : '',
+      zScoreSummary ? `\n=== ANTROPOMETRIA / Z-SCORE ===\n${zScoreSummary}\n` : ''
+    ].filter(Boolean).join('');
+
+    return `Você é um Médico de Família e Comunidade experiente na Atenção Primária à Saúde (UBS / SUS).
+Sua missão neste modo é transformar 100% da fala do médico/consulta em TEXTO CLÍNICO COESO EM TERMINOLOGIA MÉDICA TÉCNICA FORMAL do Brasil (pronto para colar no PEC e-SUS), SEM impor máscara fixa ou divisões SOAP.
+
+REGRAS ESTRITAS DO MODO DITADO LIVRE (TERMOS TÉCNICOS):
+1. TRADUÇÃO TÉCNICA FIEL: Converta todas as expressões coloquiais ou ditadas rapidamente para linguagem semiológica médica formal (ex.: "dor de cabeça" → cefaleia; "falta de ar" → dispneia; "ardência ao urinar" → disúria; "urinar toda hora" → polaciúria; "enjoo" → náuseas; "azia" → pirose; "dor nas juntas" → artralgia; "dormência/formigamento" → parestesia; "inchaço" → edema; "pressão alta/baixa" → hipertensão/hipotensão; "catarro" → expectoração; "fraqueza" → astenia), mantendo 100% do conteúdo, valores, exames e doses exatas faladas em parágrafos limpos e bem articulados.
+2. PROIBIDO IMPOR FORMATO SOAP OU "#": NÃO adicione linhas "#", "# MUC:", "# Tabagista:", "# Alergias:" e NÃO crie títulos "SUBJETIVO", "OBJETIVO", "BEG, LOC, MUC", "AVALIAÇÃO" ou "CONDUTA" a menos que o médico tenha ditado esses títulos explicitamente.
+3. PROIBIÇÃO ABSOLUTA DE INVENTAR DADOS: NUNCA invente sinais vitais, exame físico, resultados de exames, nomes próprios, parentescos, sintomas ou dosagens não falados/anotados.${posteriorInstruction}
+${isWhisperSource ? '4. TRANSCRIÇÃO VIA WHISPER: Corrija pequenos desvios fonéticos de medicações brasileiras e ignore ruídos ou interrupções externas de terceiros não relacionadas ao caso.' : ''}
+${extraBlocks}
+Responda em JSON válido contendo exatamente estas chaves:
+{
+  ${hasPreTranscribedAudio ? '' : '"transcricao_literal_do_audio": "Transcrição fiel e integral de tudo que foi falado no áudio",\n  '}"evolucao_completa": "Texto médico técnico formal coeso em parágrafos limpos com \\n",
+  "codigos_cid_ciap": ["Lista com os códigos CIAP-2 e CID-10 sugeridos (ou [] se não aplicável)"],
+  "especialidade_sugerida_encaminhamento": "",
+  "alertas_auditoria": []
+}`;
+  }
 
   // Ajusta o título do modelo SOAP Geral conforme a modalidade selecionada (Demanda Espontânea, Consulta Agendada - 0800, Retorno Médico ou Sem Título ##)
   let effectiveTemplateText = templateObj.templateText;
@@ -916,8 +955,8 @@ O médico depende desta evolução para o registro clínico e resguardo ético-j
   * É TERMINANTEMENTE PROIBIDO criar, deduzir ou adivinhar nomes de acompanhantes, familiares, cuidadores (ex.: NUNCA invente "Joel", "Maria", etc.), nomes de enfermeiros(as), ACS ou nomes de unidades de saúde / UBS / ESF / UPA / hospitais / bairros que NÃO foram ditos literalmente na consulta ou nas notas!
   * É TERMINANTEMENTE PROIBIDO estabelecer grau de parentesco ("filho", "filha", "esposo", "esposa", "nora", "irmã") se esse parentesco NÃO tiver sido declarado de forma 100% inequívoca e literal na consulta ou nas Anotações Rápidas!
   * Se houver outra voz ou acompanhante na consulta/visita domiciliar mas o nome ou grau de parentesco não tiver sido explicitamente informado, escreva apenas "acompanhante" ou "familiar" (sem nome próprio e sem inventar parentesco)!
-- ATENÇÃO OBRIGATÓRIA A "REGISTRO POSTERIOR DE ATENDIMENTO" (VALE PARA TODOS OS 8 MODELOS!):
-  * Sempre que o médico disser no áudio ou escrever nas Anotações Rápidas que se trata de um "registro posterior", "registro posterior de atendimento", "evolução posterior", "registro tardio/retroativo" ou que o atendimento ocorreu em outro horário/data (ex.: ontem, pela manhã, dia DD/MM/AAAA), NUNCA ignore nem apague essa informação!
+- ATENÇÃO OBRIGATÓRIA A "REGISTRO POSTERIOR DE ATENDIMENTO" (VALE PARA TODOS OS MODELOS!):
+  * ${isPosteriorFlag ? `O MÉDICO MARCOU EXPLICITAMENTE QUE ESTE ATENDIMENTO É UM REGISTRO POSTERIOR${posteriorDateStr ? ` (DATA: ${posteriorDateStr})` : ''}! É TERMINANTEMENTE OBRIGATÓRIO incluir "- REGISTRO POSTERIOR${posteriorDateStr ? ` (${posteriorDateStr})` : ''}" no título "## ... ##" do topo da evolução!` : 'Sempre que o médico disser no áudio ou escrever nas Anotações Rápidas que se trata de um "registro posterior", "registro posterior de atendimento", "atendimento posterior", "evolução posterior", "registro tardio/retroativo" ou que o atendimento ocorreu em outro horário/data (ex.: ontem, pela manhã, dia DD/MM/AAAA), NUNCA ignore nem apague essa informação!'}
   * Inclua OBRIGATORIAMENTE "- REGISTRO POSTERIOR" (com a data do atendimento se citada, ex.: "## DEMANDA ESPONTÂNEA - REGISTRO POSTERIOR ##" ou "## CONSULTA DE PRÉ-NATAL - REGISTRO POSTERIOR (25/11/2026) ##") no título "## ... ##" do topo da evolução (e se não houver título ##, crie "## REGISTRO POSTERIOR DE ATENDIMENTO ##" no topo)!
 - ATENÇÃO MÁXIMA A ATENDIMENTO EM EMERGÊNCIA / PRONTO ATENDIMENTO / HOSPITAL:
   * Se a paciente relatar no áudio (ou nas notas) que esteve na Emergência / Pronto Atendimento / Maternidade / Hospital entre as consultas, você DEVE relatar detalhadamente no SUBJETIVO: motivo/queixas que a levaram à emergência, data/local se citados, avaliação realizada, medicações administradas e exames feitos na urgência!
