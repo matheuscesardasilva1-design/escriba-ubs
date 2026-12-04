@@ -22,6 +22,10 @@ const WHISPER_PROFILES = {
   small: {
     modelId: 'onnx-community/whisper-small',
     label: 'Whisper Small'
+  },
+  base: {
+    modelId: 'onnx-community/whisper-base',
+    label: 'Whisper Base (CPU/UBS)'
   }
 };
 
@@ -39,10 +43,13 @@ async function loadTransformersLibrary() {
         if (mod.env) {
           mod.env.allowLocalModels = false;
           mod.env.useBrowserCache = true;
-          // Trava anti-travamento para PCs de clínica/UBS: limita threads WASM a no máximo 2 para nunca travar o Windows em 100% de CPU!
+          // Trava anti-travamento para PCs de clínica/UBS:
+          // Sem Cross-Origin Isolation (COOP/COEP), ONNX WASM com >1 thread pode travar em Web Workers no Windows!
           if (mod.env.backends && mod.env.backends.onnx && mod.env.backends.onnx.wasm) {
+            const canUseThreads = typeof self !== 'undefined' && Boolean(self.crossOriginIsolated);
             const hwCores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 2;
-            mod.env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(2, Math.floor(hwCores / 2)));
+            mod.env.backends.onnx.wasm.numThreads = canUseThreads ? Math.max(1, Math.min(2, Math.floor(hwCores / 2))) : 1;
+            mod.env.backends.onnx.wasm.proxy = false;
           }
         }
         transformersModule = mod;
@@ -78,7 +85,7 @@ async function detectWebGpuCapability() {
 }
 
 function getDtypeForProfile(profileKey, device, hasF16) {
-  if (profileKey === 'small') {
+  if (profileKey === 'base' || profileKey === 'small') {
     if (device === 'webgpu') {
       return hasF16
         ? { encoder_model: 'fp16', decoder_model_merged: 'q4' }
@@ -230,7 +237,8 @@ async function ensureWhisperPipeline(profileKey, requestId) {
     if (gpu.hasWebGpu) {
       attempts.push({ device: 'webgpu', dtype: getDtypeForProfile(safeKey, 'webgpu', gpu.hasF16) });
     }
-    attempts.push({ device: 'wasm', dtype: getDtypeForProfile(safeKey, 'wasm', false) });
+    attempts.push({ device: 'wasm', dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' } });
+    attempts.push({ device: 'wasm', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q8' } });
   }
 
   let lastErr = null;

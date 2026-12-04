@@ -2692,7 +2692,7 @@
 
   function getLocalWhisperProfileSetting() {
     const p = localStorage.getItem('ubs_whisper_profile');
-    return (p === 'auto' || p === 'small' || p === 'turbo' || p === 'turbo_compact') ? p : 'auto';
+    return (p === 'auto' || p === 'base' || p === 'small' || p === 'turbo' || p === 'turbo_compact') ? p : 'auto';
   }
 
   function getRecommendedWhisperProfileForThisPC() {
@@ -2702,8 +2702,12 @@
       if (caps.ramGB && caps.ramGB <= 4) return 'small';
       return 'turbo_compact';
     }
-    // Sem GPU forte (típico PC simples de clínica/UBS): Small (~240 MB) — e recomendado manter Gemini na nuvem!
-    return 'small';
+    if (caps.hasWebGpu) {
+      // WebGPU básica sem F16: Small (~240 MB)
+      return 'small';
+    }
+    // Sem GPU WebGPU (PC típico de UBS/clínica em CPU/WASM): Whisper Base (~75 MB) para áudios curtos
+    return 'base';
   }
 
   function getLocalWhisperProfile() {
@@ -2715,7 +2719,7 @@
   }
 
   function setLocalWhisperProfile(profile) {
-    const safe = (profile === 'auto' || profile === 'small' || profile === 'turbo' || profile === 'turbo_compact') ? profile : 'auto';
+    const safe = (profile === 'auto' || profile === 'base' || profile === 'small' || profile === 'turbo' || profile === 'turbo_compact') ? profile : 'auto';
     safeLocalStorageSet('ubs_whisper_profile', safe);
     updateWhisperModeUI();
   }
@@ -2725,6 +2729,7 @@
       const rec = getRecommendedWhisperProfileForThisPC();
       return `Automático (${formatWhisperProfileLabel(rec)})`;
     }
+    if (profileKey === 'base') return 'Whisper Base (~75 MB • CPU)';
     if (profileKey === 'small') return 'Whisper Small (~240 MB)';
     if (profileKey === 'turbo') return 'Whisper Turbo FP16 (~1,4 GB)';
     return 'Whisper Turbo Intermediário (~540 MB)';
@@ -2758,7 +2763,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_92', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_93', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -2926,14 +2931,18 @@
       if (sel && sel.options && sel.options[0] && sel.options[0].value === 'auto') {
         sel.options[0].textContent = isStrongGpu
           ? `✨ Automático (Indicado p/ este PC: ${recLabel})`
-          : `✨ Automático (PC sem GPU forte — prefira ☁️ Gemini ou Whisper Small)`;
+          : (hasWebGpu
+              ? `✨ Automático (GPU básica: ${recLabel} — prefira ☁️ Gemini p/ longos)`
+              : `✨ Automático (CPU apenas: Whisper Base p/ curtos — recomendado ☁️ Gemini)`);
       }
 
       if (badge) {
         if (isStrongGpu) {
           badge.textContent = `⚡ WebGPU FP16 • Indicado: ${recLabel}`;
+        } else if (hasWebGpu) {
+          badge.textContent = `⚡ WebGPU básica • Recomendado: ☁️ Gemini (ou Small curto)`;
         } else {
-          badge.textContent = `⚠️ PC sem GPU forte — Recomendado: ☁️ Gemini (nuvem)`;
+          badge.textContent = `💻 CPU apenas (sem WebGPU) • Recomendado: ☁️ Gemini (ou Base p/ curtos)`;
         }
       }
       const statusTextEl = document.getElementById('whisperConfigStatusText');
@@ -3204,9 +3213,13 @@
     return count > 0 ? Math.sqrt(sumSq / count) : 0;
   }
 
-  async function transcribeAudioBlobsWithLocalWhisper(blobsArray, onProgressMilestone) {
+  async function transcribeAudioBlobsWithLocalWhisper(blobsArray, onProgressMilestone, cancelSignal = null) {
     if (!whisperCachedCaps) {
       await checkWhisperCapabilitiesUI();
+    }
+    if (cancelSignal?.aborted) {
+      await unloadWhisperWorker();
+      throw createUserCancelledError();
     }
     const profile = getLocalWhisperProfile();
     const profileLabel = formatWhisperProfileLabel(profile);
@@ -3230,6 +3243,11 @@
         onProgressMilestone(null, `🎙️ ${ev.message}`);
       }
     }, 90000);
+
+    if (cancelSignal?.aborted) {
+      await unloadWhisperWorker();
+      throw createUserCancelledError();
+    }
 
     const devTag = preloadInfo.device === 'webgpu' ? 'WebGPU' : 'CPU';
     const fileTranscripts = [];
@@ -3256,6 +3274,10 @@
     };
 
     for (let fIdx = 0; fIdx < blobsArray.length; fIdx++) {
+      if (cancelSignal?.aborted) {
+        await unloadWhisperWorker();
+        throw createUserCancelledError();
+      }
       const blob = blobsArray[fIdx];
       if (!blob || blob.size === 0) continue;
 
@@ -3282,10 +3304,22 @@
         }
       }
 
+      // Trava prática para PCs de clínica sem WebGPU: >15 blocos (>7 min) em CPU/WASM demoraria dezenas de minutos;
+      // alterna imediatamente para os blocos de 4 min no Gemini (muito mais rápido e completo)!
+      if (preloadInfo.device === 'wasm' && segments.length > 15) {
+        throw new Error(`PC sem GPU WebGPU: ${segments.length} blocos no Whisper CPU levariam muito tempo — usando ☁️ Gemini (muito mais rápido neste PC)`);
+      }
+
       let mergedFileText = '';
       let completedSegCount = 0;
       let totalSegElapsedMs = 0;
+      let checkedWasmSpeedGuard = false;
+      const perBlockTimeoutMs = preloadInfo.device === 'wasm' ? 45000 : 55000;
       for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+        if (cancelSignal?.aborted) {
+          await unloadWhisperWorker();
+          throw createUserCancelledError();
+        }
         const segPcm = segments[sIdx];
         const segPctBefore = 26 + Math.round(((fIdx + (sIdx / Math.max(1, segments.length))) / Math.max(1, blobsArray.length)) * 34);
         const avgSecPerSeg = completedSegCount > 0 ? (totalSegElapsedMs / completedSegCount) / 1000 : 0;
@@ -3311,15 +3345,27 @@
 
         const segStartedAt = Date.now();
         const segCopy = new Float32Array(segPcm);
-        // Watchdog de 55s por bloco de 28s: se o WebGPU travar, encerra e cai imediatamente para o Gemini!
+        // Watchdog por bloco de 28s: se o WebGPU/CPU travar, encerra e cai imediatamente para o Gemini!
         const segRes = await sendWhisperWorkerRequest(
           { type: 'transcribe_segment', profile, segmentIndex: sIdx, audio: segCopy },
           [segCopy.buffer],
           null,
-          55000
+          perBlockTimeoutMs
         );
-        totalSegElapsedMs += (Date.now() - segStartedAt);
+        const segElapsedMs = Date.now() - segStartedAt;
+        totalSegElapsedMs += segElapsedMs;
         completedSegCount++;
+
+        // Guarda real de velocidade no 1º bloco com voz em CPU/WASM: se projeção total passar de 3m30s, cai logo p/ o Gemini
+        if (preloadInfo.device === 'wasm' && !checkedWasmSpeedGuard && segments.length > 3) {
+          checkedWasmSpeedGuard = true;
+          const projectedTotalSec = (segElapsedMs / 1000) * segments.length;
+          if (projectedTotalSec > 210) {
+            await unloadWhisperWorker();
+            throw new Error(`Whisper CPU muito lento neste PC (~${Math.round(projectedTotalSec / 60)} min estimados) — alternando automaticamente para ☁️ Gemini!`);
+          }
+        }
+
         if (segRes && segRes.text && segRes.text.trim()) {
           mergedFileText = mergeOverlapText(mergedFileText, segRes.text.trim());
         }
@@ -3476,7 +3522,7 @@
       if (triedWhisperThisRun || localAudioBlobs.length === 0) return false;
       triedWhisperThisRun = true;
       if (reasonMsg) showToast(reasonMsg);
-      const whisperRes = await transcribeAudioBlobsWithLocalWhisper(localAudioBlobs, onProgressMilestone);
+      const whisperRes = await transcribeAudioBlobsWithLocalWhisper(localAudioBlobs, onProgressMilestone, cancelSignal);
       if (whisperRes && whisperRes.transcript && whisperRes.transcript.length >= 15) {
         verbatimTranscript = consultation.previousRawTranscript
           ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${whisperRes.transcript}`
@@ -10888,7 +10934,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       if (mode === 'whisper') {
         return hasStrong
           ? `🎙️ Sempre Whisper Local (${profLabel}) ATIVADO: economiza ~85% da cota e cai p/ Gemini se falhar.`
-          : '⚠️ Whisper Local ativado em PC sem GPU forte — use apenas Whisper Small ou prefira ☁️ Gemini para não travar o computador!';
+          : '⚠️ Whisper Local em PC sem GPU forte — use Whisper Base p/ áudios curtos ou prefira ☁️ Gemini (consultas longas vão p/ Gemini automaticamente)!';
       }
       return '☁️ Somente Gemini (Nuvem) ativado neste computador.';
     };
