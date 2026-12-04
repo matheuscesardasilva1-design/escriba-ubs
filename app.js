@@ -2758,7 +2758,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_90', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_91', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3107,6 +3107,75 @@
     }
   }
 
+  function encodePcm16kToWavBlob(float32Samples, sampleRate = 16000) {
+    const len = float32Samples ? float32Samples.length : 0;
+    const buffer = new ArrayBuffer(44 + len * 2);
+    const view = new DataView(buffer);
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + len * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true); // Linear PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true); // Byte rate
+    view.setUint16(32, 2, true); // Block align
+    view.setUint16(34, 16, true); // Bits per sample
+    writeStr(36, 'data');
+    view.setUint32(40, len * 2, true);
+    let offset = 44;
+    for (let i = 0; i < len; i++, offset += 2) {
+      const s = Math.max(-1, Math.min(1, float32Samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    return new Blob([buffer], { type: 'audio/wav' });
+  }
+
+  async function splitLongAudioBlobsForGeminiStage1(blobs, durationSeconds, onProgress) {
+    const list = Array.isArray(blobs) ? blobs.filter(b => b && b.size > 0) : [];
+    if (list.length === 0) return null;
+    const needsSplit = (durationSeconds || 0) > 480 || list.some(b => b.size > 12 * 1024 * 1024);
+    if (!needsSplit) return null;
+
+    const sampleRate = 16000;
+    const winSamples = 300 * sampleRate; // 5 minutos por parte
+    const overlapSamples = 2 * sampleRate; // 2 segundos de sobreposição entre cortes
+    const stepSamples = winSamples - overlapSamples;
+    const segments = [];
+
+    try {
+      for (let bIdx = 0; bIdx < list.length; bIdx++) {
+        if (onProgress) {
+          onProgress(16, `✂️ Preparando partes de 5 min para transcrição completa (${bIdx + 1}/${list.length})...`);
+        }
+        const pcm = await decodeAudioBlobTo16kMono(list[bIdx]);
+        if (!pcm || pcm.length === 0) continue;
+        if (pcm.length <= winSamples) {
+          segments.push(encodePcm16kToWavBlob(pcm, sampleRate));
+          continue;
+        }
+        for (let start = 0; start < pcm.length; start += stepSamples) {
+          const end = Math.min(pcm.length, start + winSamples);
+          const slice = pcm.subarray(start, end);
+          // Se o último resquício tiver <= 3s além do overlap, ele já foi coberto no bloco anterior
+          if (start > 0 && (end - start) <= overlapSamples + sampleRate) break;
+          segments.push(encodePcm16kToWavBlob(slice, sampleRate));
+          if (end >= pcm.length) break;
+        }
+      }
+      return segments.length > 1 ? segments : null;
+    } catch (splitErr) {
+      console.warn('Segmentação de áudio longo indisponível, seguindo com áudio original:', splitErr);
+      return null;
+    }
+  }
+
   function computePcmRms(float32Arr) {
     if (!float32Arr || float32Arr.length === 0) return 0;
     let sumSq = 0;
@@ -3437,71 +3506,86 @@
 
     checkCancelled();
     if (!verbatimTranscript && hasAudioAttached && window.buildVerbatimAudioTranscriptionPrompt) {
-      await ensureGeminiAudioPartsPrepared();
-      if (audioParts.length > 0) {
-        if (onProgressMilestone) {
-          onProgressMilestone(22, audioParts.length > 1
-            ? `🎙️ Etapa 1/2 (Gemini): Juntando e transcrevendo os ${audioParts.length} arquivos de áudio...`
-            : '🎙️ Etapa 1/2 (Gemini): Transcrevendo 100% do áudio palavra por palavra...');
-        }
-        try {
-          const prevHeaderLines = (consultation.previousConsultationText || '')
-            .split('\n')
-            .map(l => l.trim())
-            .filter(l => l.startsWith('#'))
-            .slice(0, 12)
-            .join('\n');
-          const verbatimPrompt = window.buildVerbatimAudioTranscriptionPrompt(consultation.durationSeconds, {
-            templateName: tpl.name,
-            quickNotes: consultation.quickNotes || '',
-            previousHeaderSummary: prevHeaderLines,
-            audioFilesCount: audioParts.length
-          });
-          const stage1Body = {
-            contents: [{
-              role: 'user',
-              parts: [
-                ...audioParts,
-                { text: verbatimPrompt }
-              ]
-            }],
-            generationConfig: {
-              temperature: 0.0,
-              maxOutputTokens: 65536
-            }
-          };
-          const stage1Res = await callGeminiWithFallbackAndRetry(stage1Body, apiKey, (statusMsg) => {
-            if (onProgressMilestone) {
-              onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
-            }
-          }, { allowLiveFallback: true, maxRounds: 1, disableThinking: true, signal: cancelSignal });
-          const stage1Text = (stage1Res.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
-          totalTokensUsed += stage1Res.responseJson?.usageMetadata?.totalTokenCount || 0;
-          lastModelUsed = stage1Res.modelUsed || lastModelUsed;
+      const prevHeaderLines = (consultation.previousConsultationText || '')
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l.startsWith('#'))
+        .slice(0, 12)
+        .join('\n');
+      const baseVerbatimPrompt = window.buildVerbatimAudioTranscriptionPrompt(consultation.durationSeconds, {
+        templateName: tpl.name,
+        quickNotes: consultation.quickNotes || '',
+        previousHeaderSummary: prevHeaderLines,
+        audioFilesCount: localAudioBlobs.length || 1
+      });
 
-          if (stage1Text && stage1Text.length >= 15) {
+      const segmentedWavs = await splitLongAudioBlobsForGeminiStage1(
+        localAudioBlobs,
+        consultation.durationSeconds,
+        onProgressMilestone
+      );
+
+      if (segmentedWavs && segmentedWavs.length > 1) {
+        try {
+          const segmentTranscripts = [];
+          for (let sIdx = 0; sIdx < segmentedWavs.length; sIdx++) {
+            checkCancelled();
+            const pct = 22 + Math.round((sIdx / segmentedWavs.length) * 34);
+            if (onProgressMilestone) {
+              onProgressMilestone(
+                pct,
+                `🎙️ Etapa 1/2 (Gemini): Transcrevendo parte ${sIdx + 1}/${segmentedWavs.length} (100% do áudio)...`
+              );
+            }
+            const segBase64 = await blobToBase64(segmentedWavs[sIdx]);
+            const segPrompt = `${baseVerbatimPrompt}\n\n[PARTE ${sIdx + 1} DE ${segmentedWavs.length} DESTA CONSULTA LONGA]: Transcreva 100% do áudio deste trecho do primeiro ao último segundo sem resumir nem pular falas.`;
+            const segBody = {
+              contents: [{
+                role: 'user',
+                parts: [
+                  { inlineData: { mimeType: 'audio/wav', data: segBase64 } },
+                  { text: segPrompt }
+                ]
+              }],
+              generationConfig: {
+                temperature: 0.0,
+                maxOutputTokens: 65536
+              }
+            };
+            const segRes = await callGeminiWithFallbackAndRetry(segBody, apiKey, (statusMsg) => {
+              if (onProgressMilestone) {
+                onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
+              }
+            }, { allowLiveFallback: false, maxRounds: 2, disableThinking: true, fastTimeoutMs: 110000, overallTimeoutMs: 240000, signal: cancelSignal });
+            const segText = (segRes.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+            totalTokensUsed += segRes.responseJson?.usageMetadata?.totalTokenCount || 0;
+            lastModelUsed = segRes.modelUsed || lastModelUsed;
+            if (!segText || segText.length < 5) {
+              throw new Error(`Parte ${sIdx + 1}/${segmentedWavs.length} retornou transcrição vazia.`);
+            }
+            segmentTranscripts.push(segText);
+          }
+          const combinedSegText = segmentTranscripts.join('\n\n').trim();
+          if (combinedSegText.length >= 15) {
             verbatimTranscript = consultation.previousRawTranscript
-              ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${stage1Text}`
-              : stage1Text;
+              ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${combinedSegText}`
+              : combinedSegText;
             activeTranscriptionSource = 'gemini-cloud';
             consultation.transcriptionEngine = 'gemini-cloud';
             consultation.whisperModelUsed = '';
             consultation.forceCloudAudioTranscription = false;
-            // Salva imediatamente a transcrição literal completa no banco de dados local!
             consultation.rawTranscript = fixBrazilianMedicationSpelling(verbatimTranscript);
             await window.ScribeDB.saveConsultation(consultation);
           }
-        } catch (stage1Err) {
-          if (stage1Err?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+        } catch (segErr) {
+          if (segErr?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
             throw createUserCancelledError();
           }
-          console.warn('Etapa 1 (Gemini) falhou:', stage1Err);
-          const errStr = String(stage1Err?.message || '');
+          console.warn('Etapa 1 segmentada (Gemini) falhou:', segErr);
+          const errStr = String(segErr?.message || '');
           if (/503|429|high\s+demand|overloaded|quota|limite|timeout|rede|network/i.test(errStr)) {
             lastGeminiAudioOverloadAt = Date.now();
           }
-
-          // MODO AUTOMÁTICO INTELIGENTE: Gemini falhou (503 / limite / sobrecarga) -> alterna para Whisper Local APENAS em PCs com GPU WebGPU forte (evita congelar PCs simples de clínica!)
           if (audioEngineMode === 'auto' && pcSupportsFastWhisper && !consultation.forceCloudAudioTranscription && !triedWhisperThisRun && localAudioBlobs.length > 0) {
             try {
               if (onProgressMilestone) {
@@ -3512,10 +3596,79 @@
               console.warn('Fallback automático p/ Whisper também falhou:', autoWhisperErr);
             }
           }
-
-          // Atendimento continuado: se ainda ficou sem transcrição, preserva a evolução anterior intacta
           if (!verbatimTranscript && (consultation.previousRawTranscript || consultation.previousEvolutionText)) {
             throw new Error('Não foi possível transcrever a continuação agora. A evolução anterior foi preservada — clique em "Atualizar" para tentar novamente.');
+          }
+        }
+      } else {
+        await ensureGeminiAudioPartsPrepared();
+        if (audioParts.length > 0) {
+          if (onProgressMilestone) {
+            onProgressMilestone(22, audioParts.length > 1
+              ? `🎙️ Etapa 1/2 (Gemini): Juntando e transcrevendo os ${audioParts.length} arquivos de áudio...`
+              : '🎙️ Etapa 1/2 (Gemini): Transcrevendo 100% do áudio palavra por palavra...');
+          }
+          try {
+            const stage1Body = {
+              contents: [{
+                role: 'user',
+                parts: [
+                  ...audioParts,
+                  { text: baseVerbatimPrompt }
+                ]
+              }],
+              generationConfig: {
+                temperature: 0.0,
+                maxOutputTokens: 65536
+              }
+            };
+            const stage1Res = await callGeminiWithFallbackAndRetry(stage1Body, apiKey, (statusMsg) => {
+              if (onProgressMilestone) {
+                onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
+              }
+            }, { allowLiveFallback: true, maxRounds: 2, disableThinking: true, fastTimeoutMs: 140000, overallTimeoutMs: 240000, signal: cancelSignal });
+            const stage1Text = (stage1Res.responseJson?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+            totalTokensUsed += stage1Res.responseJson?.usageMetadata?.totalTokenCount || 0;
+            lastModelUsed = stage1Res.modelUsed || lastModelUsed;
+
+            if (stage1Text && stage1Text.length >= 15) {
+              verbatimTranscript = consultation.previousRawTranscript
+                ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${stage1Text}`
+                : stage1Text;
+              activeTranscriptionSource = 'gemini-cloud';
+              consultation.transcriptionEngine = 'gemini-cloud';
+              consultation.whisperModelUsed = '';
+              consultation.forceCloudAudioTranscription = false;
+              // Salva imediatamente a transcrição literal completa no banco de dados local!
+              consultation.rawTranscript = fixBrazilianMedicationSpelling(verbatimTranscript);
+              await window.ScribeDB.saveConsultation(consultation);
+            }
+          } catch (stage1Err) {
+            if (stage1Err?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+              throw createUserCancelledError();
+            }
+            console.warn('Etapa 1 (Gemini) falhou:', stage1Err);
+            const errStr = String(stage1Err?.message || '');
+            if (/503|429|high\s+demand|overloaded|quota|limite|timeout|rede|network/i.test(errStr)) {
+              lastGeminiAudioOverloadAt = Date.now();
+            }
+
+            // MODO AUTOMÁTICO INTELIGENTE: Gemini falhou (503 / limite / sobrecarga) -> alterna para Whisper Local APENAS em PCs com GPU WebGPU forte (evita congelar PCs simples de clínica!)
+            if (audioEngineMode === 'auto' && pcSupportsFastWhisper && !consultation.forceCloudAudioTranscription && !triedWhisperThisRun && localAudioBlobs.length > 0) {
+              try {
+                if (onProgressMilestone) {
+                  onProgressMilestone(20, '🔄 Modo Auto: Gemini ocupado (503/limite) — alternando para Whisper Local...');
+                }
+                await runLocalWhisperStage1('🔄 Modo Auto: Gemini ocupado (503/limite) — alternando sozinho para o Whisper Local!');
+              } catch (autoWhisperErr) {
+                console.warn('Fallback automático p/ Whisper também falhou:', autoWhisperErr);
+              }
+            }
+
+            // Atendimento continuado: se ainda ficou sem transcrição, preserva a evolução anterior intacta
+            if (!verbatimTranscript && (consultation.previousRawTranscript || consultation.previousEvolutionText)) {
+              throw new Error('Não foi possível transcrever a continuação agora. A evolução anterior foi preservada — clique em "Atualizar" para tentar novamente.');
+            }
           }
         }
       }
@@ -5249,20 +5402,26 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           const isStructuralHdr = /^##/.test(tr) || (window.isStructuralHashLine
             ? window.isStructuralHashLine(tr)
             : /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(currentHSection));
+          let cleanConditionLine = hl;
           if (!isStructuralHdr) {
+            // Remove qualificadores transitórios soltos em "#" (ex.: "em abandono terapêutico", "sem tratamento", "controle irregular")
+            cleanConditionLine = hl
+              .replace(/(?:\s*(?:,|—|-|\()|\s+)(?:em\s+(?:abandono\s+terap[êe]utico|uso\s+irregular|acompanhamento\s+irregular)|sem\s+tratamento|com\s+m[áa]\s+ades[ãa]o|controle\s+(?:irregular|inadequado)|descompensad[oa]s?|compensad[oa]s?)\)?\s*$/i, '')
+              .trimEnd();
+            const cleanCondTrim = cleanConditionLine.trim();
             // Nunca permite condições agudas/queixas pontuais no cabeçalho "#"
-            if (window.isAcuteHeaderCondition && window.isAcuteHeaderCondition(tr)) {
+            if (window.isAcuteHeaderCondition && window.isAcuteHeaderCondition(cleanCondTrim)) {
               skippingAcuteCondition = true;
               continue;
             }
             if (window.areMedicalConditionsEquivalent) {
-              const isDupCond = seenConditionHashes.some(prevH => window.areMedicalConditionsEquivalent(prevH, tr));
+              const isDupCond = seenConditionHashes.some(prevH => window.areMedicalConditionsEquivalent(prevH, cleanCondTrim));
               if (isDupCond) {
                 skippingDuplicateCondition = true;
                 continue;
               }
             }
-            seenConditionHashes.push(tr);
+            seenConditionHashes.push(cleanCondTrim);
           }
           // Limpa frases de adesão que não são nomes de medicações dentro de "# MUC:"
           if (/^#\s*MUC\s*:/i.test(tr)) {
@@ -5272,7 +5431,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             filteredHLines.push(cleanedMucLine);
             continue;
           }
-          filteredHLines.push(hl);
+          filteredHLines.push(cleanConditionLine);
           continue;
         }
         if ((skippingDuplicateCondition || skippingAcuteCondition) && (tr.startsWith('-') || tr.startsWith('>'))) {
@@ -5330,7 +5489,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                 .replace(/^[\s\-\*#•\d\.\)]+/, '')
                 .replace(/^(?:Hip[óo]tese(?:s)?(?:\s+diagn[óo]stica[s]?)?|Diagn[óo]stico(?:s)?)\s*:\s*/i, '')
                 .replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '')
-                .replace(/\s*(?:,|—|-|\()\s*(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+de|ajuste)[^\n,)]*|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida|sem\s+controle|de\s+longa\s+data)\)?\s*$/i, '')
+                .replace(/(?:\s*(?:,|—|-|\()|\s+)(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:abandono\s+terap[êe]utico|tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+(?:de|irregular)|ajuste|seguimento)[^\n,)]*|sem\s+tratamento|com\s+m[áa]\s+ades[ãa]o|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida|sem\s+controle|de\s+longa\s+data)\)?\s*$/i, '')
                 .trim();
 
               if (!cleaned || cleaned.length < 2 || cleaned.length > 95) continue;
@@ -5364,7 +5523,31 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             }
           }
         }
-        // Remove linha "#" vazia do esqueleto caso exista alguma condição crônica real preenchida
+
+        // Garante "# Nega comorbidades" e "# MUC: Nega" quando explicitamente ditos na consulta e nenhuma doença crônica foi listada
+        const combinedNormEvidence = `${rawTranscript || ''}\n${quickNotes || ''}`
+          .toLowerCase()
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const hasAnyChronicHashNow = cleanHeader.split('\n').some(l => {
+          const t = l.trim();
+          return t.startsWith('#') && !t.startsWith('##') && !(window.isStructuralHashLine && window.isStructuralHashLine(t));
+        });
+        if (!hasAnyChronicHashNow && /\b(?:nao\s+tem\s+(?:nenhum(?:a)?\s+)?(?:problema\s+de\s+saude|doenca(?:\s+cronica|\s+previa)?|comorbidade)|sem\s+(?:problemas?\s+de\s+saude|doencas?\s+(?:cronicas?|previas?)|comorbidades)|nega\s+(?:comorbidades|doencas(?:\s+cronicas|\s+previas)?|problemas?\s+de\s+saude)|previamente\s+higid[oa]|crianca\s+(?:e\s+)?saudavel|paciente\s+(?:e\s+)?saudavel|saudavel,?\s+sem\s+doencas?)\b/i.test(combinedNormEvidence)) {
+          if (/^#\s*MUC:/im.test(cleanHeader)) {
+            cleanHeader = cleanHeader.replace(/^(#\s*MUC:)/im, '# Nega comorbidades\n$1');
+          } else if (/^#\s*TS:/im.test(cleanHeader)) {
+            cleanHeader = cleanHeader.replace(/^(#\s*TS:)/im, '# Nega comorbidades\n$1');
+          } else if (/^#\s*Tabagis/im.test(cleanHeader)) {
+            cleanHeader = cleanHeader.replace(/^(#\s*Tabagis)/im, '# Nega comorbidades\n$1');
+          } else {
+            cleanHeader = `${cleanHeader.trimEnd()}\n# Nega comorbidades\n`;
+          }
+        }
+        if (/^#\s*MUC\s*:\s*$/im.test(cleanHeader) && /\b(?:nao\s+(?:toma|usa|faz\s+uso\s+de)\s+(?:nenhum(?:a)?\s+)?(?:remedio|medicacao|medicamento)(?:\s+(?:continu|de\s+uso\s+continuo|todo\s+dia|diari))?|nega\s+(?:muc|uso\s+de\s+medicac(?:oes|ao)\s+continu|medicacao\s+de\s+uso\s+continuo)|sem\s+medicac(?:oes|ao)\s+de\s+uso\s+continuo)\b/i.test(combinedNormEvidence)) {
+          cleanHeader = cleanHeader.replace(/^#\s*MUC\s*:\s*$/im, '# MUC: Nega');
+        }
+
+        // Remove linha "#" vazia do esqueleto caso exista alguma condição crônica real (ou # Nega comorbidades) preenchida
         if (cleanHeader.split('\n').some(l => /^#\s+[^#\s]/.test(l.trim()))) {
           cleanHeader = cleanHeader.replace(/^#\s*$\n?/gm, '');
         }
@@ -5859,10 +6042,33 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       };
 
       const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso|Altura|IMC|PC|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
+      const isUnexaminedPlaceholder = (str) => {
+        const s = String(str || '').trim();
+        if (!s) return false;
+        if (/N[ãa]o\s+realizado\s+teste\s+do\s+(?:olho\s+vermelho|cora[çc][ãa]ozinho)/i.test(s)) return false;
+        return /\b(?:n[ãa]o\s+(?:aferid[oa]s?|examinad[oa]s?|avaliad[oa]s?|documentad[oa]s?|mencionad[oa]s?|informad[oa]s?|descrit[oa]s?|coletad[oa]s?|citad[oa]s?|evolu[íi]d[oa]s?|realizad[oa]s?|consta|verificad[oa]s?|mensurad[oa]s?|relatad[oa]s?)|sem\s+(?:registro|dados|informa[çc][ãa]o|descri[çc][ãa]o|aferi[çc][ãa]o)|na\s+transcri[çc][ãa]o|no\s+[áa]udio)\b/i.test(s);
+      };
+      const isGenericNormalExamLine = (lnStr) => {
+        const body = String(lnStr || '').replace(/^[^:\n]{2,40}:\s*/, '').trim();
+        if (!body) return false;
+        const hasPositiveOrAbnormalFinding = /\b(?:les[ãa]o|les[õo]es|eritema|hiperemi|p[áa]pul|placa|ves[íi]cul|bolha|crosta|prurigin|coceir|urtic[áa]ri|exantema|pet[ée]qui|edem|cacifo|sibilo|ronco|estertor|crepit|diminu[íi]d|abol|sopro|taqui|bradi|arritm|dor\b|doloros|defesa|descompress|blumberg|murphy|giordano|visceromegalia\s+presente|hepatomegalia|esplenomegalia|massa|n[óo]dulo|exsudato|secre[çc][ãa]o|abaulament|perfura|cer[úu]men|hipertrofi|linfonodomegalia|icter[íi]ci|cianose|desidrat|hipocorad|prostrad|febril|broto\s+mam[áa]rio|ginecomastia|varizes|[úu]lcera|ferida|hematoma|equimose|deformidade|limita[çc][ãa]o|crepita[çc][ãa]o|positiv|alterad|presente|discret|moderad|intens|difus|localizad)\b/i.test(body);
+        if (hasPositiveOrAbnormalFinding) return false;
+        return /\b(?:sem\s+altera|normal|preservad|aus[êe]ncia\s+de|sem\s+ru[íi]dos|mvud|rcr|bnf|sem\s+sopros|plano,?\s*fl[áa]cido,?\s*indolor|sem\s+visceromegalias|sem\s+edema|panturrilhas?\s+livres|transl[úu]cid|sem\s+abaulament|sem\s+exsudato|sem\s+hiperemia|sem\s+sinais\s+de)\b/i.test(body);
+      };
 
+      const rescuedExamsFromObj = [];
       const normalizedObjLines = objBody.split('\n').map(l => {
         let ln = l.trim().replace(/^[-•*]\s*/, '');
         if (!ln) return '';
+        // Resgata linhas de exames (ex.: "LABS 03/12/2026: ...") que a IA tenha jogado por engano no OBJETIVO
+        if (/^LABS\b(?:\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)?\s*:/i.test(ln) || /^(?:US|USG|ECOGRAFIA|ULTRASSONOGRAFIA|TC|TOMOGRAFIA|RX|RAIO-?X|RM|RESSON[ÂA]NCIA|ECG|ECOCARDIO|EDA)\b[^:\n]*:/i.test(ln)) {
+          rescuedExamsFromObj.push(`- ${ln}`);
+          return '';
+        }
+        // Remove incondicionalmente frases meta-placeholder ("PA: Não aferida", "AP: Não examinado / Não documentado na transcrição", etc.)
+        if (isUnexaminedPlaceholder(ln)) {
+          return '';
+        }
         // Padroniza ectoscopia normal expandida por extenso para "BEG, LOC, MUC", preservando SEMPRE qualquer alteração (REG, MEG, hipocorado, desidratado, desorientado, prostrado, etc.)
         const hasAbnormalEctoscopy = /\b(?:REG|MEG|regular|mau\s+estado|hipocorad|descorad|p[áa]lid|desidratad|desorientad|confus|sonolent|prostrad|acamad|restrit[oa]\s+ao\s+leito|ict[ée]ric|cian[óo]tic|febril|dispneic|taquipneic|choros|ansios|agitad|irritad|emagrecid|desnutrid|caqu[ée]tic|torporos|let[áa]rgic|hipoativ|ast[êe]nic|sudoreic|gemente|secas|ressecad|f[áa]cies\s+de\s+dor)\b/i.test(ln);
         if (!isPueri && !isLgbt && !hasAbnormalEctoscopy && /^(?:Bom\s+estado\s+geral|BEG\s*,\s*LOC\s*,\s*(?:corad|hidratad|mucosas))/i.test(ln)) {
@@ -5885,15 +6091,19 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           .replace(/^Satura[çc][ãa]o(?:\s+de\s+O2)?\s*:\s*/i, 'SpO2: ');
 
         // Se a linha junta vários sinais vitais separados por "|" (ex.: "PA: 120/80 mmHg | FC: 74 bpm | Peso: 78 kg"),
-        // audita CADA sinal vital individualmente e remove qualquer um cujo valor numérico foi inventado!
-        if (hasEvidenceToAudit && isVitalLabelRe.test(ln)) {
+        // audita CADA sinal vital individualmente, remove placeholders ("PA: Não aferida") e valores numéricos inventados!
+        if (isVitalLabelRe.test(ln)) {
           const chunks = ln.split(/\s*\|\s*/);
           const keptChunks = [];
           for (const ch of chunks) {
             const cTrim = ch.trim();
-            if (!cTrim) continue;
+            if (!cTrim || isUnexaminedPlaceholder(cTrim)) continue;
             const hasDigits = /\d/.test(cTrim);
             if (!hasDigits) {
+              keptChunks.push(cTrim);
+              continue;
+            }
+            if (!hasEvidenceToAudit) {
               keptChunks.push(cTrim);
               continue;
             }
@@ -5914,23 +6124,25 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         }
         return ln;
       }).filter(ln => {
-        if (!ln) return false;
+        if (!ln || isUnexaminedPlaceholder(ln)) return false;
         if (!hasEvidenceToAudit) return true;
+        // Nunca remove achados positivos/alterados do exame físico! Só audita linhas genéricas normais ("boilerplate") sem lastro na consulta
+        if (!isGenericNormalExamLine(ln)) return true;
         // Remove sistemas extras que a IA costuma inventar como "normais" quando NÃO foram citados no áudio nem nas notas
         if (/^SN\s*:/i.test(ln) && !/\b(?:men[íi]ng|rigidez|nuca|neurol[óo]g|reflexo|pupila|for[çc]a\s+muscular|marcha|glasgow|sensibilidade|parestesia|kernig|brudzinski)\b/i.test(todayExamEvidence)) {
           return false;
         }
-        if (/^Pele\s*:/i.test(ln) && !/\b(?:pele|exantema|mancha|les[ãa]o|les[õo]es|pet[ée]quia|eritema|prurido|descama|ferida|cicatriz|n[óo]dulo|p[áa]pula|ves[íi]cula|bolha|urtic[áa]ria)\b/i.test(todayExamEvidence)) {
+        if (/^Pele\s*:/i.test(ln) && !/\b(?:pele|exantema|mancha|les[ãa]o|les[õo]es|pet[ée]quia|eritema|prurido|coceira|co[çc]ando|bolinha|caro[çc]o|vermelh|alergia|picada|brotoeja|pereba|costas|dorso|pesco[çc]o|perna|bra[çc]o|cut[âa]ne|dermat|descama|ferida|cicatriz|n[óo]dulo|p[áa]pula|ves[íi]cula|bolha|urtic[áa]ria|pomada|hidrocortisona|placa)\b/i.test(todayExamEvidence)) {
           return false;
         }
-        // Em SOAP Geral, VD, Interconsulta e LGBTQIAP+ (e Pré-Natal exceto ABD padrão), bloqueia segmentos físicos não examinados!
+        // Em SOAP Geral, VD, Interconsulta e LGBTQIAP+ (e Pré-Natal exceto ABD padrão), bloqueia segmentos físicos genéricos normais não examinados!
         if (!isPueri) {
-          if (/^AC\s*:/i.test(ln) && !/\b(?:cora[çc][ãa]o|card[íi]ac|ausculta|sopro|ritmo|bulha|rcr|bnf|2t|ac\b|batimento)\b/i.test(todayExamEvidence)) return false;
-          if (/^AP\s*:/i.test(ln) && !/\b(?:pulm[ãa]o|pulmonar|ausculta|respir|murm[úu]rio|sibilo|ronco|estertor|mv\+|mvud|sra|ap\b|tosse|falta\s+de\s+ar|dispneia|peito)\b/i.test(todayExamEvidence)) return false;
+          if (/^AC\s*:/i.test(ln) && !/\b(?:cora[çc][ãa]o|card[íi]ac|ausculta|sopro|ritmo|bulha|rcr|bnf|2t|ac\b|batimento|escutar|ouvir|cora[çc][ãa]ozinho|peitinho|pulso)\b/i.test(todayExamEvidence)) return false;
+          if (/^AP\s*:/i.test(ln) && !/\b(?:pulm[ãa]o|pulmonar|ausculta|respir|murm[úu]rio|sibilo|ronco|estertor|mv\+|mvud|sra|ap\b|tosse|falta\s+de\s+ar|dispneia|peito|respira|puxa\s+o\s+ar|solta\s+o\s+ar|chiado|catarro|peitinho|escutar)\b/i.test(todayExamEvidence)) return false;
           if (!isPrenatal && /^ABD\s*:/i.test(ln) && !/\b(?:abd[ôo]m|barriga|palpa[çc][ãa]o|epig[áa]str|fossa\s+il[íi]aca|hipoc[ôo]ndrio|rha|visceromegal|blumberg|murphy|giordano|abd\b|deita|maca)\b/i.test(todayExamEvidence)) return false;
           if (/^MMII\s*:/i.test(ln) && !/\b(?:mmii|membro[s]?\s+inferior|perna|tornozelo|p[ée]s?|edema|incha[çc]o|panturrilha|pulso[s]?\s+pedios|homans|cacifo)\b/i.test(todayExamEvidence)) return false;
-          if (/^Oroscopia\s*:/i.test(ln) && !/\b(?:garganta|oroscopia|orofaringe|am[íi]gdala|faringe|boca|l[íi]ngua|abaixador|esp[áa]tula|exsudato|placa)\b/i.test(todayExamEvidence)) return false;
-          if (/^Otoscopia\s*:/i.test(ln) && !/\b(?:ouvido|otoscopia|otosc[óo]pio|orelha|t[íi]mpano|membrana\s+timp[âa]nica|conduto|cer[úu]men|cerume|otalgia)\b/i.test(todayExamEvidence)) return false;
+          if (/^Oroscopia\s*:/i.test(ln) && !/\b(?:garganta|oroscopia|orofaringe|am[íi]gdala|faringe|boca|abre\s+a\s+boca|olhar\s+a\s+garganta|vermelh|hiperemi|l[íi]ngua|abaixador|esp[áa]tula|exsudato|placa)\b/i.test(todayExamEvidence)) return false;
+          if (/^Otoscopia\s*:/i.test(ln) && !/\b(?:ouvido|ouvidinho|olhar\s+o\s+ouvido|otoscopia|otosc[óo]pio|orelha|t[íi]mpano|membrana\s+timp[âa]nica|conduto|cer[úu]men|cerume|otalgia)\b/i.test(todayExamEvidence)) return false;
           if (/^(?:Tireoide|Pesco[çc]o|Cabe[çc]a\s+e\s+pesco[çc]o|Linfonodos)\s*:/i.test(ln) && !/\b(?:tireoide|pesco[çc]o|cervical|linfonodo|g[âa]nglio|n[óo]dulo|b[óo]cio|palpa[çc][ãa]o)\b/i.test(todayExamEvidence)) return false;
           if (/^Mamas?\s*:/i.test(ln) && !/\b(?:mama|mamas|seio|broto\s+mam[áa]rio|n[óo]dulo|mamilo|descarga\s+papilar|axila|ginecomastia)\b/i.test(todayExamEvidence)) return false;
           if (/^(?:Osteomuscular|Aparelho\s+locomotor|Articula[çc][õo]es|Coluna)\s*:/i.test(ln) && !/\b(?:joelho|ombro|punho|m[ãa]o|tornozelo|p[ée]|quadril|coluna|lombar|cervical|articula|mobilidade|for[çc]a|marcha|lasegue|phalen|tinel|edema|crepit|dor\s+a\s+palpa)\b/i.test(todayExamEvidence)) return false;
@@ -5939,9 +6151,16 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         return true;
       });
 
-      if (normalizedObjLines.length > 0) {
-        text = text.replace(objSectionMatch[0], `${objHeader}${normalizedObjLines.join('\n')}${objTail}`);
+      const rebuiltObjBody = normalizedObjLines.length > 0 ? normalizedObjLines.join('\n') : (isPueri ? objBody : 'BEG, LOC, MUC');
+      let objReplacementTail = objTail;
+      if (rescuedExamsFromObj.length > 0) {
+        if (/EXAMES\s+COMPLEMENTARES/i.test(objTail)) {
+          objReplacementTail = `${objTail}\n${rescuedExamsFromObj.join('\n')}`;
+        } else {
+          objReplacementTail = `\n\nEXAMES COMPLEMENTARES\n${rescuedExamsFromObj.join('\n')}${objTail}`;
+        }
       }
+      text = text.replace(objSectionMatch[0], `${objHeader}${rebuiltObjBody}${objReplacementTail}`);
     }
 
     // 3. Resgata qualquer Controle de HGT / Controle de PA domiciliar que tenha ido parar em OBJETIVO ou EXAMES COMPLEMENTARES
@@ -6552,11 +6771,17 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const hasBoundFileUri = Array.isArray(requestBody?.contents) && requestBody.contents.some(c =>
       Array.isArray(c?.parts) && c.parts.some(p => p && p.fileData && p.fileData.fileUri)
     );
+    const hasAudioInBody = Array.isArray(requestBody?.contents) && requestBody.contents.some(c =>
+      Array.isArray(c?.parts) && c.parts.some(p =>
+        (p && p.fileData && p.fileData.fileUri)
+        || (p && p.inlineData && /^audio\//i.test(p.inlineData.mimeType || ''))
+      )
+    );
     const allSavedKeys = getSavedApiKeysList(apiKey);
     const keysToTry = (hasBoundFileUri && apiKey) ? [apiKey] : allSavedKeys;
     const maxTransientRounds = options.maxRounds || 2;
     const callStartedAt = Date.now();
-    const overallDeadlineMs = options.overallTimeoutMs || 150000; // Teto global de 2m30s (evita ficar travado em 94% por 5+ min!)
+    const overallDeadlineMs = options.overallTimeoutMs || (hasAudioInBody ? 240000 : 150000); // Teto global maior para áudio (4 min) e 2m30s para texto
     const invalidKeyIndices = new Set();
     const cancelSignal = options.signal || null;
     const assertNotCancelled = () => {
@@ -6679,9 +6904,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               cancelSignal.addEventListener('abort', onExternalAbort, { once: true });
             }
             const serializedBody = JSON.stringify(bodyForModel);
-            // Timeout enxuto por tentativa (55s p/ texto/áudio curto, 110s p/ áudio >3.5MB) respeitando sempre o teto global
+            // Timeout por tentativa (65s p/ texto curto, 140s p/ áudio ou payload >2.5MB) respeitando sempre o teto global
             const remainingBudgetMs = Math.max(15000, overallDeadlineMs - (Date.now() - callStartedAt));
-            const baseTimeoutMs = options.fastTimeoutMs || (serializedBody.length > 3500000 ? 110000 : 55000);
+            const baseTimeoutMs = options.fastTimeoutMs || ((hasAudioInBody || serializedBody.length > 2500000) ? 140000 : 65000);
             const timeoutMs = Math.min(baseTimeoutMs, remainingBudgetMs);
             const fetchTimeoutId = setTimeout(() => abortCtrl.abort(), timeoutMs);
             let res;
