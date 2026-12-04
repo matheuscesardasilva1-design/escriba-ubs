@@ -1362,6 +1362,8 @@
           if (currentPosteriorFlag) existing.isPosteriorRecord = true;
           if (currentPosteriorDate) existing.posteriorDateStr = currentPosteriorDate;
           await window.ScribeDB.deleteAudioChunksOnly(consultId);
+          existing._stage1CompletedSegments = [];
+          existing._stage1AudioSignature = '';
           existing.status = 'recording';
           existing.chunkCount = 0;
           existing.audioDeleted = false;
@@ -1460,6 +1462,12 @@
       updateDocumentTitle();
       await refreshQueueSidebar();
     } catch (err) {
+      if (!state.isRecording) {
+        state.isContinuingConsultation = false;
+        state.recordingConsultationId = null;
+        state.templateLocked = false;
+        renderTemplateSelector();
+      }
       alert('Não foi possível acessar o microfone. Verifique se está conectado e com permissão liberada.\n\nDetalhe: ' + err.message);
     }
   }
@@ -1640,6 +1648,7 @@
     if (!state.isRecording || !state.mediaRecorder) return;
 
     const finishingId = state.recordingConsultationId;
+    const wasContinuing = state.isContinuingConsultation;
     const finalSeconds = state.recordingSeconds;
     const patientInput = document.getElementById('patientIdentifier');
     const quickNotesInput = document.getElementById('quickNotesInput');
@@ -1717,20 +1726,20 @@
     const consult = await window.ScribeDB.getConsultation(finishingId);
     if (consult) {
       if (currentLabel) consult.patientLabel = currentLabel;
-      if (currentPatientAge) consult.patientAge = currentPatientAge;
-      if (currentPatientSex) consult.patientSex = currentPatientSex;
+      consult.patientAge = wasContinuing ? (currentPatientAge || consult.patientAge || '') : currentPatientAge;
+      consult.patientSex = wasContinuing ? (currentPatientSex || consult.patientSex || '') : currentPatientSex;
       consult.templateId = currentTpl.id;
       consult.templateName = currentTpl.name;
       consult.templateIcon = currentTpl.icon;
       consult.soapSubtypeHeader = currentSoapSubtype !== undefined ? currentSoapSubtype : (consult.soapSubtypeHeader || '');
-      if (currentVdVisitDate) consult.vdVisitDate = currentVdVisitDate;
-      if (currentPosteriorFlag) consult.isPosteriorRecord = true;
-      if (currentPosteriorDate) consult.posteriorDateStr = currentPosteriorDate;
+      consult.vdVisitDate = wasContinuing ? (currentVdVisitDate || consult.vdVisitDate || '') : currentVdVisitDate;
+      consult.isPosteriorRecord = wasContinuing ? Boolean(currentPosteriorFlag || consult.isPosteriorRecord) : Boolean(currentPosteriorFlag);
+      consult.posteriorDateStr = wasContinuing ? (currentPosteriorDate || consult.posteriorDateStr || '') : currentPosteriorDate;
       consult.durationSeconds = finalSeconds;
       consult.examFileCount = attachedExams.length;
       consult.quickNotes = currentNotes;
-      if (currentPrevConsult) consult.previousConsultationText = currentPrevConsult;
-      if (currentPreTranscribedExams) consult.preTranscribedExamsText = currentPreTranscribedExams;
+      consult.previousConsultationText = currentPrevConsult;
+      consult.preTranscribedExamsText = wasContinuing ? (currentPreTranscribedExams || consult.preTranscribedExamsText || '') : currentPreTranscribedExams;
       consult.zScoreSummary = currentZScore;
       const liveRefText = (document.getElementById('liveReferralResultEditor')?.value || '').trim();
       const liveRefSpec = (document.getElementById('liveReferralCustomSpecialty')?.value || '').trim()
@@ -2763,7 +2772,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_93', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_94', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3412,7 +3421,7 @@
     const preExams = consultation.preTranscribedExamsText || '';
     const soapSubtypeHeader = (consultation.soapSubtypeHeader !== undefined && consultation.soapSubtypeHeader !== null)
       ? consultation.soapSubtypeHeader
-      : getSelectedSoapSubtypeHeader();
+      : '';
     const consultVdVisitDate = consultation.vdVisitDate || '';
 
     if (onProgressMilestone) onProgressMilestone(8, '📦 Lendo áudio gravado no disco local...');
@@ -3589,8 +3598,10 @@
       if (segmentedWavs && segmentedWavs.length > 1) {
         let failedSegmentNum = 0;
         try {
+          const stage1AudioSignature = `${localAudioBlobs.reduce((s, b) => s + (b.size || 0), 0)}:${segmentedWavs.length}`;
           const savedSegments = (Array.isArray(consultation._stage1CompletedSegments)
-            && consultation._stage1CompletedSegments.length === segmentedWavs.length)
+            && consultation._stage1CompletedSegments.length === segmentedWavs.length
+            && consultation._stage1AudioSignature === stage1AudioSignature)
             ? [...consultation._stage1CompletedSegments]
             : new Array(segmentedWavs.length).fill('');
 
@@ -3674,11 +3685,13 @@
               savedSegments[sIdx] = segText;
             }
             consultation._stage1CompletedSegments = savedSegments;
+            consultation._stage1AudioSignature = stage1AudioSignature;
             await window.ScribeDB.saveConsultation(consultation);
           }
 
           const combinedSegText = savedSegments.map(s => String(s || '').trim()).filter(Boolean).join('\n\n').trim();
           consultation._stage1CompletedSegments = [];
+          consultation._stage1AudioSignature = '';
           if (combinedSegText.length >= 15) {
             verbatimTranscript = consultation.previousRawTranscript
               ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${combinedSegText}`
@@ -3837,10 +3850,10 @@
     // condutas para a máscara clínica sem omitir absolutamente nada!
     // =========================================================================
     const hasPreTranscribedDialogue = Boolean(verbatimTranscript && verbatimTranscript.length >= 15);
-    const consultPatientAge = consultation.patientAge || getCurrentPatientAgeAndSex().age || '';
-    const consultPatientSex = (consultation.templateId === 'prenatal' || state.selectedTemplateId === 'prenatal')
+    const consultPatientAge = consultation.patientAge || '';
+    const consultPatientSex = (consultation.templateId === 'prenatal')
       ? 'F'
-      : (consultation.patientSex || getCurrentPatientAgeAndSex().sex || '');
+      : (consultation.patientSex || '');
     const promptText = window.buildMedicalEvolutionPrompt(
       tpl,
       consultation.quickNotes,
@@ -6245,6 +6258,10 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     // 1.1 Limpeza estrita de contaminação do SUBJETIVO com condutas médicas ou frases de IA em 3ª pessoa
     text = sanitizeSubjectiveAndConductPerspectives(text);
+    // Remove nomes/apelidos redundantes entre parênteses logo após "Paciente" (ex.: "Paciente (Dona Maria) comparece")
+    text = text.replace(/\b(Paciente)\s*\(\s*(?:(?:Dona|Seu|Sr\.?|Sra\.?)\s+[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+[A-ZÀ-Ý][a-zà-ÿ]+){0,3})\s*\)\s*/g, '$1 ');
+    // Remove traço inicial indevido em linhas de controle domiciliar ("- Controle de HGT:" -> "Controle de HGT:")
+    text = text.replace(/^[-•*]\s*(Controle\s+de\s+(?:HGT|PA)\s*:)/gim, '$1');
 
     // 1.2 Garante padronização dos títulos de seções em formatos diversos/antigos para o padrão oficial UBS (SOAP)
     text = text
@@ -6353,6 +6370,10 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         // Resgata linhas de exames (ex.: "LABS 03/12/2026: ...") que a IA tenha jogado por engano no OBJETIVO
         if (/^LABS\b(?:\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)?\s*:/i.test(ln) || /^(?:US|USG|ECOGRAFIA|ULTRASSONOGRAFIA|TC|TOMOGRAFIA|RX|RAIO-?X|RM|RESSON[ÂA]NCIA|ECG|ECOCARDIO|EDA)\b[^:\n]*:/i.test(ln)) {
           rescuedExamsFromObj.push(`- ${ln}`);
+          return '';
+        }
+        // Remove incondicionalmente status administrativo/regulatório jogado por engano no OBJETIVO (ex.: "GERCON: ...")
+        if (/^(?:GERCON|SISREG|Regula[çc][ãa]o|Encaminhamentos?|Agendamentos?|Fila(?:\s+de\s+espera)?|Consultas?\s+(?:agendadas?|autorizadas?|em\s+fila)|Status\s+regulat[óo]rio)\s*:/i.test(ln)) {
           return '';
         }
         // Remove incondicionalmente frases meta-placeholder ("PA: Não aferida", "AP: Não examinado / Não documentado na transcrição", etc.)
@@ -10855,6 +10876,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           c.rawTranscript = c.previousRawTranscript || '';
           if (!wasErrorRetryWithCheckpoint) {
             c._stage1CompletedSegments = [];
+            c._stage1AudioSignature = '';
           }
         }
         await window.ScribeDB.saveConsultation(c);
@@ -10911,6 +10933,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       c.status = 'queued';
       c.errorMessage = '';
       c._stage1CompletedSegments = [];
+      c._stage1AudioSignature = '';
       if (c.previousRawTranscript && c.previousRawTranscript.length >= 50) {
         c.previousEvolutionText = '';
       }

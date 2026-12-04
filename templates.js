@@ -497,11 +497,38 @@ window.isChronicOrImportantCondition = function(line) {
 };
 
 window.areMedicalConditionsEquivalent = function(a, b) {
-  const normCond = (s) => String(s || '')
-    .replace(/^#\s*/, '')
+  const stripAccentsLower = (s) => String(s || '')
+    .replace(/^#+\s*/, '')
     .toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]/g, '');
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  const rawA = stripAccentsLower(a);
+  const rawB = stripAccentsLower(b);
+  if (!rawA || !rawB) return false;
+
+  // Nunca confunde subtipos distintos de diabetes (DM1 vs DM2 vs DM gestacional)
+  const isDm1 = (r) => /\b(?:dm\s*1|diabetes(?:\s+mellitus)?\s+tipo\s*1)\b/i.test(r);
+  const isDm2 = (r) => /\b(?:dm\s*2|diabetes(?:\s+mellitus)?\s+tipo\s*2)\b/i.test(r);
+  const isDmg = (r) => /\b(?:dmg|diabetes(?:\s+mellitus)?\s+gestacional)\b/i.test(r);
+  if ((isDm1(rawA) && isDm2(rawB)) || (isDm2(rawA) && isDm1(rawB))) return false;
+  if ((isDmg(rawA) && (isDm1(rawB) || isDm2(rawB))) || (isDmg(rawB) && (isDm1(rawA) || isDm2(rawA)))) return false;
+
+  const compact = (r) => r.replace(/[^a-z0-9]/g, '');
+  const getTokens = (r) => r.split(/[^a-z0-9]+/).filter(Boolean);
+  const stripParens = (r) => r.replace(/\([^)]*\)/g, ' ');
+
+  const na = compact(rawA);
+  const nb = compact(rawB);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.length >= 6 && nb.length >= 6 && (na.includes(nb) || nb.includes(na))) return true;
+
+  const coreA = compact(stripParens(rawA));
+  const coreB = compact(stripParens(rawB));
+  if (coreA.length >= 6 && coreB.length >= 6 && (coreA.includes(coreB) || coreB.includes(coreA))) return true;
+
+  const tokensA = getTokens(rawA);
+  const tokensB = getTokens(rawB);
 
   const synonymGroups = [
     ['has', 'hipertensao', 'hipertensaoarterial', 'hipertensaoarterialsistemica'],
@@ -526,19 +553,25 @@ window.areMedicalConditionsEquivalent = function(a, b) {
     ['tdah', 'transtornodedeficitdeatencaoehiperatividade', 'transtornodedeficitdeatencao'],
     ['toc', 'transtornoobsessivocompulsivo'],
     ['rinite', 'rinitealergica'],
+    ['asma', 'asmabronquica'],
     ['hipotireoidismo', 'hipotireoidismoprimario', 'hipotireoidismosubclinico'],
     ['obesidade', 'obesidadegrau1', 'obesidadegrau2', 'obesidadegrau3', 'obesidadegraui', 'obesidadegrauii', 'obesidadegrauiii'],
-    ['transtornodepressivoeansioso', 'transtornomistoansiosoedepressivo', 'depressaoeansiedade']
+    ['transtornodepressivoeansioso', 'transtornomistoansiosoedepressivo', 'depressaoeansiedade'],
+    ['anemiaferropriva', 'anemiapordeficienciadeferro', 'anemiaferropenica'],
+    ['prolapsovaginal', 'prolapsogenital', 'prolapsodecupulavaginal', 'prolapsodeparedevaginal', 'prolapsouterino', 'prolapsodeorgaospelvicos'],
+    ['incontinenciaurinaria', 'incontinenciaurinariadeurgencia', 'incontinenciaurinariadeesforco', 'incontinenciaurinariamista'],
+    ['calculorenal', 'nefrolitiase', 'litiaserenal', 'urolitiase'],
+    ['colelitiase', 'calculosebiliar', 'colecistolitiase'],
+    ['esteatosehepatica', 'dheg', 'dhgna', 'masld', 'mash', 'nash'],
+    ['osteoartrose', 'osteoartrite', 'artrose', 'gonartrose', 'coxartrose'],
+    ['enxaqueca', 'migranea'],
+    ['hipertrofiamamaria', 'gigantomastia']
   ];
 
-  const na = normCond(a);
-  const nb = normCond(b);
-  if (!na || !nb) return false;
-  if (na === nb) return true;
-  if (na.length >= 6 && nb.length >= 6 && (na.includes(nb) || nb.includes(na))) return true;
+  const matchesGroupKey = (compactVal, tokens, k) => compactVal === k || tokens.includes(k) || (k.length >= 5 && compactVal.includes(k));
   for (const grp of synonymGroups) {
-    const aIn = grp.some(k => na === k || (k.length >= 5 && na.includes(k)));
-    const bIn = grp.some(k => nb === k || (k.length >= 5 && nb.includes(k)));
+    const aIn = grp.some(k => matchesGroupKey(na, tokensA, k));
+    const bIn = grp.some(k => matchesGroupKey(nb, tokensB, k));
     if (aIn && bIn) return true;
   }
   return false;
@@ -1164,14 +1197,14 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
      * NUNCA escreva frases como "Médico orientou", "Médico reforçou", "Médico explicou", "Realizado encaminhamento" dentro do SUBJETIVO! Toda e qualquer orientação ou encaminhamento falado pelo médico durante a consulta pertence OBRIGATORIAMENTE à seção CONDUTA.
    - LINGUAGEM SEMIOLÓGICA TÉCNICA, LINHA DE RACIOCÍNIO CLÍNICO CONTÍNUA E ORGANIZAÇÃO EM PARÁGRAFOS:
      * ENTENDIMENTO DO CONTEXTO E LINHA DE RACIOCÍNIO MÉDICO: Não escreva frases soltas ou desconexas! Construa o "SUBJETIVO" com uma linha de raciocínio clínico contínua, lógica e coesa (conectando o motivo da consulta, início e evolução temporal dos sintomas, características semiológicas, fatores de melhora/piora, relação com as comorbidades crônicas do cabeçalho "#" e adesão à "# MUC", sintomas associados e negados). Quando houver mais de um arquivo de áudio (ex.: múltiplos áudios de Visita Domiciliar), junte e integre o conteúdo de TODOS os áudios em uma narrativa única e coerente!
-     * Escreva o "SUBJETIVO" SEMPRE em linguagem médica técnica, formal, clara e bem estruturada em parágrafos por tema clínico (1º Motivo da consulta e história da doença atual detalhada; 2º Saúde mental / comorbidades / revisão de sistemas; 3º Adesão e tolerabilidade medicamentosa; 4º Contexto familiar, regulatório ou trabalhista).
+     * Escreva o "SUBJETIVO" SEMPRE em linguagem médica técnica, formal, clara e bem estruturada em parágrafos por tema clínico (1º Motivo da consulta e história da doença atual detalhada; 2º Saúde mental / comorbidades / revisão de sistemas; 3º Adesão e tolerabilidade medicamentosa; 4º Contexto familiar, regulatório ou trabalhista). PROIBIDO iniciar com nome/apelido entre parênteses como "Paciente (Dona Maria)" ou "Paciente (Seu João)" — escreva simplesmente "Paciente comparece...".
      * TRADUÇÃO OBRIGATÓRIA PARA TERMINOLOGIA MÉDICA TÉCNICA (SEM OMITIR NENHUM SINTOMA): Converta 100% das expressões leigas/coloquiais do diálogo para termos semiológicos técnicos de prontuário (ex.: "falta de ar" → dispneia; "batedeira/coração acelerado" → palpitações; "ardência ao urinar" → disúria; "urinar toda hora" → polaciúria; "dor de cabeça" → cefaleia; "enjoo" → náuseas; "azia/queimação" → pirose; "barriga estufada" → distensão abdominal; "dor nas juntas" → artralgia; "formigamento/dormência" → parestesia; "fraqueza/cansaço" → astenia/fadiga; "inchaço nas pernas" → edema de membros inferiores; "catarro" → expectoração; "sangue nas fezes" → hematoquezia).
      * COBERTURA INTEGRAL DE TUDO O QUE FOI FALADO, AVALIADO E ORIENTADO: 100% das queixas, perguntas negativas/positivas, achados examinados, hipóteses avaliadas e orientações/prescrições do médico devem constar na evolução final na primeira geração, sem resumir nem cortar conteúdo.
      * É TERMINANTEMENTE PROIBIDO escrever gírias, onomatopeias ou coloquialismos chulos no SUBJETIVO!
    - IMPORTAÇÃO OBRIGATÓRIA DO CONTROLE DE HGT E CONTROLE DE PA (SEMPRE NO SUBJETIVO — PROIBIDO OMITIR OU JOGAR EM OBJETIVO/EXAMES!):
-     * Sempre que o médico descrever, ler no áudio, digitar nas Anotações Rápidas ou anexar foto/PDF de Controle de HGT (glicemia capilar / dextro / perfil glicêmico domiciliar) ou Controle de PA (MRPA / aferições domiciliares de pressão arterial), É ESTRITAMENTE OBRIGATÓRIO importar 100% dos valores, horários, datas, faixas, picos e hipoglicemias descritos para o final do "SUBJETIVO" no formato limpo:
-       - "Controle de HGT: [transcrever EXCLUSIVAMENTE os valores/horários/faixas reais citados pelo paciente/médico]"
-       - "Controle de PA: [transcrever EXCLUSIVAMENTE os valores/faixas/médias reais citados pelo paciente/médico]"
+     * Sempre que o médico descrever, ler no áudio, digitar nas Anotações Rápidas ou anexar foto/PDF de Controle de HGT (glicemia capilar / dextro / perfil glicêmico domiciliar) ou Controle de PA (MRPA / aferições domiciliares de pressão arterial), É ESTRITAMENTE OBRIGATÓRIO importar 100% dos valores, horários, datas, faixas, picos e hipoglicemias descritos para o final do "SUBJETIVO" sem traço inicial, exatamente no formato limpo:
+       "Controle de HGT: [transcrever EXCLUSIVAMENTE os valores/horários/faixas reais citados pelo paciente/médico]"
+       "Controle de PA: [transcrever EXCLUSIVAMENTE os valores/faixas/médias reais citados pelo paciente/médico]"
      * É TERMINANTEMENTE PROIBIDO omitir os valores descritos ou substituí-los por frases genéricas sem números (como "trouxe controle adequado/irregular")!
      * NUNCA coloque Controle de HGT domiciliar nem Controle de PA domiciliar dentro do "OBJETIVO" nem em "EXAMES COMPLEMENTARES" (no OBJETIVO ficam apenas a PA e/ou o HGT pontual efetivamente aferidos NA CONSULTA DE HOJE na UBS, se e somente se forem citados/anotados hoje).
 
@@ -1179,6 +1212,7 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
    - É TERMINANTEMENTE PROIBIDO escrever frases metalinguísticas como "Exame físico não detalhado na transcrição", "além da avaliação dos exames laboratoriais", "Exame físico não realizado" ou "Não mencionado no áudio"!
    - PROIBIÇÃO ABSOLUTA DE ESCREVER "NÃO AFERIDA" OU "NÃO EXAMINADO": Se um sinal vital (PA, FC, FR, Tax, Peso) ou um sistema (AP, AC, ABD, MMII) NÃO foi aferido/examinado na consulta, OMITA A LINHA COMPLETAMENTE! É TERMINANTEMENTE PROIBIDO escrever "PA: Não aferida", "FC: Não aferida", "AP: Não examinado / Não documentado na transcrição", "Não evoluído" ou similares!
    - NUNCA misture linhas "LABS ..." dentro do OBJETIVO — resultados laboratoriais pertencem exclusivamente à seção "EXAMES COMPLEMENTARES" (com prefixo "- LABS DD/MM/AAAA: ...").
+   - PROIBIÇÃO ABSOLUTA DE STATUS ADMINISTRATIVO/REGULAÇÃO NO OBJETIVO: JAMAIS coloque linhas de regulação ou agendamentos (ex.: "GERCON:", "SISREG:", "Regulação:", "Encaminhamentos:", "Agendamentos:", "Consultas autorizadas/aguardando vaga") dentro do OBJETIVO! Informações de regulação ficam nas sub-linhas de "#" do cabeçalho, no SUBJETIVO (se trazidas pelo paciente) ou na CONDUTA (se novo encaminhamento hoje), NUNCA no exame físico (OBJETIVO)!
    - PROIBIÇÃO ÉTICO-LEGAL ABSOLUTA DE INVENTAR ITENS NÃO AVALIADOS:
      * Na Consulta Geral (SOAP), VD, Interconsulta e LGBTQIAP+: escreva APENAS a ectoscopia real do paciente ("BEG, LOC, MUC" quando normal, ou o achado real como REG/MEG/hipocorado/desidratado/desorientado/prostrado/acamado/etc. quando houver qualquer alteração) + os sinais vitais e os segmentos que o médico EFETIVAMENTE examinou/citou no áudio ou anotou nas Notas Rápidas!
      * É TERMINANTEMENTE PROIBIDO inventar ou "completar" sistemas que o médico NÃO examinou (ex.: JAMAIS invente "SN: ausência de sinais de irritação meníngea", "Pele: ausência de exantemas", "AC: ...", "AP: ...", "ABD: ...", "MMII: ..." se o médico não realizou nem citou esse exame no áudio ou nas notas)!
@@ -1288,7 +1322,7 @@ ${parsedPrev && !isTelessaudeTemplate ? `
    - Abaixo estão extraídos da evolução anterior do paciente: (A) o Cabeçalho "#" anterior completo + Patologias Crônicas da Avaliação anterior, ${isPrenatalTemplate ? '(B) os Exames Laboratoriais e Ultrassonografias anteriores do Pré-Natal, e (C)' : 'e (B)'} a Avaliação e Conduta da última consulta.
    - ATENÇÃO: O SUBJETIVO e o OBJETIVO antigos foram removidos propositalmente para que você construa o SUBJETIVO e o OBJETIVO de hoje 100% a partir da consulta de HOJE!
    - Siga obrigatoriamente:
-     1) Copie FIELMENTE as linhas "#" e as sub-linhas clínicas com "-" do "CABEÇALHO # DA EVOLUÇÃO ANTERIOR" abaixo (sem copiar medicações soltas em linhas "-", pois medicações vão todas em "# MUC:"). Além disso, inclua no cabeçalho "#" as PATOLOGIAS CRÔNICAS ou CONDIÇÕES IMPORTANTES diagnosticadas na AVALIAÇÃO anterior (sem adjetivos de status como "controle irregular" e sem duplicar sinônimos). JAMAIS puxe queixas agudas (IVAS, amigdalite, gastroenterite, ITU, etc.) para as "#"!
+     1) Copie FIELMENTE as linhas "#" e as sub-linhas clínicas com "-" do "CABEÇALHO # DA EVOLUÇÃO ANTERIOR" abaixo (sem copiar medicações soltas em linhas "-", pois medicações vão todas em "# MUC:"). Além disso, inclua no cabeçalho "#" as PATOLOGIAS CRÔNICAS ou CONDIÇÕES IMPORTANTES diagnosticadas na AVALIAÇÃO anterior (sem adjetivos de status como "controle irregular" e sem duplicar sinônimos). SE UMA CONDIÇÃO JÁ ESTIVER NAS "#" COM MAIOR DETALHAMENTO OU ESTADIAMENTO ATUAL (ex.: "# DRC estágio 3a (TFG 48)", "# DM2 insulino-dependente", "# Anemia ferropriva de etiologia à esclarecer (...)"), NUNCA adicione duplicata nem estágio antigo contraditório (ex.: NUNCA adicione "# DRC estágio 2", "# Diabetes mellitus tipo 2" ou "# Doença renal crônica estágio 3a"!). JAMAIS puxe queixas agudas (IVAS, amigdalite, gastroenterite, ITU, etc.) para as "#"!
      2) Atualize a linha "# MUC:" com as medicações de uso contínuo que estavam em uso + as medicações contínuas prescritas na "CONDUTA DA ÚLTIMA CONSULTA" (separando cada medicamento claramente com sua própria dose e posologia, sem misturar doses!), excluindo medicações suspensas.
      ${isPrenatalTemplate ? '3) No Pré-Natal, mantenha TODOS os "EXAMES LABORATORIAIS ANTERIORES" em EXAMES COMPLEMENTARES e TODAS as "ULTRASSONOGRAFIAS ANTERIORES" em ULTRASSONOGRAFIA, adicionando os exames novos de hoje e ordenando tudo em ordem cronológica (da data mais antiga para a mais recente), sem repetir títulos e sem duplicar a mesma data!' : '3) NÃO copie os exames da evolução anterior! Inclua em EXAMES COMPLEMENTARES apenas os exames novos avaliados hoje.'}
 
