@@ -547,6 +547,13 @@ body {
   flex-shrink: 0;
 }
 
+.tpl-icon-box .ui-icon,
+.h-doc-icon .ui-icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.65;
+}
+
 .template-card.active .tpl-icon-box {
   background: var(--bg-card);
   border-color: var(--accent-border);

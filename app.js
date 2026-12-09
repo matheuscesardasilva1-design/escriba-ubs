@@ -801,22 +801,23 @@
     const wrap = (inner) => `<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
     switch (templateId) {
       case 'prenatal':
-        return wrap('<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z"/><path d="M12 8v8M8 12h8"/>');
+        return wrap('<circle cx="11" cy="4.2" r="2.1"/><path d="M9 21.5v-4.5H7.5c0-3 .5-6.5 1.8-8.3.6-.8 1.5-1.2 2.4-1.2 1.2 0 2.1.7 2.5 1.9l.4 1.1c2 .8 3.1 2.4 2.9 4.4-.2 1.5-1.1 2.6-2.5 3.1v3.5"/><path d="M12.2 21.5v-3.5"/><path d="M11 11.2c1 .8 2.2 1.3 3.4 1.4"/>');
       case 'puericultura':
-        return wrap('<path d="M12 20v-8m0 0a4 4 0 1 0-4-4m4 4a4 4 0 1 1 4-4"/>');
+        return wrap('<circle cx="9.2" cy="12.2" r="0.85" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.2" r="0.85" fill="currentColor" stroke="none"/><path d="M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M19 6.3a9 9 0 0 1 1.8 3.9 2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/>');
       case 'visita_domiciliar':
-        return wrap('<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>');
+        return wrap('<path d="m3 10.5 9-7.5 9 7.5V20a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M12 11v6M9 14h6"/>');
       case 'interconsulta':
-        return wrap('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>');
+        return wrap('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>');
       case 'telessaude':
-        return wrap('<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>');
+        return wrap('<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/><path d="M14.05 2a9 9 0 0 1 8 7.94"/><path d="M14.05 6A5 5 0 0 1 18 10"/>');
       case 'lgbt_primeira':
+        return wrap('<g stroke="none"><path fill="#5BCEFA" d="M4,4.5 H20 A2,2 0 0 1 22,6.5 V7.6 H2 V6.5 A2,2 0 0 1 4,4.5 Z"/><rect fill="#F5A9B8" x="2" y="7.5" width="20" height="3.1"/><rect fill="#FFFFFF" x="2" y="10.5" width="20" height="3.1"/><rect fill="#F5A9B8" x="2" y="13.5" width="20" height="3.1"/><path fill="#5BCEFA" d="M2,16.5 H22 V17.5 A2,2 0 0 1 20,19.5 H4 A2,2 0 0 1 2,17.5 Z"/></g><rect x="2" y="4.5" width="20" height="15" rx="2" fill="none" stroke="rgba(128,128,128,0.35)" stroke-width="1"/>');
       case 'lgbt_seguimento':
-        return wrap('<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>');
+        return wrap('<g stroke="none"><path fill="#E53935" d="M4,4.5 H20 A2,2 0 0 1 22,6.5 V7.1 H2 V6.5 A2,2 0 0 1 4,4.5 Z"/><rect fill="#FB8C00" x="2" y="7" width="20" height="2.6"/><rect fill="#FDD835" x="2" y="9.5" width="20" height="2.6"/><rect fill="#43A047" x="2" y="12" width="20" height="2.6"/><rect fill="#1E88E5" x="2" y="14.5" width="20" height="2.6"/><path fill="#8E24AA" d="M2,17 H22 V17.5 A2,2 0 0 1 20,19.5 H4 A2,2 0 0 1 2,17.5 Z"/></g><rect x="2" y="4.5" width="20" height="15" rx="2" fill="none" stroke="rgba(128,128,128,0.35)" stroke-width="1"/>');
       case 'ditado_tecnico':
-        return wrap('<path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>');
+        return wrap('<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="M10.4 12.6a1.5 1.5 0 1 1 2.1 2.1L9.5 17.7l-2.8.8.8-2.8 2.9-3.1Z"/>');
       default:
-        return wrap('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 14h6M12 11v6"/>');
+        return wrap('<path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6 6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6 6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/>');
     }
   }
 
@@ -2777,7 +2778,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_96', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_97', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
