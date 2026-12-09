@@ -2772,7 +2772,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_94', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_95', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3612,6 +3612,16 @@
             if (savedSegments[sIdx] && savedSegments[sIdx].trim().length >= 5) {
               if (onProgressMilestone) {
                 onProgressMilestone(pct, `⚡ Parte ${sIdx + 1}/${segmentedWavs.length} já salva — retomando transcrição completa...`);
+              }
+              continue;
+            }
+            if (typeof segItem.rms === 'number' && segItem.rms < 0.0015) {
+              savedSegments[sIdx] = '';
+              consultation._stage1CompletedSegments = savedSegments;
+              consultation._stage1AudioSignature = stage1AudioSignature;
+              await window.ScribeDB.saveConsultation(consultation);
+              if (onProgressMilestone) {
+                onProgressMilestone(pct, `🔇 Parte ${sIdx + 1}/${segmentedWavs.length} sem voz (silêncio) — pulada para evitar alucinação`);
               }
               continue;
             }
@@ -5176,6 +5186,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       return `# Tabagista: Nega`;
     });
 
+    // Colapsa "# Ex-tabagista\n- Ex-tabagista (cessou há 17 anos)" ou "- cessou há..." em uma única linha limpa
+    headerPart = headerPart.replace(/^#\s*Ex-?tabagista\s*\n\s*-\s*(?:Ex-?tabagista\s*[:\-–]?\s*)?([^\n]+)$/gim, (_, detail) => {
+      const cleanDetail = detail.trim().replace(/^\(|\)$/g, '').trim();
+      return cleanDetail ? `# Ex-tabagista (${cleanDetail})` : '# Ex-tabagista';
+    });
+
     // Se já existe "# Ex-tabagista", remove QUALQUER outra linha "# Tabagista:" / "# Tabagismo:" e desduplica "# Ex-tabagista" repetido!
     if (/^#\s*Ex-?tabagista\b/im.test(headerPart)) {
       headerPart = headerPart.replace(/^#\s*Tabagis(?:ta|to|mo)\s*:.*\n?/gim, '');
@@ -5300,17 +5316,17 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     if (!text || /Áudio sem conteúdo de consulta médica/i.test(text)) return text;
 
     // 0. Detecta se o médico declarou "registro posterior de atendimento" (no botão, no áudio ou nas Anotações Rápidas)
-    // Checa ANTES de qualquer substituição de cabeçalho (evita que soapSubtypeHeader apague o "- REGISTRO POSTERIOR" que a IA escreveu!).
+    // Nunca aciona por datas de outros atendimentos/consultas citados pelo paciente ("estive no posto 26/11", "nutri dia 14/12")!
     const modelAlreadyMarkedPosterior = /REGISTRO\s+POSTERIOR/i.test(text.slice(0, 300));
     const combinedPosteriorSourceRaw = `${rawTranscript || ''}\n${quickNotes || ''}`;
     const combinedPosteriorNorm = combinedPosteriorSourceRaw
       .toLowerCase()
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-    const spokenPosteriorMatch = /\b(?:registro(?:\s*,|\s+de\s+atendimento|\s+do\s+atendimento|\s+de\s+consulta|\s+da\s+consulta)?\s+posterior|atendimento\s+posterior|evolucao\s+(?:posterior|tardia|retroativa)|registro\s+(?:tardio|retroativo)|(?:registrando|evoluindo)\s+(?:posteriormente|depois|agora\s+(?:o|um)\s+atendimento|tardiamente)|(?:atendimento|consulta)\s+(?:foi\s+)?(?:realizad[oa]\s+)?(?:ontem|anteontem|anteriormente|de\s+ontem|do\s+dia\s+\d{1,2}|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2}|na\s+data\s+de\s+\d{1,2})|(?:atendi|realizei\s+(?:esse|este|o)\s+atendimento)\s+(?:ontem|anteontem|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2}))\b/i.test(combinedPosteriorNorm);
+    const spokenPosteriorMatch = /\b(?:registro(?:\s*,|\s+de\s+atendimento|\s+do\s+atendimento|\s+de\s+consulta|\s+da\s+consulta)?\s+posterior|atendimento\s+posterior|evolucao\s+(?:posterior|tardia|retroativa)|registro\s+(?:tardio|retroativo)|(?:registrando|evoluindo)\s+(?:posteriormente|depois|agora\s+(?:o|um|este|esse)\s+atendimento|tardiamente)|(?:este|esse)\s+atendimento\s+foi\s+(?:realizad[oa]\s+)?(?:ontem|anteontem|pela\s+manha|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2})|(?:esta|essa)\s+consulta\s+foi\s+(?:realizada\s+)?(?:ontem|anteontem|pela\s+manha|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2})|(?:atendi\s+(?:esse|este|essa|esta|o|a)\s+paciente|realizei\s+(?:esse|este)\s+atendimento)\s+(?:ontem|anteontem|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2}))\b/i.test(combinedPosteriorNorm);
 
     let extractedSpokenDate = '';
-    const numericPosteriorDateMatch = combinedPosteriorNorm.match(/(?:registro(?:\s+de|\s+do)?\s+(?:atendimento\s+)?posterior|evolucao\s+posterior|registro\s+(?:tardio|retroativo)|atendimento\s+(?:foi\s+)?(?:realizad[oa]\s+)?|consulta\s+(?:foi\s+)?(?:realizada\s+)?|atendi\s+)\s*(?:d[eo]\s+dia|em|no\s+dia|na\s+data\s+de|de|do)?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
+    const numericPosteriorDateMatch = combinedPosteriorNorm.match(/(?:registro(?:\s+de|\s+do)?\s+(?:atendimento\s+)?posterior(?:\s+(?:d[eo]\s+(?:atendimento|consulta)))?|evolucao\s+(?:posterior|tardia|retroativa)|registro\s+(?:tardio|retroativo)|(?:este|esse)\s+atendimento\s+(?:foi\s+)?(?:realizad[oa]\s+)?|(?:esta|essa)\s+consulta\s+(?:foi\s+)?(?:realizada\s+)?|(?:atendi\s+(?:esse|este|essa|esta|o|a)\s+paciente|realizei\s+(?:esse|este)\s+atendimento)\s*)\s*(?:d[eo]\s+dia|em|no\s+dia|na\s+data\s+de|de|do)?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
     if (numericPosteriorDateMatch && numericPosteriorDateMatch[1]) {
       extractedSpokenDate = numericPosteriorDateMatch[1].trim();
     } else {
@@ -5318,7 +5334,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         janeiro: '01', fevereiro: '02', marco: '03', abril: '04', maio: '05', junho: '06',
         julho: '07', agosto: '08', setembro: '09', outubro: '10', novembro: '11', dezembro: '12'
       };
-      const spokenMonthMatch = combinedPosteriorNorm.match(/(?:registro(?:\s+de|\s+do)?\s+(?:atendimento\s+)?posterior|evolucao\s+posterior|atendimento(?:\s+(?:foi\s+)?realizad[oa])?|consulta(?:\s+(?:foi\s+)?realizada)?|atendi)\b[^\n.]{0,45}?\b(?:dia\s+)?(\d{1,2})\s+de\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+(\d{4}))?/i);
+      const spokenMonthMatch = combinedPosteriorNorm.match(/(?:registro(?:\s+de|\s+do)?\s+(?:atendimento\s+)?posterior(?:\s+(?:d[eo]\s+(?:atendimento|consulta)))?|evolucao\s+(?:posterior|tardia|retroativa)|(?:este|esse)\s+atendimento(?:\s+(?:foi\s+)?realizad[oa])?|(?:esta|essa)\s+consulta(?:\s+(?:foi\s+)?realizada)?|(?:atendi\s+(?:esse|este|essa|esta|o|a)\s+paciente|realizei\s+(?:esse|este)\s+atendimento))\b[^\n.]{0,45}?\b(?:dia\s+)?(\d{1,2})\s+de\s+(janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+(\d{4}))?/i);
       if (spokenMonthMatch) {
         const dPad = spokenMonthMatch[1].padStart(2, '0');
         const mPad = PT_MONTHS[spokenMonthMatch[2].toLowerCase()] || '';
@@ -5327,11 +5343,20 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
     }
 
-    const isPosteriorRecord = Boolean(isPosteriorFlag || modelAlreadyMarkedPosterior || spokenPosteriorMatch);
+    const isPosteriorRecord = (templateId === 'visita_domiciliar')
+      ? Boolean(isPosteriorFlag || modelAlreadyMarkedPosterior || spokenPosteriorMatch)
+      : Boolean(isPosteriorFlag || spokenPosteriorMatch);
     const posteriorDateStr = String(posteriorDateStrExplicit || '').trim() || extractedSpokenDate || '';
 
     const applyPosteriorHeaderIfNeeded = (txt) => {
-      if (!isPosteriorRecord) return txt;
+      if (!isPosteriorRecord) {
+        if (templateId !== 'visita_domiciliar') {
+          return txt
+            .replace(/^\s*##\s*REGISTRO\s+POSTERIOR(?:\s+DE\s+ATENDIMENTO)?(?:\s*\([^)]*\))?\s*##\s*\n*/i, '')
+            .replace(/^(\s*##\s*[^\n#]+?)\s*-\s*REGISTRO\s+POSTERIOR(?:\s*\([^)]*\))?(\s*##)/i, '$1$2');
+        }
+        return txt;
+      }
       const suffix = posteriorDateStr ? ` - REGISTRO POSTERIOR (${posteriorDateStr})` : ' - REGISTRO POSTERIOR';
       if (/^\s*##\s*([^\n#]+?)\s*##/i.test(txt)) {
         return txt.replace(/^\s*##\s*([^\n#]+?)\s*##/i, (full, inner) => {
@@ -6348,7 +6373,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         });
       };
 
-      const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso|Altura|IMC|PC|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
+      const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso(?:\s+referid[oa])?|Altura|IMC|PC|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
       const isUnexaminedPlaceholder = (str) => {
         const s = String(str || '').trim();
         if (!s) return false;
@@ -6458,6 +6483,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           if (/^Mamas?\s*:/i.test(ln) && !/\b(?:mama|mamas|seio|broto\s+mam[áa]rio|n[óo]dulo|mamilo|descarga\s+papilar|axila|ginecomastia)\b/i.test(todayExamEvidence)) return false;
           if (/^(?:Osteomuscular|Aparelho\s+locomotor|Articula[çc][õo]es|Coluna)\s*:/i.test(ln) && !/\b(?:joelho|ombro|punho|m[ãa]o|tornozelo|p[ée]|quadril|coluna|lombar|cervical|articula|mobilidade|for[çc]a|marcha|lasegue|phalen|tinel|edema|crepit|dor\s+a\s+palpa)\b/i.test(todayExamEvidence)) return false;
           if (/^(?:Genit[áa]lia|Exame\s+ginecol[óo]gico|Toque\s+(?:retal|vaginal)|Especular)\s*:/i.test(ln) && !/\b(?:genit|vagina|vulva|colo|especul|toque|pr[óo]stata|p[êe]nis|test[íi]culo|escroto|corrimento|les[ãa]o\s+genital|preventivo|coleta)\b/i.test(todayExamEvidence)) return false;
+          if (/^(?:Olhos?|Exame\s+ocular|Ectoscopia\s+ocular|Oftalmoscopia)\s*:/i.test(ln) && !/\b(?:olho|olhos|ocular|vis[ãa]o|enxerg|acuidade|vista|c[óo]rnea|pupila|conjuntiva|catarata|arco\s+senil|oftalmo|l[áa]grima|lacrimej|col[íi]rio)\b/i.test(todayExamEvidence)) return false;
         }
         return true;
       });
@@ -6716,6 +6742,20 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       if (inAvaliacaoOrConduta) {
         // Remove numeração ("1. ", "2. ", "1) ", etc.) e traços ("- ") para que fique em linhas limpas
         rawLine = rawLine.replace(/^\s*(?:\d+[\.\)]|-)\s*/, '');
+
+        if (/AVALIA/i.test(currentSectionName)) {
+          // Extrai códigos CID-10 / CIAP-2 soltos entre parênteses (ex.: "(E11)", "(H25 / H53.8)", "(I10)") e limpa ponto-e-vírgula final
+          rawLine = rawLine.replace(/\s*\(\s*([A-Z]\d{2}(?:\.\d{1,2})?(?:\s*[\/,;]\s*[A-Z]\d{2}(?:\.\d{1,2})?)*)\s*\)/g, (_, codeStr) => {
+            const cleanCode = codeStr.trim();
+            const diagName = rawLine.replace(/\s*\([^)]*\)/g, '').replace(/\s*;\s*$/, '').trim();
+            const label = diagName ? `${cleanCode} — ${diagName}` : cleanCode;
+            if (!extractedCodes.some(c => c.includes(cleanCode))) {
+              extractedCodes.push(label);
+            }
+            return '';
+          });
+          rawLine = rawLine.replace(/\s*;\s*$/, '').replace(/\s{2,}/g, ' ').trim();
+        }
 
         if (/CONDUTA/i.test(currentSectionName)) {
           // Garante que qualquer resquício de narrador de 3ª pessoa ou particípio na conduta vire 1ª pessoa profissional médica
@@ -10236,6 +10276,14 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const mainKey = String(localStorage.getItem('ubs_gemini_api_key') || sessionStorage.getItem('ubs_gemini_api_key') || all[0] || '').trim();
     const secondKey = String(localStorage.getItem('ubs_second_api_key') || sessionStorage.getItem('ubs_second_api_key') || all[1] || '').trim();
     const extraKeys = String(localStorage.getItem('ubs_extra_api_keys') || sessionStorage.getItem('ubs_extra_api_keys') || '').trim();
+    const isSessionMode = Boolean(
+      (sessionStorage.getItem('ubs_gemini_api_key') || sessionStorage.getItem('ubs_second_api_key') || sessionStorage.getItem('ubs_extra_api_keys'))
+      && !localStorage.getItem('ubs_gemini_api_key')
+      && !localStorage.getItem('ubs_second_api_key')
+    );
+    document.querySelectorAll('input[name="keyStorageMode"]').forEach(r => {
+      r.checked = r.value === (isSessionMode ? 'session' : 'permanent');
+    });
     const input = document.getElementById('apiKeyInput');
     const secondInput = document.getElementById('secondApiKeyInput');
     const extraInput = document.getElementById('extraApiKeysInput');
@@ -11111,33 +11159,37 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     });
 
     let lastApiKeySaveTs = 0;
-    const persistKeysFromInputsNow = () => {
-      const mainKey = document.getElementById('apiKeyInput')?.value.trim() || '';
-      const secondKey = document.getElementById('secondApiKeyInput')?.value.trim() || '';
-      const extraKeysRaw = document.getElementById('extraApiKeysInput')?.value.trim() || '';
+    const cleanKeyStr = (val) => String(val || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    const persistKeysFromInputsNow = (options = {}) => {
+      const explicitSave = Boolean(options.explicitSave);
+      const changedInputId = options.changedInputId || '';
+      const mainKey = cleanKeyStr(document.getElementById('apiKeyInput')?.value);
+      const secondKey = cleanKeyStr(document.getElementById('secondApiKeyInput')?.value);
+      const extraKeysRaw = cleanKeyStr(document.getElementById('extraApiKeysInput')?.value);
       const combinedExtras = [secondKey, extraKeysRaw].filter(Boolean).join('\n');
       const mode = document.querySelector('input[name="keyStorageMode"]:checked')?.value || 'permanent';
+      const allowClearSecondary = explicitSave || changedInputId === 'secondApiKeyInput' || changedInputId === 'extraApiKeysInput';
 
       if (mode === 'session') {
         if (mainKey) sessionStorage.setItem('ubs_gemini_api_key', mainKey);
-        else sessionStorage.removeItem('ubs_gemini_api_key');
+        else if (explicitSave || changedInputId === 'apiKeyInput') sessionStorage.removeItem('ubs_gemini_api_key');
         if (secondKey) sessionStorage.setItem('ubs_second_api_key', secondKey);
-        else sessionStorage.removeItem('ubs_second_api_key');
+        else if (allowClearSecondary) sessionStorage.removeItem('ubs_second_api_key');
         if (combinedExtras) sessionStorage.setItem('ubs_extra_api_keys', combinedExtras);
-        else sessionStorage.removeItem('ubs_extra_api_keys');
+        else if (allowClearSecondary) sessionStorage.removeItem('ubs_extra_api_keys');
         localStorage.removeItem('ubs_gemini_api_key');
-        localStorage.removeItem('ubs_second_api_key');
-        localStorage.removeItem('ubs_extra_api_keys');
+        if (allowClearSecondary || secondKey) localStorage.removeItem('ubs_second_api_key');
+        if (allowClearSecondary || combinedExtras) localStorage.removeItem('ubs_extra_api_keys');
       } else {
         if (mainKey) localStorage.setItem('ubs_gemini_api_key', mainKey);
-        else localStorage.removeItem('ubs_gemini_api_key');
+        else if (explicitSave || changedInputId === 'apiKeyInput') localStorage.removeItem('ubs_gemini_api_key');
         if (secondKey) localStorage.setItem('ubs_second_api_key', secondKey);
-        else localStorage.removeItem('ubs_second_api_key');
+        else if (allowClearSecondary) localStorage.removeItem('ubs_second_api_key');
         if (combinedExtras) localStorage.setItem('ubs_extra_api_keys', combinedExtras);
-        else localStorage.removeItem('ubs_extra_api_keys');
+        else if (allowClearSecondary) localStorage.removeItem('ubs_extra_api_keys');
         sessionStorage.removeItem('ubs_gemini_api_key');
-        sessionStorage.removeItem('ubs_second_api_key');
-        sessionStorage.removeItem('ubs_extra_api_keys');
+        if (allowClearSecondary || secondKey) sessionStorage.removeItem('ubs_second_api_key');
+        if (allowClearSecondary || combinedExtras) sessionStorage.removeItem('ubs_extra_api_keys');
       }
       return { mainKey, secondKey, combinedExtras };
     };
@@ -11148,7 +11200,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       if (nowTs - lastApiKeySaveTs < 300) return;
       lastApiKeySaveTs = nowTs;
 
-      const { mainKey } = persistKeysFromInputsNow();
+      const { mainKey, secondKey } = persistKeysFromInputsNow({ explicitSave: true });
 
       // Salva no Gerenciador de Senhas do Google Chrome sem travar o fechamento do modal
       try {
@@ -11177,9 +11229,13 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
       const apiModalEl = document.getElementById('apiKeyModal');
       if (apiModalEl) apiModalEl.style.display = 'none';
-      showToast(savedKeysList.length > 1
-        ? `🔒 ${savedKeysList.length} Chaves API salvas com rotação automática!`
-        : '🔒 Credencial salva com sucesso!');
+      if (secondKey && mainKey && secondKey === mainKey) {
+        showToast('⚠️ A Chave #2 colada é idêntica à Chave #1 — insira uma chave de outra conta/projeto Google para multiplicar a cota!');
+      } else {
+        showToast(savedKeysList.length > 1
+          ? `🔒 ${savedKeysList.length} Chaves API salvas com rotação automática!`
+          : '🔒 Credencial salva com sucesso!');
+      }
       retryAllPendingConsultations();
       processQueueInBackground();
     };
@@ -11203,7 +11259,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const el = document.getElementById(id);
       if (!el) return;
       const syncHandler = () => {
-        persistKeysFromInputsNow();
+        const isModalOpen = Boolean(document.getElementById('apiKeyModal')?.style?.display === 'flex');
+        if (!isModalOpen) return;
+        persistKeysFromInputsNow({ changedInputId: id });
         updateApiKeyStatusBadge();
         updateTokenMonitorUI();
         renderApiKeysQuotaDashboard();
