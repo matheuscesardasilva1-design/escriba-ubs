@@ -3,9 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Prontuário Clínico APS - Evolução & Regulação</title>
+  <title>Prontuário APS</title>
   <link id="dynamicFavicon" rel="icon" type="image/png" href="" />
-  <link rel="stylesheet" href="styles.css?v=20261202_95" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
+  <link rel="stylesheet" href="styles.css?v=20261202_96" />
   <script>
     (function() {
       try {
@@ -14,6 +17,9 @@
           document.documentElement.classList.add('dark-mode');
         }
       } catch (e) {}
+
+      var sunIcon = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>';
+      var moonIcon = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
 
       window.__toggleDarkMode = function() {
         var isDark = document.documentElement.classList.toggle('dark-mode');
@@ -25,11 +31,11 @@
         } catch(e) {}
         var btn = document.getElementById('btnToggleDarkMode');
         if (btn) {
-          btn.innerHTML = isDark ? '☀️ Modo Claro' : '🌙 Modo Escuro';
-          btn.title = isDark ? 'Alternar para Modo Claro' : 'Alternar para Modo Escuro';
+          btn.innerHTML = isDark ? sunIcon + '<span>Claro</span>' : moonIcon + '<span>Escuro</span>';
+          btn.title = isDark ? 'Alternar para tema claro' : 'Alternar para tema escuro';
         }
         if (window.showToast) {
-          window.showToast(isDark ? '🌙 Modo Escuro ativado!' : '☀️ Modo Claro ativado!');
+          window.showToast(isDark ? 'Tema escuro ativado' : 'Tema claro ativado');
         }
       };
 
@@ -40,8 +46,8 @@
         }
         var btn = document.getElementById('btnToggleDarkMode');
         if (btn && isDark) {
-          btn.innerHTML = '☀️ Modo Claro';
-          btn.title = 'Alternar para Modo Claro';
+          btn.innerHTML = sunIcon + '<span>Claro</span>';
+          btn.title = 'Alternar para tema claro';
         }
       });
     })();
@@ -49,173 +55,178 @@
 </head>
 <body>
 
-  <!-- BARRA SUPERIOR CLEAN COM AS 2 TELAS PRINCIPAIS ("NOVO ATENDIMENTO" & "MEU HISTÓRICO") -->
+  <!-- BARRA SUPERIOR -->
   <header class="topbar">
-    <div class="brand" id="brandHomeBtn" style="cursor: pointer;" title="Ir para a primeira página">
-      <div class="brand-icon">⚕</div>
+    <div class="brand" id="brandHomeBtn" style="cursor: pointer;" title="Ir para a página inicial">
+      <div class="brand-icon" aria-hidden="true">
+        <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </div>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" style="font-size: 9.5px; font-weight: 600; padding: 1px 5px; border-radius: 6px; background: rgba(99, 102, 241, 0.12); color: #6366f1; border: 1px solid rgba(99, 102, 241, 0.25); margin-left: 5px; white-space: nowrap; opacity: 0.85;" title="Versão atual carregada pelo navegador">v2026.12.02-95</span>
+      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-96</span>
     </div>
 
     <nav class="nav-tabs">
       <button type="button" class="nav-tab active" id="tabBtnRecord" data-target="pageRecord">
-        Novo Atendimento
+        Novo atendimento
       </button>
       <button type="button" class="nav-tab" id="tabBtnHistory" data-target="pageHistory">
-        Meu Histórico
+        Histórico
         <span class="tab-badge" id="queueTotalBadge">0</span>
       </button>
     </nav>
 
     <div class="topbar-right">
-      <button type="button" class="btn-top" id="btnToggleDarkMode" onclick="window.__toggleDarkMode && window.__toggleDarkMode()" title="Alternar Modo Escuro / Claro">
-        🌙 Modo Escuro
+      <button type="button" class="btn-top" id="btnToggleDarkMode" onclick="window.__toggleDarkMode && window.__toggleDarkMode()" title="Alternar tema escuro e claro">
+        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        <span>Escuro</span>
       </button>
-      <button type="button" class="btn-top" id="btnToggleWhisperMode" title="Alternar transcrição de áudio entre Whisper Local (no navegador) e Gemini (nuvem) — salvo separado neste computador">
-        ☁️ Gemini
+      <button type="button" class="btn-top" id="btnToggleWhisperMode" title="Alternar motor de processamento entre Local e Nuvem">
+        Nuvem
       </button>
-      <span class="quota-pill" id="btnOpenQuotaMonitor" style="cursor: pointer;" title="Clique para abrir o Mostrador de Limites, Uso e Saldo Disponível de cada Chave API">
-        <strong id="dailyTokenCounter" style="color: #059669;">🟢 Sistema Pronto (0 hoje)</strong>
+      <span class="quota-pill" id="btnOpenQuotaMonitor" title="Abrir mostrador de uso e saldo das chaves API">
+        <strong id="dailyTokenCounter">Sistema pronto (0 hoje)</strong>
       </span>
-      <button type="button" class="btn-top" id="btnOpenCloudSyncModal" title="Evoluir de casa em outro computador ou sincronizar plantão">
-        ☁️ Outro PC
+      <button type="button" class="btn-top" id="btnOpenCloudSyncModal" title="Sincronizar atendimentos entre consultório e casa">
+        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+        <span>Sincronizar</span>
       </button>
       <button type="button" class="btn-top" id="btnOpenTemplatesModal">
-        📝 Máscaras (9)
+        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/></svg>
+        <span>Máscaras (9)</span>
       </button>
       <button type="button" class="btn-top" id="btnOpenApiKeyModal">
-        🔑 Credencial API
+        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        <span>Credenciais</span>
       </button>
-      <button type="button" class="btn-top" id="btnOpenBugReportModal" title="Reportar bug ou problema técnico (100% anônimo / sem dados de pacientes)">
-        🐞 Bug
+      <button type="button" class="btn-top" id="btnOpenBugReportModal" title="Reportar problema técnico (100% anônimo)">
+        <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>
+        <span>Bug</span>
       </button>
     </div>
   </header>
 
-  <!-- BARRA DE PROGRESSO DE TRANSCRIÇÃO EM TEMPO REAL (VISÍVEL EM QUALQUER TELA) -->
+  <!-- BARRA DISCRETA DE PROCESSAMENTO EM SEGUNDO PLANO -->
   <div id="liveProcessingBanner" class="live-processing-banner" style="display: none;">
-    <div class="live-proc-inner" style="flex-direction: column; gap: 6px;">
-      <div style="display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; width: 100%;">
+    <div class="live-proc-inner">
+      <div class="live-proc-row">
         <span class="spinner-ring" id="liveProcSpinner"></span>
-        <span id="liveProcessingPercentBadge" style="background: #4f46e5; color: #ffffff; font-weight: 800; font-size: 12px; padding: 2px 8px; border-radius: 99px; min-width: 46px; text-align: center;">0%</span>
-        <span id="liveProcessingText">Estruturando prontuário em segundo plano...</span>
-        <button type="button" id="btnCancelLiveProcessing" style="display: none; padding: 3px 10px; border-radius: 6px; border: 1px solid #dc2626; background: #fee2e2; color: #991b1b; font-weight: 800; font-size: 11.5px; cursor: pointer;" title="Interromper transcrição ou retranscrição em andamento">✖ Cancelar</button>
+        <span id="liveProcessingPercentBadge" class="live-proc-pct">0%</span>
+        <span id="liveProcessingText">Processando registro em segundo plano...</span>
+        <button type="button" id="btnCancelLiveProcessing" class="btn btn-sm btn-danger-quiet" style="display: none;" title="Interromper processamento em andamento">Cancelar</button>
       </div>
-      <div id="liveProcessingBarWrap" style="width: 100%; max-width: 580px; height: 6px; background: rgba(79, 70, 229, 0.16); border-radius: 99px; overflow: hidden;">
-        <div id="liveProcessingBarFill" style="width: 0%; height: 100%; background: linear-gradient(90deg, #4f46e5, #06b6d4); border-radius: 99px; transition: width 0.35s ease;"></div>
+      <div id="liveProcessingBarWrap" class="live-proc-bar-wrap">
+        <div id="liveProcessingBarFill" class="live-proc-bar-fill"></div>
       </div>
-      <div id="liveProcessingStepsRow" style="display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; font-size: 11px; font-weight: 700;"></div>
+      <div id="liveProcessingStepsRow" class="live-proc-steps"></div>
     </div>
   </div>
 
   <!-- ========================================================================
-       PÁGINA 1: NOVO ATENDIMENTO (TELA LIMPA E CENTRALIZADA)
+       PÁGINA 1: NOVO ATENDIMENTO
        ======================================================================== -->
   <main class="page-container" id="pageRecord">
     <div class="center-header" id="templatePromptHeader">
-      <h2>Qual atendimento você vai realizar?</h2>
-      <p>Escolha o modelo abaixo. As evoluções processadas ficam salvas automaticamente em <strong>Meu Histórico</strong>.</p>
+      <h2>Novo atendimento</h2>
+      <p>Selecione o formato clínico abaixo. As evoluções ficam salvas em <strong>Histórico</strong>.</p>
     </div>
 
-    <!-- GRADE LIMPA DOS 7 MODELOS (OCULTA OS OUTROS MODELOS ASSIM QUE SELECIONAR OU INICIAR ATENDIMENTO) -->
+    <!-- GRADE DOS MODELOS CLÍNICOS -->
     <div class="template-grid" id="templateGrid"></div>
 
-    <!-- BARRA COMPACTA DO MODELO SELECIONADO (APARECE QUANDO OS OUTROS MODELOS SOMEM) -->
-    <div id="selectedTemplateCompactBar" class="compact-tpl-bar" style="display: none; align-items: center; justify-content: space-between; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px;">
-      <div style="display: flex; align-items: center; gap: 10px;">
-        <span id="compactTplIcon" style="font-size: 20px;">🩺</span>
+    <!-- BARRA COMPACTA DO MODELO SELECIONADO -->
+    <div id="selectedTemplateCompactBar" class="compact-tpl-bar">
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <span id="compactTplIcon" class="tpl-icon-box"></span>
         <div>
           <div id="compactTplName" class="compact-tpl-name">Consulta Geral (SOAP)</div>
           <div id="compactTplSub" class="compact-tpl-sub">Modalidade selecionada</div>
         </div>
       </div>
-      <button type="button" class="btn btn-secondary" id="btnChangeTemplateModel" style="padding: 5px 10px; font-size: 12px;">
-        🔄 Trocar Tipo de Atendimento
+      <button type="button" class="btn btn-secondary btn-sm" id="btnChangeTemplateModel">
+        <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span>Trocar formato</span>
       </button>
     </div>
 
-    <!-- PAINEL ESPECÍFICO 0: CONSULTA GERAL SOAP (SELETOR DE MODALIDADE DO CABEÇALHO) -->
-    <div id="geralSoapSubtypeBox" style="background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-        <div style="font-weight: 800; font-size: 13px; color: #0f172a;">
-          🩺 Modalidade da Consulta:
-        </div>
-        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-          <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: #1e293b; cursor: pointer;">
+    <!-- PAINEL ESPECÍFICO: CONSULTA GERAL SOAP -->
+    <div id="geralSoapSubtypeBox" class="subtype-panel">
+      <div class="subtype-panel-inner">
+        <div class="subtype-panel-title">Modalidade da consulta</div>
+        <div class="subtype-radio-group">
+          <label class="subtype-radio-label">
             <input type="radio" name="soapVisitSubtype" value="DEMANDA ESPONTÂNEA" />
             <span>## DEMANDA ESPONTÂNEA ##</span>
           </label>
-          <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: #1e293b; cursor: pointer;">
+          <label class="subtype-radio-label">
             <input type="radio" name="soapVisitSubtype" value="CONSULTA AGENDADA - 0800" />
             <span>## CONSULTA AGENDADA - 0800 ##</span>
           </label>
-          <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: #1e293b; cursor: pointer;">
+          <label class="subtype-radio-label">
             <input type="radio" name="soapVisitSubtype" value="RETORNO MÉDICO" />
             <span>## RETORNO MÉDICO ##</span>
           </label>
-          <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; color: #1e293b; cursor: pointer;">
+          <label class="subtype-radio-label">
             <input type="radio" name="soapVisitSubtype" value="NENHUM" />
-            <span>Sem título ## (Nenhum)</span>
+            <span>Sem título ##</span>
           </label>
         </div>
       </div>
     </div>
 
-    <!-- PAINEL ESPECÍFICO: INTERCONSULTA COM ENFERMAGEM (COMPLETA OU RESUMIDA) -->
-    <div id="interconsultaSubtypeBox" style="display: none; background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px;">
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
-        <div style="font-weight: 800; font-size: 13px; color: #166534;">
-          🤝 Formato da Interconsulta:
-        </div>
-        <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
-          <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: #14532d; cursor: pointer;">
+    <!-- PAINEL ESPECÍFICO: INTERCONSULTA COM ENFERMAGEM -->
+    <div id="interconsultaSubtypeBox" class="subtype-panel" style="display: none;">
+      <div class="subtype-panel-inner">
+        <div class="subtype-panel-title">Formato da interconsulta</div>
+        <div class="subtype-radio-group">
+          <label class="subtype-radio-label">
             <input type="radio" name="interconsultaSubtype" value="completa" checked />
-            <span>📋 Versão Completa (com cabeçalho, MUC e divisões SOAP)</span>
+            <span>Versão completa (cabeçalho, MUC e divisões SOAP)</span>
           </label>
-          <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: #14532d; cursor: pointer;">
+          <label class="subtype-radio-label">
             <input type="radio" name="interconsultaSubtype" value="resumida" />
-            <span>⚡ Versão Resumida (texto corrido para ditado rápido, sem subdivisões)</span>
+            <span>Versão resumida (texto corrido direto)</span>
           </label>
         </div>
       </div>
     </div>
 
-    <!-- CARTÃO CENTRAL LIMPO E DISCRETO DE ABERTURA DE FOLHA -->
+    <!-- FOLHA DE ATENDIMENTO -->
     <div class="card">
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
-        <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 10px;">
-          <label style="font-weight: 700; font-size: 13.5px;">Identificação do Paciente</label>
-          <label id="posteriorRecordToggleWrap" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: #92400e; background: #fef3c7; border: 1px solid #fcd34d; padding: 3px 9px; border-radius: 99px; cursor: pointer;" title="Garante o título ## ... - REGISTRO POSTERIOR ## no topo da evolução">
-            <input type="checkbox" id="chkPosteriorRecord" style="cursor: pointer;" />
-            <span>🕒 Registro Posterior</span>
+      <div class="sheet-header-row">
+        <div class="sheet-header-left">
+          <label class="field-label" for="patientIdentifier">Identificação do paciente</label>
+          <label id="posteriorRecordToggleWrap" class="posterior-toggle" title="Inclui REGISTRO POSTERIOR no cabeçalho da evolução">
+            <input type="checkbox" id="chkPosteriorRecord" />
+            <span>Registro posterior</span>
           </label>
-          <input type="date" id="posteriorDateInput" class="input-text" style="display: none; width: auto; padding: 3px 8px; font-size: 12px;" title="Data real do atendimento (opcional)" />
+          <input type="date" id="posteriorDateInput" class="input-text" style="display: none; width: auto; padding: 4px 8px; font-size: 12px;" title="Data real do atendimento (opcional)" />
         </div>
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <span id="diskSaveIndicator" style="font-size: 11.5px; color: #64748b;">Sincronizado no disco</span>
-          <button type="button" class="btn btn-secondary" id="btnClearAllSheetTop" style="padding: 4px 10px; font-size: 11.5px; color: #b91c1c; border-color: #fecaca; background: #fff5f5;" title="Limpar todos os campos, anexos e descartar gravação se não for seguir com o atendimento">
-            🧹 Limpar Tudo
+        <div class="sheet-header-right">
+          <span id="diskSaveIndicator" class="disk-indicator">Salvo localmente</span>
+          <button type="button" class="btn btn-sm btn-danger-quiet" id="btnClearAllSheetTop" title="Limpar todos os campos e anexos da folha atual">
+            Limpar folha
           </button>
         </div>
       </div>
 
-      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-        <input type="search" id="patientIdentifier" name="ubs_patient_clinical_identifier" class="input-text" style="flex: 1; min-width: 190px;" placeholder="Identificação, iniciais ou número do prontuário" autocomplete="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
-        <input type="number" id="patientAgeInput" min="0" max="130" class="input-text" style="width: 130px;" placeholder="Idade (opc.)" title="Idade opcional do paciente (pode ser usada nos cálculos automáticos como TFG CKD-EPI)" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
-        <select id="patientSexSelect" class="select-box" style="width: 145px; padding: 9px 8px;" title="Sexo opcional (se não informado, será lido do PDF do exame caso conste com certeza)">
+      <div class="patient-meta-row">
+        <input type="search" id="patientIdentifier" name="ubs_patient_clinical_identifier" class="input-text" style="flex: 1; min-width: 190px;" placeholder="Iniciais, nome ou número do prontuário" autocomplete="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+        <input type="number" id="patientAgeInput" min="0" max="130" class="input-text" style="width: 120px;" placeholder="Idade (opc.)" title="Idade opcional do paciente (para cálculos automáticos como TFG CKD-EPI)" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+        <select id="patientSexSelect" class="select-box" style="width: 152px;" title="Sexo opcional (ou lido do PDF do exame)">
           <option value="">Sexo (Auto/PDF)</option>
           <option value="F">Feminino (F)</option>
           <option value="M">Masculino (M)</option>
         </select>
       </div>
 
-      <div class="recorder-box">
+      <!-- SESSÃO CLÍNICA DISCRETA (SEM SINAIS VISUAIS CHAMATIVOS DE GRAVAÇÃO) -->
+      <div class="recorder-box" id="clinicalSessionStrip">
         <div class="rec-header">
           <div class="rec-status-wrap">
             <span class="rec-dot" id="recStatusDot"></span>
             <span id="recStatusLabel">Pronto para iniciar</span>
           </div>
-          <div class="rec-timer" id="recTimerDisplay" title="Tempo de atendimento (Atalho: Alt+R)">00:00</div>
+          <div class="rec-timer tabular" id="recTimerDisplay" title="Tempo decorrido do atendimento (Atalho: Alt+R)">00:00</div>
         </div>
 
         <div class="vu-meter-bar">
@@ -225,71 +236,69 @@
         <div class="silence-banner" id="silenceWarningBanner"></div>
 
         <div class="rec-buttons">
-          <button type="button" class="btn btn-open-sheet" id="btnStartRec" title="Atalho rápido: Alt + R">
-            ▶️ Iniciar Atendimento
+          <button type="button" class="btn btn-open-sheet" id="btnStartRec" title="Atalho: Alt + R">
+            Iniciar atendimento
           </button>
           <button type="button" class="btn btn-pause" id="btnPauseRec" style="display: none;">
-            ⏸️ Pausar
+            Pausar
           </button>
-          <button type="button" class="btn btn-finish" id="btnStopRec" style="display: none;" title="Atalho rápido: Alt + R">
-            ✔️ Finalizar Atendimento
+          <button type="button" class="btn btn-finish" id="btnStopRec" style="display: none;" title="Atalho: Alt + R">
+            Finalizar atendimento
           </button>
-          <button type="button" class="btn btn-secondary" id="btnCancelRec" style="display: none; color: #b91c1c; border-color: #fecaca; background: #fff5f5;" title="Descartar gravação e limpar todos os campos">
-            🧹 Cancelar e Limpar Tudo
+          <button type="button" class="btn btn-danger-quiet" id="btnCancelRec" style="display: none;" title="Descartar sessão atual e limpar campos">
+            Descartar
           </button>
         </div>
       </div>
 
-      <!-- PAINEL ESPECÍFICO 1: PUERICULTURA (LOGO APÓS O NOME E GRAVAÇÃO) -->
-      <div class="zscore-box" id="puericulturaZScoreBox" style="margin-top: 12px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;">
-          <div style="font-weight: 700; font-size: 13px; color: #166534;">
-            👶 Antropometria e Alimentação:
-          </div>
-          <label style="font-size: 11.5px; font-weight: 700; color: #166534; display: flex; align-items: center; gap: 5px; cursor: pointer;">
+      <!-- PAINEL ESPECÍFICO 1: PUERICULTURA -->
+      <div class="zscore-box" id="puericulturaZScoreBox">
+        <div class="zscore-box-header">
+          <strong style="font-size: 13px;">Antropometria e alimentação (Z-Score OMS)</strong>
+          <label class="subtype-radio-label" style="font-size: 12px;">
             <input type="checkbox" id="chkIncludeZScoreInEvolution" checked />
-            Incluir Z-Score no Objetivo
+            <span>Incluir Z-Score no Objetivo</span>
           </label>
         </div>
-        <div class="zscore-grid" style="grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));">
+        <div class="zscore-grid">
           <div>
-            <label>Sexo</label>
+            <label for="zSex">Sexo</label>
             <select id="zSex" class="select-box" style="padding: 6px;">
               <option value="M">Masc</option>
               <option value="F">Fem</option>
             </select>
           </div>
           <div>
-            <label>Idade (anos)</label>
+            <label for="zYears">Idade (anos)</label>
             <input type="number" id="zYears" class="input-text" style="padding: 6px;" placeholder="Ex: 2" min="0" max="18" step="1" autocomplete="off" />
           </div>
           <div>
-            <label>Idade (meses)</label>
+            <label for="zMonths">Idade (meses)</label>
             <input type="number" id="zMonths" class="input-text" style="padding: 6px;" placeholder="Ex: 6" min="0" step="0.5" autocomplete="off" />
           </div>
           <div>
-            <label title="Se < 37 semanas e até 24 meses, calcula automaticamente a Idade Corrigida pela OMS">IG Parto (sem+d)</label>
-            <input type="text" id="zBirthGA" class="input-text" style="padding: 6px;" placeholder="Ex: 34+2 ou 39" autocomplete="off" />
+            <label for="zBirthGA" title="Se menor que 37 semanas e até 24 meses, calcula idade corrigida OMS">IG parto (sem+d)</label>
+            <input type="text" id="zBirthGA" class="input-text" style="padding: 6px;" placeholder="34+2 ou 39" autocomplete="off" />
           </div>
           <div>
-            <label>Peso (kg ou g)</label>
+            <label for="zWeight">Peso (kg ou g)</label>
             <input type="number" id="zWeight" class="input-text" style="padding: 6px;" placeholder="7.8 ou 7800" step="0.01" autocomplete="off" />
           </div>
           <div>
-            <label>Estatura (cm)</label>
-            <input type="number" id="zHeight" class="input-text" style="padding: 6px;" placeholder="Ex: 67.5" step="0.1" autocomplete="off" />
+            <label for="zHeight">Estatura (cm)</label>
+            <input type="number" id="zHeight" class="input-text" style="padding: 6px;" placeholder="67.5" step="0.1" autocomplete="off" />
           </div>
           <div>
-            <label>PC (cm)</label>
-            <input type="number" id="zHC" class="input-text" style="padding: 6px;" placeholder="Ex: 43.2" step="0.1" autocomplete="off" />
+            <label for="zHC">PC (cm)</label>
+            <input type="number" id="zHC" class="input-text" style="padding: 6px;" placeholder="43.2" step="0.1" autocomplete="off" />
           </div>
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; margin-top: 8px;">
           <div>
-            <label style="font-size: 11px; font-weight: 700; color: #166534; display: block; margin-bottom: 3px;">Tipo de Aleitamento / Dieta</label>
+            <label class="panel-sub-label" for="pueriFeedingType">Tipo de aleitamento / dieta</label>
             <select id="pueriFeedingType" class="select-box" style="padding: 6px; font-size: 12.5px;">
-              <option value="">-- Selecionar --</option>
+              <option value="">Selecionar</option>
               <option value="Aleitamento Materno Exclusivo (SME) em livre demanda">SME (Materno Exclusivo - livre demanda)</option>
               <option value="Aleitamento Materno Complementado">AM Complementado (LM + Introdução Alimentar)</option>
               <option value="Aleitamento Misto (Leite Materno + Fórmula Infantil)">Aleitamento Misto (LM + Fórmula)</option>
@@ -298,95 +307,85 @@
             </select>
           </div>
           <div>
-            <label style="font-size: 11px; font-weight: 700; color: #166534; display: block; margin-bottom: 3px;">Fórmula, Quantidade e Intervalo</label>
+            <label class="panel-sub-label" for="pueriFormulaDetails">Fórmula, quantidade e intervalo</label>
             <input type="text" id="pueriFormulaDetails" class="input-text" style="padding: 6px; font-size: 12.5px;" placeholder="Ex: NAN 1, 120ml de 3/3h" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
         </div>
 
-        <div class="zscore-preview" id="zScorePreviewResult">
-          Preencha os dados acima para calcular.
-        </div>
+        <div class="zscore-preview" id="zScorePreviewResult">Preencha os dados acima para calcular.</div>
       </div>
 
-      <!-- PAINEL ESPECÍFICO 2: PRÉ-NATAL (LOGO APÓS O NOME E GRAVAÇÃO) -->
-      <div class="prenatal-box" id="prenatalObjectiveBox" style="margin-top: 12px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;">
-          <div style="font-weight: 800; font-size: 13.5px; color: #9d174d;">
-            🤰 Calculadora de Idade Gestacional (IG) e DPP
-          </div>
-          <button type="button" class="btn btn-secondary" id="btnCopyPrenatalCalc" style="padding: 4px 10px; font-size: 11.5px; background: #fff; border-color: #f472b6; color: #9d174d; font-weight: 700;">
-            📋 Copiar Cálculo de IG/DPP
+      <!-- PAINEL ESPECÍFICO 2: PRÉ-NATAL -->
+      <div class="prenatal-box" id="prenatalObjectiveBox">
+        <div class="prenatal-box-header">
+          <strong style="font-size: 13px;">Calculadora de idade gestacional (IG) e DPP</strong>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnCopyPrenatalCalc">
+            Copiar cálculo IG/DPP
           </button>
         </div>
 
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-bottom: 10px;">
-          <div style="background: #ffffff; border: 1px solid #fbcfe8; border-radius: 8px; padding: 10px;">
-            <div style="font-size: 12px; font-weight: 800; color: #831843; margin-bottom: 6px;">
-              📅 1. Cálculo pela DUM
-            </div>
+        <div class="pn-calc-cards">
+          <div class="pn-calc-card">
+            <div style="font-size: 12px; font-weight: 600; margin-bottom: 8px;">1. Cálculo pela DUM</div>
             <div style="display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px;">
               <div>
-                <label style="font-size: 11px; font-weight: 700; color: #9d174d; display: block; margin-bottom: 3px;">Data da DUM</label>
-                <input type="date" id="pnDUM" class="input-text" style="padding: 5px 7px; font-size: 12.5px;" autocomplete="off" />
+                <label class="panel-sub-label" for="pnDUM">Data da DUM</label>
+                <input type="date" id="pnDUM" class="input-text" style="padding: 6px 8px; font-size: 12.5px;" autocomplete="off" />
               </div>
               <div>
-                <label style="font-size: 11px; font-weight: 700; color: #9d174d; display: block; margin-bottom: 3px;">Ciclo (dias)</label>
-                <input type="number" id="pnCycleDays" class="input-text" style="padding: 5px 7px; font-size: 12.5px;" value="28" min="20" max="45" step="1" placeholder="28" autocomplete="off" />
+                <label class="panel-sub-label" for="pnCycleDays">Ciclo (dias)</label>
+                <input type="number" id="pnCycleDays" class="input-text" style="padding: 6px 8px; font-size: 12.5px;" value="28" min="20" max="45" step="1" placeholder="28" autocomplete="off" />
               </div>
             </div>
           </div>
 
-          <div style="background: #ffffff; border: 1px solid #fbcfe8; border-radius: 8px; padding: 10px;">
-            <div style="font-size: 12px; font-weight: 800; color: #831843; margin-bottom: 6px;">
-              🖥️ 2. Cálculo pela Ecografia Anterior (USG)
-            </div>
+          <div class="pn-calc-card">
+            <div style="font-size: 12px; font-weight: 600; margin-bottom: 8px;">2. Cálculo pela ecografia anterior (USG)</div>
             <div style="display: grid; grid-template-columns: 1.3fr 0.85fr 0.85fr; gap: 6px;">
               <div>
-                <label style="font-size: 11px; font-weight: 700; color: #9d174d; display: block; margin-bottom: 3px;">Data da Eco</label>
-                <input type="date" id="pnUsgDate" class="input-text" style="padding: 5px 6px; font-size: 12.5px;" autocomplete="off" />
+                <label class="panel-sub-label" for="pnUsgDate">Data da eco</label>
+                <input type="date" id="pnUsgDate" class="input-text" style="padding: 6px; font-size: 12.5px;" autocomplete="off" />
               </div>
               <div>
-                <label style="font-size: 11px; font-weight: 700; color: #9d174d; display: block; margin-bottom: 3px;">Semanas</label>
-                <input type="number" id="pnUsgWeeks" class="input-text" style="padding: 5px 6px; font-size: 12.5px;" min="4" max="42" step="1" placeholder="Ex: 8" autocomplete="off" />
+                <label class="panel-sub-label" for="pnUsgWeeks">Semanas</label>
+                <input type="number" id="pnUsgWeeks" class="input-text" style="padding: 6px; font-size: 12.5px;" min="4" max="42" step="1" placeholder="8" autocomplete="off" />
               </div>
               <div>
-                <label style="font-size: 11px; font-weight: 700; color: #9d174d; display: block; margin-bottom: 3px;">Dias (0-6)</label>
-                <input type="number" id="pnUsgDays" class="input-text" style="padding: 5px 6px; font-size: 12.5px;" min="0" max="6" step="1" placeholder="Ex: 3" autocomplete="off" />
+                <label class="panel-sub-label" for="pnUsgDays">Dias (0–6)</label>
+                <input type="number" id="pnUsgDays" class="input-text" style="padding: 6px; font-size: 12.5px;" min="0" max="6" step="1" placeholder="3" autocomplete="off" />
               </div>
             </div>
           </div>
         </div>
 
-        <div id="pnCalcPreviewResult" style="background: #fff1f2; border: 1px dashed #f472b6; border-radius: 8px; padding: 9px 12px; font-size: 12px; color: #831843; margin-bottom: 10px; line-height: 1.45; white-space: pre-line;">
-          Preencha a DUM ou a Ecografia acima para calcular a IG e a DPP.
-        </div>
+        <div id="pnCalcPreviewResult" class="pn-calc-preview" style="margin-bottom: 10px;">Preencha a DUM ou a ecografia acima para calcular a IG e a DPP.</div>
 
-        <div style="font-weight: 700; font-size: 12px; color: #9d174d; margin-bottom: 6px;">
-          🩺 Exame Físico Obstétrico:
+        <div style="font-weight: 600; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">
+          Exame físico obstétrico
         </div>
         <div class="prenatal-grid">
           <div>
-            <label>IG Considerada</label>
-            <input type="text" id="pnIG" class="input-text" style="padding: 6px; font-weight: 700;" placeholder="Ex: 28s 4d" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <label for="pnIG">IG considerada</label>
+            <input type="text" id="pnIG" class="input-text" style="padding: 6px; font-weight: 600;" placeholder="28s 4d" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
-            <label>PA (mmHg)</label>
+            <label for="pnPA">PA (mmHg)</label>
             <input type="text" id="pnPA" class="input-text" style="padding: 6px;" placeholder="110x70" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
-            <label>Peso (kg)</label>
+            <label for="pnWeight">Peso (kg)</label>
             <input type="text" id="pnWeight" class="input-text" style="padding: 6px;" placeholder="68.5" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
-            <label>AU (cm)</label>
-            <input type="text" id="pnAU" class="input-text" style="padding: 6px;" placeholder="Ex: 27" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <label for="pnAU">AU (cm)</label>
+            <input type="text" id="pnAU" class="input-text" style="padding: 6px;" placeholder="27" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
-            <label>BCF (bpm)</label>
-            <input type="text" id="pnBCF" class="input-text" style="padding: 6px;" placeholder="Ex: 144" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <label for="pnBCF">BCF (bpm)</label>
+            <input type="text" id="pnBCF" class="input-text" style="padding: 6px;" placeholder="144" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
-            <label>Mov. Fetais (MF)</label>
+            <label for="pnMF">Mov. fetais (MF)</label>
             <select id="pnMF" class="select-box" style="padding: 6px;">
               <option value="Presente">Presente</option>
               <option value="Ausente">Ausente</option>
@@ -394,7 +393,7 @@
             </select>
           </div>
           <div>
-            <label>Edema MMII</label>
+            <label for="pnEdema">Edema MMII</label>
             <select id="pnEdema" class="select-box" style="padding: 6px;">
               <option value="Ausente">Ausente</option>
               <option value="+/4+">+/4+</option>
@@ -406,116 +405,109 @@
         </div>
       </div>
 
-      <!-- PAINEL ESPECÍFICO 3: VISITA DOMICILIAR (DATA OPCIONAL DA VISITA) -->
-      <div id="vdSpecificBox" style="display: none; margin-top: 12px; margin-bottom: 12px; background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 10px; padding: 10px 14px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+      <!-- PAINEL ESPECÍFICO 3: VISITA DOMICILIAR -->
+      <div id="vdSpecificBox" class="vd-box">
+        <div class="vd-box-header">
           <div>
-            <div style="font-weight: 800; font-size: 13px; color: #92400e;">
-              🏠 Data da Visita Domiciliar (Opcional):
+            <div style="font-weight: 600; font-size: 13px; color: var(--text-main);">
+              Data da visita domiciliar (opcional)
             </div>
-            <div style="font-size: 11.5px; color: #b45309;">
-              Se não preenchida (e não dita no áudio), o sistema registrará como <strong>REGISTRO POSTERIOR</strong> sem assumir a data de hoje.
+            <div style="font-size: 12px; color: var(--text-muted);">
+              Se vazia e não informada no relato, registra como <strong>REGISTRO POSTERIOR</strong> sem assumir a data de hoje.
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <label for="audioFileInput" class="btn btn-primary" style="cursor: pointer; padding: 6px 12px; font-size: 12px; font-weight: 700; background: #0284c7; border-color: #0369a1;" title="Enviar arquivo(s) de áudio da VD ou áudio gravado na UBS relatando como foi a VD e o que foi feito">
-              📂 Enviar Áudio(s) da VD / Relato na UBS
+            <label for="audioFileInput" class="btn btn-secondary btn-sm" style="cursor: pointer;" title="Anexar arquivo(s) da visita domiciliar">
+              Enviar arquivo(s) da VD
             </label>
-            <button type="button" class="btn btn-primary" id="btnQuickRecordVdUbsReport" style="padding: 6px 12px; font-size: 12px; font-weight: 700; background: #7c3aed; border-color: #6d28d9;" title="Gravar agora na UBS um áudio relatando como foi a VD e o que foi feito para juntar na evolução">
-              🎙️ Gravar Relato Pós-VD na UBS
+            <button type="button" class="btn btn-primary btn-sm" id="btnQuickRecordVdUbsReport" title="Registrar agora na UBS o resumo pós-VD">
+              Relato pós-VD na UBS
             </button>
-            <input type="date" id="vdVisitDateInput" class="input-text" style="padding: 6px 10px; font-size: 12.5px; width: auto; border-color: #fcd34d; background: #ffffff;" title="Data real em que a Visita Domiciliar foi realizada (opcional)" autocomplete="off" />
-            <button type="button" class="btn btn-secondary" id="btnClearVdDate" style="padding: 5px 8px; font-size: 11.5px;" title="Limpar data da VD">Limpar</button>
+            <input type="date" id="vdVisitDateInput" class="input-text" style="padding: 5px 8px; font-size: 12px; width: auto;" title="Data real em que a visita foi realizada" autocomplete="off" />
+            <button type="button" class="btn btn-secondary btn-sm" id="btnClearVdDate" title="Limpar data da VD">Limpar</button>
           </div>
         </div>
       </div>
 
-      <!-- ANEXO DISCRETO DE LAUDOS PDF + BOTÃO PARA TRANSCREVER NA HORA SEM FINALIZAR GRAVAÇÃO -->
+      <!-- ANEXOS DE EXAMES COMPLEMENTARES -->
       <div id="examDropZone" class="exam-attach-box">
-        <div class="exam-attach-header" style="flex-wrap: wrap; gap: 8px;">
-          <div>
-            <strong>📎 Exames Complementares (PDF / Imagem):</strong>
+        <div class="exam-attach-header">
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            <span style="font-weight: 500;">Exames complementares (PDF / imagem)</span>
             <span class="exam-count-tag" id="examCountBadge">0</span>
           </div>
           <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-            <button type="button" class="btn btn-primary" id="btnTranscribeExamsNow" style="display: none; padding: 5px 11px; font-size: 12px; background: #0284c7;" title="Transcreve os exames anexados imediatamente sem precisar parar a gravação">
-              ⚡ Transcrever Anexo na Hora
+            <button type="button" class="btn btn-primary btn-sm" id="btnTranscribeExamsNow" style="display: none;" title="Extrair exames anexados imediatamente">
+              Transcrever anexo agora
             </button>
-            <label class="btn btn-secondary" style="cursor: pointer; padding: 5px 10px; font-size: 12px;">
-              + Anexar PDF / Foto
+            <label class="btn btn-secondary btn-sm" style="cursor: pointer;">
+              + Anexar PDF / foto
               <input type="file" id="examFilesInput" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg" multiple style="display: none;" />
             </label>
           </div>
         </div>
         <div id="pendingExamFilesList" class="exam-chips-wrap" style="display: none;"></div>
 
-        <!-- CAIXA COM OS EXAMES TRANSCRITOS NA HORA -->
-        <div id="liveExamTranscriptionBox" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #93c5fd;">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 6px;">
-            <strong style="font-size: 12px; color: #0369a1;">🧪 Exames Transcritos:</strong>
+        <!-- CAIXA COM OS EXAMES EXTRAÍDOS NA HORA -->
+        <div id="liveExamTranscriptionBox" class="live-exam-box">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
+            <span style="font-size: 12px; font-weight: 600; color: var(--text-main);">Exames extraídos</span>
             <div style="display: flex; gap: 6px;">
-              <button type="button" class="btn btn-primary" id="btnCopyLiveExams" style="padding: 3px 9px; font-size: 11.5px; background: #059669;">
-                📋 Copiar Exames Agora
+              <button type="button" class="btn btn-primary btn-sm" id="btnCopyLiveExams">
+                Copiar exames
               </button>
-              <button type="button" class="btn btn-secondary" id="btnClearLiveExams" style="padding: 3px 8px; font-size: 11px;" title="Ocultar caixa">
-                ✕
+              <button type="button" class="btn btn-secondary btn-sm" id="btnClearLiveExams" title="Ocultar caixa">
+                <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
               </button>
             </div>
           </div>
-          <div id="liveExamCalculatedSummary" style="display: none; margin-bottom: 8px; padding: 8px 11px; border-radius: 8px; background: #ecfdf5; border: 1.5px solid #6ee7b7; font-size: 12px; color: #065f46; line-height: 1.5;"></div>
-          <textarea id="liveExamTranscriptionEditor" class="textarea-box" rows="3" style="font-family: monospace; font-size: 12px; background: #f0f9ff; border-color: #7dd3fc;" autocomplete="off"></textarea>
+          <div id="liveExamCalculatedSummary" class="live-exam-summary"></div>
+          <textarea id="liveExamTranscriptionEditor" class="textarea-box" rows="3" style="font-family: var(--font-mono); font-size: 12px;" autocomplete="off"></textarea>
         </div>
       </div>
 
-      <!-- EVOLUÇÃO ANTERIOR + ANOTAÇÕES RÁPIDAS (LADO A LADO E MAIS ALTOS) -->
+      <!-- EVOLUÇÃO ANTERIOR + ANOTAÇÕES RÁPIDAS -->
       <div class="dual-notes-grid">
         <div>
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; min-height: 24px;">
-            <label style="font-size: 12.5px; font-weight: 700; color: #1e40af;">
-              🔄 Evolução Anterior:
-            </label>
-            <button type="button" class="btn btn-secondary" id="btnClearPrevEvolution" style="padding: 2px 8px; font-size: 11px;">
-              Limpar
-            </button>
+          <div class="field-header-row">
+            <label class="field-header-label" for="previousConsultationInput">Evolução anterior</label>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnClearPrevEvolution">Limpar</button>
           </div>
-          <textarea id="previousConsultationInput" class="textarea-box" rows="7" placeholder="Cole aqui a última evolução do prontuário..." autocomplete="off"></textarea>
+          <textarea id="previousConsultationInput" class="textarea-box" rows="7" placeholder="Cole aqui a última evolução do prontuário" autocomplete="off"></textarea>
         </div>
 
         <div>
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; min-height: 24px;">
-            <label style="font-size: 12.5px; font-weight: 700; color: var(--text-muted);">
-              ✍️ Anotações Rápidas / Exames:
-            </label>
+          <div class="field-header-row">
+            <label class="field-header-label" for="quickNotesInput">Anotações rápidas e exames</label>
             <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-              <span id="quickNotesExamBadge" style="display: none; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc;"></span>
-              <button type="button" class="btn btn-primary" id="btnFormatNotesExamNow" style="display: none; padding: 3px 9px; font-size: 11px; background: #0284c7;" title="Formatar exames imediatamente">
-                ⚡ Formatar Exame das Notas na Hora
+              <span id="quickNotesExamBadge" class="q-status" style="display: none;"></span>
+              <button type="button" class="btn btn-primary btn-sm" id="btnFormatNotesExamNow" style="display: none;" title="Formatar exames das notas imediatamente">
+                Formatar exame das notas
               </button>
             </div>
           </div>
-          <textarea id="quickNotesInput" class="textarea-box" rows="7" placeholder="Sinais vitais, controle de PA/HGT, anotações ou exames..." autocomplete="off"></textarea>
+          <textarea id="quickNotesInput" class="textarea-box" rows="7" placeholder="Sinais vitais, controle de PA/HGT, anotações ou exames" autocomplete="off"></textarea>
         </div>
       </div>
 
-      <!-- ENCAMINHAMENTO DURANTE O ATENDIMENTO (SEM PRECISAR FINALIZAR A GRAVAÇÃO) -->
-      <div class="referral-section" id="liveReferralSection" style="margin-bottom: 12px;">
-        <div class="referral-header-toggle" id="btnToggleLiveReferralDrawer" title="Clique para preencher ou gerar encaminhamento durante a consulta sem parar o atendimento">
-          <div style="font-weight: 800; font-size: 13.5px; color: #5b21b6; display: flex; align-items: center; gap: 8px;">
-            <span>🏛️ Encaminhamentos — Preencher / Gerar Durante o Atendimento</span>
-            <span class="tab-badge" id="liveSavedReferralsCountBadge" style="background: #ede9fe; color: #5b21b6;">Sem parar gravação</span>
+      <!-- ENCAMINHAMENTO DURANTE O ATENDIMENTO -->
+      <div class="referral-section" id="liveReferralSection" style="margin-top: 0; margin-bottom: 16px;">
+        <div class="referral-header-toggle" id="btnToggleLiveReferralDrawer" title="Abrir encaminhamento durante a consulta">
+          <div class="referral-header-title">
+            <span>Encaminhamentos — Regulação estadual</span>
+            <span class="tab-badge" id="liveSavedReferralsCountBadge">Durante a consulta</span>
           </div>
-          <button type="button" class="btn btn-secondary" id="liveReferralDrawerToggleBtn" style="padding: 4px 10px; font-size: 12px;">
-            ▼ Abrir Encaminhamento
+          <button type="button" class="btn btn-secondary btn-sm" id="liveReferralDrawerToggleBtn">
+            Abrir encaminhamento
           </button>
         </div>
 
-        <div id="liveReferralDrawerBody" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px solid #e9d5ff;">
-          <div style="background: #ffffff; border: 1px solid #d8b4fe; border-radius: 10px; padding: 12px;">
+        <div id="liveReferralDrawerBody" class="referral-drawer-body">
+          <div class="referral-card-inner">
             <div class="referral-grid">
               <div>
-                <label style="font-size: 11.5px; font-weight: 700; color: #4c1d95; display: block; margin-bottom: 3px;">
-                  Especialidade Solicitada (SUS / Regulação):
-                </label>
+                <label class="panel-sub-label" for="liveReferralSpecialtySelect">Especialidade solicitada (SUS / Regulação)</label>
                 <select id="liveReferralSpecialtySelect" class="select-box">
                   <option value="Cardiologia">Cardiologia</option>
                   <option value="Pneumologia">Pneumologia</option>
@@ -542,234 +534,223 @@
                 </select>
               </div>
               <div>
-                <label style="font-size: 11.5px; font-weight: 700; color: #4c1d95; display: block; margin-bottom: 3px;">
-                  Ou digite outra especialidade/exame (opcional):
-                </label>
-                <input type="text" id="liveReferralCustomSpecialty" class="input-text" placeholder="Ex: Cirurgia Plástica / Ecocardiograma..." autocomplete="off" />
+                <label class="panel-sub-label" for="liveReferralCustomSpecialty">Outra especialidade ou exame (opcional)</label>
+                <input type="text" id="liveReferralCustomSpecialty" class="input-text" placeholder="Ex: Cirurgia Plástica, Ecocardiograma" autocomplete="off" />
               </div>
             </div>
 
             <div style="margin-bottom: 8px;">
-              <label style="font-size: 11.5px; font-weight: 800; color: #5b21b6; display: flex; align-items: center; justify-content: space-between; margin-bottom: 3px;">
-                <span>🎯 Motivo do Encaminhamento / Condição Específica (TelessaúdeRS):</span>
-                <span style="font-size: 11px; font-weight: 600; color: #7c3aed;">Preencha durante a consulta</span>
-              </label>
-              <input type="text" id="liveReferralConditionInput" class="input-text" placeholder="Ex: Investigação de Insuficiência Cardíaca / Túnel do Carpo / Miomatose Uterina / Gonartrose..." autocomplete="off" style="font-weight: 600; border-color: #c084fc; background: #faf5ff;" />
+              <label class="panel-sub-label" for="liveReferralConditionInput">Motivo do encaminhamento / condição específica (TelessaúdeRS)</label>
+              <input type="text" id="liveReferralConditionInput" class="input-text" placeholder="Ex: Insuficiência Cardíaca, Túnel do Carpo, Gonartrose" autocomplete="off" />
             </div>
 
             <div style="margin-bottom: 10px;">
-              <label style="font-size: 11.5px; font-weight: 700; color: #4c1d95; display: block; margin-bottom: 3px;">
-                📋 Tratamentos Prévios na APS / Dados Adicionais para a Regulação (opcional):
-              </label>
-              <input type="text" id="liveReferralExtraDataInput" class="input-text" placeholder="Ex: Tratamento otimizado na APS há 6 meses sem controle; exames prévios adicionais..." autocomplete="off" />
+              <label class="panel-sub-label" for="liveReferralExtraDataInput">Tratamentos prévios na APS e dados adicionais (opcional)</label>
+              <input type="text" id="liveReferralExtraDataInput" class="input-text" placeholder="Ex: Tratamento otimizado na APS há 6 meses sem controle" autocomplete="off" />
             </div>
 
             <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
-              <button type="button" class="btn btn-primary" id="btnGenerateLiveReferralNow" style="flex: 1; background: #7c3aed;">
-                ⚡ Gerar Encaminhamento Agora (Sem Parar o Atendimento)
+              <button type="button" class="btn btn-primary" id="btnGenerateLiveReferralNow" style="flex: 1;">
+                Gerar encaminhamento agora
               </button>
-              <button type="button" class="btn btn-primary" id="btnCopyLiveJustificationOnly" style="padding: 6px 12px; font-size: 12px; background: #059669; border-color: #059669;">
-                📋 Copiar Justificativa p/ GERCON
+              <button type="button" class="btn btn-secondary" id="btnCopyLiveJustificationOnly">
+                Copiar justificativa GERCON
               </button>
-              <button type="button" class="btn btn-secondary" id="btnCopyLiveReferralAll" style="padding: 6px 12px; font-size: 12px;">
-                📋 Copiar Tudo
+              <button type="button" class="btn btn-secondary" id="btnCopyLiveReferralAll">
+                Copiar tudo
               </button>
             </div>
 
-            <textarea id="liveReferralResultEditor" class="referral-editor" rows="7" placeholder="Você pode ir digitando/preenchendo o encaminhamento aqui durante a consulta OU clicar em '⚡ Gerar Encaminhamento Agora' acima (usa o áudio gravado até o momento + Evolução Anterior + Anotações Rápidas sem interromper a gravação)..."></textarea>
+            <textarea id="liveReferralResultEditor" class="referral-editor" rows="7" placeholder="Digite aqui durante a consulta ou gere a partir do registro atual"></textarea>
           </div>
         </div>
       </div>
 
-      <div style="display: flex; gap: 10px; justify-content: space-between; flex-wrap: wrap;">
+      <div class="sheet-utility-actions">
         <label id="btnImportExternalAudioLabel" class="btn btn-secondary" style="cursor: pointer; flex: 1;">
-          <span id="btnImportExternalAudioText">📂 Importar Áudio para Transcrição</span>
+          <span id="btnImportExternalAudioText">Importar arquivo externo</span>
           <input type="file" id="audioFileInput" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm" multiple style="display: none;" />
         </label>
         <button type="button" class="btn btn-secondary" id="btnProcessNotesOnly">
-          ⚡ Gerar Só das Anotações / PDF
+          Gerar das anotações / PDF
         </button>
-        <button type="button" class="btn btn-secondary" id="btnClearAllSheetBottom" style="color: #b91c1c; border-color: #fecaca; background: #fff5f5;" title="Limpar todos os campos, exames e anotações quando não for seguir com o atendimento">
-          🧹 Limpar Tudo
+        <button type="button" class="btn btn-danger-quiet" id="btnClearAllSheetBottom" title="Limpar todos os campos, exames e anotações">
+          Limpar folha
         </button>
       </div>
 
-      <!-- CAIXA DE ÁUDIO EXTERNO PREPARADO (PERMITE COLAR EVOLUÇÃO ANTERIOR / NOTAS ANTES DE INICIAR A TRANSCRIÇÃO!) -->
-      <div id="pendingExternalAudioBox" style="display: none; margin-top: 10px; padding: 12px 14px; border-radius: 10px; background: #eff6ff; border: 1.5px solid #60a5fa;">
+      <!-- CAIXA DE ARQUIVO EXTERNO PREPARADO -->
+      <div id="pendingExternalAudioBox" class="pending-external-box">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
           <div>
-            <div style="font-weight: 800; font-size: 13px; color: #1e3a8a;">
-              🎙️ Áudio(s) Externo(s) Pronto(s) para Transcrever:
+            <div style="font-weight: 600; font-size: 13px; color: var(--text-main);">
+              Arquivo(s) pronto(s) para processar
             </div>
-            <div id="pendingExternalAudioList" style="font-size: 12px; color: #1d4ed8; margin-top: 3px; font-weight: 600;"></div>
-            <div style="font-size: 11.5px; color: #475569; margin-top: 2px;">
-              Confira se já colou a <strong>Evolução Anterior</strong>, <strong>Anotações Rápidas</strong> ou <strong>Exames</strong> acima e clique no botão ao lado para iniciar.
+            <div id="pendingExternalAudioList" style="font-size: 12px; color: var(--accent); margin-top: 4px; font-weight: 500;"></div>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
+              Confira a Evolução Anterior, Anotações Rápidas ou Exames antes de iniciar.
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <label for="audioFileInput" class="btn btn-secondary" style="cursor: pointer; padding: 7px 11px; font-size: 12px; font-weight: 700; color: #1d4ed8; border-color: #93c5fd; background: #ffffff;" title="Anexar mais um arquivo de áudio para juntar neste mesmo atendimento">
-              ➕ Adicionar +1 Áudio
+            <label for="audioFileInput" class="btn btn-secondary btn-sm" style="cursor: pointer;" title="Anexar outro arquivo neste mesmo atendimento">
+              + Adicionar arquivo
             </label>
-            <button type="button" class="btn btn-primary" id="btnStartExternalAudioTranscription" style="padding: 8px 14px; font-size: 13px; font-weight: 800; background: #16a34a; border-color: #15803d;">
-              ▶️ Juntar e Transcrever Áudio(s)
+            <button type="button" class="btn btn-primary btn-sm" id="btnStartExternalAudioTranscription">
+              Juntar e processar
             </button>
-            <button type="button" class="btn btn-secondary" id="btnClearExternalAudio" style="padding: 6px 10px; font-size: 12px; color: #b91c1c; border-color: #fecaca; background: #fff5f5;" title="Remover áudio anexado">
-              ✕ Remover
+            <button type="button" class="btn btn-danger-quiet btn-sm" id="btnClearExternalAudio" title="Remover arquivo anexado">
+              Remover
             </button>
           </div>
         </div>
       </div>
 
-      <div id="whatsappDropZone" class="drop-zone" style="margin-top: 8px;">
-        Arraste arquivos de áudio ou PDFs de exames para cá (ou pressione Ctrl+V)
+      <div id="whatsappDropZone" class="drop-zone">
+        Arraste arquivos ou PDFs de exames para esta área, ou pressione Ctrl+V
       </div>
     </div>
   </main>
 
   <!-- ========================================================================
-       PÁGINA 2: MEU HISTÓRICO (AGRUPADO POR DATA + FILTROS COMPLETOS)
+       PÁGINA 2: HISTÓRICO
        ======================================================================== -->
   <main class="page-container" id="pageHistory" style="display: none;">
     <div class="history-header-bar">
-      <h2>Meu Histórico</h2>
+      <h2>Histórico</h2>
       <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-        <button type="button" class="btn btn-primary" id="btnRetryAllPending" style="display: none; padding: 6px 12px; font-size: 12px;">
-          🔄 Enviar Pendentes Agora
+        <button type="button" class="btn btn-primary btn-sm" id="btnRetryAllPending" style="display: none;">
+          Enviar pendentes
         </button>
-        <button type="button" class="btn btn-secondary" id="btnHistoryCloudSync" style="padding: 6px 10px; font-size: 12px; background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe;">
-          ☁️ Evoluir em Outro PC / Casa
+        <button type="button" class="btn btn-secondary btn-sm" id="btnHistoryCloudSync">
+          Sincronizar outro PC
         </button>
-        <span style="font-size: 12px; color: var(--text-muted);" id="diskUsageBadge">💽 0.0 MB</span>
-        <button type="button" class="btn btn-secondary" id="btnSelectDiskFolder" style="padding: 6px 10px; font-size: 12px;">
-          📁 Pasta Backup
+        <span class="tabular" style="font-size: 12px; color: var(--text-muted);" id="diskUsageBadge">0.0 MB</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnSelectDiskFolder">
+          Pasta backup
         </button>
-        <button type="button" class="btn btn-secondary" id="btnClearOldAudios" style="padding: 6px 10px; font-size: 12px; color: var(--danger);">
-          🧹 Limpar Histórico
+        <button type="button" class="btn btn-danger-quiet btn-sm" id="btnClearOldAudios">
+          Limpar histórico
         </button>
       </div>
     </div>
 
-    <!-- BARRA DE FILTROS COMPLETA (NOME, TIPO DE ATENDIMENTO, DATA E STATUS PEC) -->
     <div class="history-filters-grid">
       <div>
-        <label class="filter-label">Buscar Paciente</label>
-        <input type="search" id="historySearchInput" class="input-text" style="padding: 8px 10px;" placeholder="🔍 Nome do paciente..." autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+        <label class="filter-label" for="historySearchInput">Buscar paciente</label>
+        <input type="search" id="historySearchInput" class="input-text" placeholder="Nome ou identificação" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
       </div>
 
       <div>
-        <label class="filter-label">Tipo de Atendimento</label>
-        <select id="historyTemplateFilter" class="select-box" style="padding: 8px 10px;">
-          <option value="all">Todos os Modelos (9)</option>
-          <option value="geral">🩺 Consulta Geral (SOAP)</option>
-          <option value="prenatal">🤰 Consulta de Pré-Natal</option>
-          <option value="puericultura">👶 Puericultura (c/ Z-Score)</option>
-          <option value="visita_domiciliar">🏠 Visita Domiciliar (VD)</option>
-          <option value="interconsulta">🤝 Interconsulta Enfermagem</option>
-          <option value="telessaude">📞 Discussão Telessaúde</option>
-          <option value="lgbt_primeira">🏳️‍⚧️ LGBTQIAP+ (1ª Consulta)</option>
-          <option value="lgbt_seguimento">🏳️‍🌈 LGBTQIAP+ (Seguimento)</option>
-          <option value="ditado_tecnico">🎙️ Ditado Livre (Termos Técnicos)</option>
+        <label class="filter-label" for="historyTemplateFilter">Tipo de atendimento</label>
+        <select id="historyTemplateFilter" class="select-box">
+          <option value="all">Todos os modelos (9)</option>
+          <option value="geral">Consulta Geral (SOAP)</option>
+          <option value="prenatal">Consulta de Pré-Natal</option>
+          <option value="puericultura">Puericultura (c/ Z-Score)</option>
+          <option value="visita_domiciliar">Visita Domiciliar (VD)</option>
+          <option value="interconsulta">Interconsulta Enfermagem</option>
+          <option value="telessaude">Discussão Telessaúde</option>
+          <option value="lgbt_primeira">LGBTQIAP+ (1ª Consulta)</option>
+          <option value="lgbt_seguimento">LGBTQIAP+ (Seguimento)</option>
+          <option value="ditado_tecnico">Ditado Livre (Termos Técnicos)</option>
         </select>
       </div>
 
       <div>
-        <label class="filter-label">Filtrar por Data</label>
-        <input type="date" id="historyDateFilter" class="input-text" style="padding: 7px 10px;" />
+        <label class="filter-label" for="historyDateFilter">Data</label>
+        <input type="date" id="historyDateFilter" class="input-text" />
       </div>
 
       <div>
-        <label class="filter-label">Status no PEC</label>
-        <select id="historyFilterSelect" class="select-box" style="padding: 8px 10px;">
+        <label class="filter-label" for="historyFilterSelect">Status no PEC</label>
+        <select id="historyFilterSelect" class="select-box">
           <option value="all">Todos (30 dias)</option>
-          <option value="pending_pec">📌 Falta Evoluir</option>
-          <option value="done_pec">☑️ Já Evoluídos</option>
+          <option value="pending_pec">Falta evoluir</option>
+          <option value="done_pec">Já evoluídos</option>
         </select>
       </div>
 
       <div>
-        <button type="button" class="btn btn-secondary" id="btnResetHistoryFilters" style="padding: 9px 12px;" title="Limpar filtros">
+        <button type="button" class="btn btn-secondary" id="btnResetHistoryFilters" title="Limpar filtros">
           Limpar
         </button>
       </div>
     </div>
 
-    <!-- LISTA AGRUPADA POR DATA (EX: 28 DE OUTUBRO DE 2026) -->
     <div id="consultationQueueList"></div>
   </main>
 
   <!-- ========================================================================
-       MODAL / JANELA DE DETALHE DO PACIENTE (COM BOTÃO "✕ FECHAR" NO TOPO!)
-       Não sai da lista do Histórico e não perde seus filtros!
+       MODAL: DETALHE DO ATENDIMENTO
        ======================================================================== -->
   <div class="patient-modal-backdrop" id="patientDetailModal">
     <div class="patient-modal-sheet">
       <div class="sheet-top-bar">
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-          <h2 id="viewPatientTitle" style="font-size: 20px; font-weight: 800; text-transform: uppercase;">PACIENTE</h2>
-          <span class="h-tpl-tag" id="viewTemplateBadge" style="font-size: 12px; padding: 4px 10px;">Modelo</span>
-          <span id="viewTranscriptionSourceBadge" style="display: none; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 99px; background: #ecfeff; color: #0e7490; border: 1px solid #67e8f9;"></span>
-          <span id="viewDateLabel" style="font-size: 12.5px; color: var(--text-muted); font-weight: 600;"></span>
+        <div class="sheet-title-wrap">
+          <h2 id="viewPatientTitle">Paciente</h2>
+          <span class="h-tpl-tag" id="viewTemplateBadge">Modelo</span>
+          <span id="viewTranscriptionSourceBadge" class="q-status" style="display: none;"></span>
+          <span id="viewDateLabel" class="tabular" style="font-size: 12px; color: var(--text-muted);"></span>
         </div>
 
-        <button type="button" class="btn-close-x" id="btnClosePatientModal" title="Fechar e voltar para a lista (Atalho: Tecla ESC)" aria-label="Fechar atendimento">
-          ✕
+        <button type="button" class="btn-close-x" id="btnClosePatientModal" title="Fechar e voltar para a lista (ESC)" aria-label="Fechar atendimento">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
 
       <div class="sheet-actions-bar">
-        <button type="button" class="btn btn-primary" id="btnContinueRecordingPatient" title="Abrir novamente a folha deste mesmo paciente para gravar uma continuação e juntar na mesma evolução">
-          ➕ Continuar Atendimento
+        <button type="button" class="btn btn-primary btn-sm" id="btnContinueRecordingPatient" title="Abrir novamente a folha deste paciente para continuar atendimento">
+          Continuar atendimento
         </button>
-        <label id="btnUploadPostVdAudioLabel" class="btn btn-secondary" style="cursor: pointer; font-weight: 700; color: #0284c7; border-color: #7dd3fc;" title="Enviar arquivo de áudio adicional para juntar nesta evolução">
-          <span id="btnUploadPostVdAudioText">📂 + Enviar Áudio Extra</span>
+        <label id="btnUploadPostVdAudioLabel" class="btn btn-secondary btn-sm" style="cursor: pointer;" title="Anexar arquivo adicional para juntar nesta evolução">
+          <span id="btnUploadPostVdAudioText">+ Enviar arquivo extra</span>
           <input type="file" id="continuationAudioFileInput" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm" multiple style="display: none;" />
         </label>
-        <button type="button" class="btn btn-secondary" id="btnToggleEvolvedPEC">
-          📌 Marcar como Evoluído no PEC
+        <button type="button" class="btn btn-secondary btn-sm" id="btnToggleEvolvedPEC">
+          Marcar evoluído no PEC
         </button>
         <audio id="savedAudioPlayer" controls style="display: none;"></audio>
-        <button type="button" class="btn btn-secondary" id="btnDownloadAudio" style="display: none;">
-          ⬇️ Arquivo
+        <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadAudio" style="display: none;">
+          Arquivo
         </button>
-        <button type="button" class="btn btn-secondary" id="btnReprocessConsultation" title="Reprocessar">
-          🔄 Atualizar
+        <button type="button" class="btn btn-secondary btn-sm" id="btnReprocessConsultation" title="Reprocessar">
+          Atualizar
         </button>
-        <button type="button" class="btn btn-secondary" id="btnRetranscribeWithGemini" style="display: none; font-weight: 700; color: #1d4ed8; border-color: #93c5fd; background: #eff6ff;" title="Não gostou da transcrição local? Clique para enviar o áudio gravado direto para o Gemini na nuvem e refazer do zero">
-          ☁️ Re-transcrever no Gemini
+        <button type="button" class="btn btn-secondary btn-sm" id="btnRetranscribeWithGemini" style="display: none;" title="Reprocessar diretamente na nuvem (Gemini)">
+          Reprocessar na nuvem
         </button>
-        <button type="button" class="btn btn-secondary" id="btnRestorePrevVersion" style="display: none;" title="Voltar para a versão da evolução que existia antes da última atualização/continuação">
-          ↩️ Versão anterior
+        <button type="button" class="btn btn-secondary btn-sm" id="btnRestorePrevVersion" style="display: none;" title="Restaurar versão anterior da evolução">
+          Versão anterior
         </button>
-        <button type="button" class="btn btn-secondary" id="btnDeleteConsultation" style="color: var(--danger);">
-          🗑️ Excluir
+        <button type="button" class="btn btn-danger-quiet btn-sm" id="btnDeleteConsultation">
+          Excluir
         </button>
-        <button type="button" class="btn btn-secondary" id="btnReportBugFromConsultation" title="Reportar um problema ocorrido neste atendimento (diagnóstico técnico anônimo)">
-          🐞 Bug
+        <button type="button" class="btn btn-subtle btn-sm" id="btnReportBugFromConsultation" title="Reportar problema ocorrido neste atendimento (anônimo)">
+          Bug
         </button>
       </div>
 
-      <!-- BARRA DE ALTERAÇÃO DE MODELO E REPROCESSAMENTO IMEDIATO -->
-      <div id="modalTemplateControlBar" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; flex-wrap: wrap;">
+      <!-- BARRA DE ALTERAÇÃO DE MODELO -->
+      <div id="modalTemplateControlBar" class="modal-template-bar">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-          <label for="modalChangeConsultationTemplate" style="font-size: 12.5px; font-weight: 800; color: #1e293b; display: flex; align-items: center; gap: 5px;">
-            <span>📋 Formato Deste Atendimento:</span>
+          <label for="modalChangeConsultationTemplate" style="font-size: 12.5px; font-weight: 500; color: var(--text-secondary);">
+            Formato deste atendimento
           </label>
-          <select id="modalChangeConsultationTemplate" class="select-box" style="padding: 6px 12px; font-size: 13px; font-weight: 700; border-color: #6366f1; background: #ffffff; color: #1e293b; border-radius: 8px;">
-            <option value="geral">🩺 Consulta Geral (SOAP)</option>
-            <option value="prenatal">🤰 Consulta de Pré-Natal</option>
-            <option value="puericultura">👶 Puericultura (c/ Z-Score)</option>
-            <option value="visita_domiciliar">🏠 Visita Domiciliar (VD)</option>
-            <option value="interconsulta">🤝 Interconsulta Enfermagem</option>
-            <option value="telessaude">📞 Discussão Telessaúde</option>
-            <option value="lgbt_primeira">🏳️‍⚧️ LGBTQIAP+ (1ª Consulta)</option>
-            <option value="lgbt_seguimento">🏳️‍🌈 LGBTQIAP+ (Seguimento)</option>
-            <option value="ditado_tecnico">🎙️ Ditado Livre (Termos Técnicos)</option>
+          <select id="modalChangeConsultationTemplate" class="select-box" style="width: auto; padding: 6px 10px; font-size: 12.5px; font-weight: 500;">
+            <option value="geral">Consulta Geral (SOAP)</option>
+            <option value="prenatal">Consulta de Pré-Natal</option>
+            <option value="puericultura">Puericultura (c/ Z-Score)</option>
+            <option value="visita_domiciliar">Visita Domiciliar (VD)</option>
+            <option value="interconsulta">Interconsulta Enfermagem</option>
+            <option value="telessaude">Discussão Telessaúde</option>
+            <option value="lgbt_primeira">LGBTQIAP+ (1ª Consulta)</option>
+            <option value="lgbt_seguimento">LGBTQIAP+ (Seguimento)</option>
+            <option value="ditado_tecnico">Ditado Livre (Termos Técnicos)</option>
           </select>
 
-          <!-- Seletor de Subtipo do SOAP (Demanda Espontânea / Agendada / Retorno) -->
           <div id="modalSoapSubtypeWrapper" style="display: inline-flex; align-items: center; gap: 6px;">
-            <label for="modalChangeSoapSubtype" style="font-size: 12px; font-weight: 700; color: #475569;">Modalidade:</label>
-            <select id="modalChangeSoapSubtype" class="select-box" style="padding: 6px 10px; font-size: 12.5px; font-weight: 700; border-color: #cbd5e1; background: #ffffff; color: #1e293b; border-radius: 8px;">
+            <label for="modalChangeSoapSubtype" style="font-size: 12px; color: var(--text-muted);">Modalidade</label>
+            <select id="modalChangeSoapSubtype" class="select-box" style="width: auto; padding: 6px 10px; font-size: 12.5px;">
               <option value="## DEMANDA ESPONTÂNEA ##">## DEMANDA ESPONTÂNEA ##</option>
               <option value="## CONSULTA AGENDADA - 0800 ##">## CONSULTA AGENDADA - 0800 ##</option>
               <option value="## RETORNO MÉDICO ##">## RETORNO MÉDICO ##</option>
@@ -777,131 +758,113 @@
             </select>
           </div>
 
-          <!-- Seletor de Formato da Interconsulta (Completa vs Resumida) -->
           <div id="modalInterconsultaSubtypeWrapper" style="display: none; align-items: center; gap: 6px;">
-            <label for="modalChangeInterconsultaSubtype" style="font-size: 12px; font-weight: 700; color: #166534;">Formato:</label>
-            <select id="modalChangeInterconsultaSubtype" class="select-box" style="padding: 6px 10px; font-size: 12.5px; font-weight: 700; border-color: #86efac; background: #f0fdf4; color: #14532d; border-radius: 8px;">
-              <option value="completa">📋 Versão Completa (SOAP com MUC)</option>
-              <option value="resumida">⚡ Versão Resumida (Texto corrido)</option>
+            <label for="modalChangeInterconsultaSubtype" style="font-size: 12px; color: var(--text-muted);">Formato</label>
+            <select id="modalChangeInterconsultaSubtype" class="select-box" style="width: auto; padding: 6px 10px; font-size: 12.5px;">
+              <option value="completa">Versão completa (SOAP com MUC)</option>
+              <option value="resumida">Versão resumida (texto corrido)</option>
             </select>
           </div>
         </div>
 
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <button type="button" class="btn btn-primary" id="btnReprocessWithNewTemplate" style="padding: 7px 16px; font-size: 13px; font-weight: 700; background: #4f46e5;" title="Reorganizar este atendimento no modelo selecionado acima">
-            🔄 Reprocessar no Formato Escolhido
-          </button>
-        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btnReprocessWithNewTemplate" title="Reorganizar no formato selecionado">
+          Reprocessar formato
+        </button>
       </div>
 
-      <!-- Banner de Erro / Reprocessamento -->
+      <!-- BANNER DE ERRO -->
       <div class="error-banner" id="viewErrorBanner">
         <span id="viewErrorText"></span>
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('btnReprocessConsultation').click()">
-          🔄 Processar Agora
+        <button type="button" class="btn btn-primary btn-sm" onclick="document.getElementById('btnReprocessConsultation').click()">
+          Processar agora
         </button>
       </div>
 
-      <!-- Alertas de Auditoria -->
+      <!-- ALERTAS DE AUDITORIA -->
       <div class="audit-box" id="auditAlertsBox"></div>
 
-      <!-- Painel Visual de Progresso de Transcrição e Estruturação (0% a 100%) -->
-      <div id="modalLiveProgressBox" style="display: none; background: #eef2ff; border: 1.5px solid #c7d2fe; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px;">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; flex-wrap: wrap;">
-          <div style="display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 13.5px; color: #312e81;">
-            <span class="spinner-ring" style="width: 14px; height: 14px;"></span>
-            <span id="modalProgressStageText">Transcrevendo e organizando evolução clínica...</span>
+      <!-- PROGRESSO NO MODAL -->
+      <div id="modalLiveProgressBox" class="modal-live-progress-box">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 13px; color: var(--text-main);">
+            <span class="spinner-ring"></span>
+            <span id="modalProgressStageText">Organizando evolução clínica...</span>
           </div>
           <div style="display: flex; align-items: center; gap: 8px;">
-            <span id="modalProgressPercentText" style="background: #4f46e5; color: #ffffff; font-weight: 800; font-size: 13px; padding: 2px 10px; border-radius: 99px;">0%</span>
-            <button type="button" id="btnCancelModalProcessing" style="padding: 3px 10px; border-radius: 7px; border: 1px solid #dc2626; background: #fee2e2; color: #991b1b; font-weight: 800; font-size: 12px; cursor: pointer;" title="Cancelar transcrição ou retranscrição atual (mantém evolução anterior se existir)">✖ Cancelar</button>
+            <span id="modalProgressPercentText" class="live-proc-pct">0%</span>
+            <button type="button" id="btnCancelModalProcessing" class="btn btn-sm btn-danger-quiet" title="Cancelar processamento atual">Cancelar</button>
           </div>
         </div>
-        <div style="width: 100%; height: 8px; background: #dbeafe; border-radius: 99px; overflow: hidden;">
-          <div id="modalProgressBarFill" style="width: 0%; height: 100%; background: linear-gradient(90deg, #4f46e5, #0d9488); border-radius: 99px; transition: width 0.35s ease;"></div>
+        <div class="live-proc-bar-wrap" style="max-width: none;">
+          <div id="modalProgressBarFill" class="live-proc-bar-fill"></div>
         </div>
-        <div id="modalProgressStepsRow" style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 11.5px; font-weight: 700; color: #4338ca;"></div>
+        <div id="modalProgressStepsRow" class="live-proc-steps" style="justify-content: flex-start; margin-top: 8px;"></div>
       </div>
 
-      <!-- Barra de Botões de Cópia Rápida para o PEC / e-SUS -->
+      <!-- BARRA DE CÓPIA RÁPIDA PARA O PEC -->
       <div class="copy-toolbar">
-        <button type="button" class="btn btn-primary" id="btnCopyFullEvolution">
-          📋 Copiar Evolução Completa
+        <button type="button" class="btn btn-primary btn-sm" id="btnCopyFullEvolution">
+          <svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          <span>Copiar evolução completa</span>
         </button>
-        <button type="button" class="btn btn-secondary btn-copy-section" data-sec="subjetivo">
-          Copiar Subjetivo
-        </button>
-        <button type="button" class="btn btn-secondary btn-copy-section" data-sec="objetivo">
-          Copiar Objetivo
-        </button>
-        <button type="button" class="btn btn-secondary btn-copy-section" data-sec="exames">
-          Copiar Exames
-        </button>
-        <button type="button" class="btn btn-secondary btn-copy-section" data-sec="avaliacao">
-          Copiar Avaliação
-        </button>
-        <button type="button" class="btn btn-secondary btn-copy-section" data-sec="conduta">
-          Copiar Conduta
-        </button>
-        <button type="button" class="btn btn-secondary btn-copy-section" data-sec="plano">
-          Copiar Plano
-        </button>
-        <button type="button" class="btn btn-primary" id="btnConvertVdPendenciesToConduct" style="display: none; background: #0d9488; border-color: #0f766e; font-weight: 800;" title="Transforma todas as pendências pós-visita em ações realizadas na CONDUTA (1ª pessoa) e remove o bloco de pendências">
-          ✅ Converter Pendências da VD em Conduta
+        <button type="button" class="btn btn-secondary btn-sm btn-copy-section" data-sec="subjetivo">Subjetivo</button>
+        <button type="button" class="btn btn-secondary btn-sm btn-copy-section" data-sec="objetivo">Objetivo</button>
+        <button type="button" class="btn btn-secondary btn-sm btn-copy-section" data-sec="exames">Exames</button>
+        <button type="button" class="btn btn-secondary btn-sm btn-copy-section" data-sec="avaliacao">Avaliação</button>
+        <button type="button" class="btn btn-secondary btn-sm btn-copy-section" data-sec="conduta">Conduta</button>
+        <button type="button" class="btn btn-secondary btn-sm btn-copy-section" data-sec="plano">Plano</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnConvertVdPendenciesToConduct" style="display: none;" title="Converte pendências pós-visita em ações na CONDUTA">
+          Converter pendências da VD
         </button>
       </div>
 
-      <!-- Editor da Evolução (Direto no formato da sua máscara, sem "Resumo por IA" inútil e sem CID/CIAP misturado no texto!) -->
-      <textarea id="mainEvolutionEditor" class="evolution-editor" placeholder="A evolução estruturada aparecerá aqui..."></textarea>
+      <!-- EDITOR DA EVOLUÇÃO -->
+      <textarea id="mainEvolutionEditor" class="evolution-editor" placeholder="A evolução estruturada aparecerá aqui"></textarea>
 
-      <!-- Painel Separado de Códigos CIAP-2 e CID-10 -->
-      <div id="cidCiapOutsideBox" style="display: none; margin-top: 10px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 10px 12px;">
-        <div style="font-size: 12px; font-weight: 800; color: #166534; margin-bottom: 6px;">
-          🏷️ Códigos CIAP-2 / CID-10:
+      <!-- CÓDIGOS CIAP-2 / CID-10 -->
+      <div id="cidCiapOutsideBox" class="cid-outside-box">
+        <div style="font-size: 12px; font-weight: 600; color: var(--text-main); margin-bottom: 6px;">
+          Códigos CIAP-2 / CID-10
         </div>
         <div id="cidCiapChipsList" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
       </div>
 
-      <!-- Transcrição Literal do Áudio (Oculta em gaveta discreta se quiser conferir) -->
-      <details id="rawTranscriptBox" style="margin-top: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px 12px; font-size: 12px; color: #475569;">
-        <summary style="cursor: pointer; font-weight: 700;">🔎 Conferir Transcrição Literal do Áudio</summary>
-        <div id="rawTranscriptText" style="margin-top: 6px; white-space: pre-wrap;"></div>
+      <!-- REGISTRO BRUTO EM GAVETA DISCRETA -->
+      <details id="rawTranscriptBox" class="transcript-details">
+        <summary>Conferir registro literal completo</summary>
+        <div id="rawTranscriptText" style="margin-top: 8px; white-space: pre-wrap;"></div>
       </details>
 
-      <!-- GERADOR DE ENCAMINHAMENTO MINIMIZÁVEL + MÚLTIPLAS ESPECIALIDADES SALVAS -->
+      <!-- ENCAMINHAMENTOS -->
       <div class="referral-section">
-        <div class="referral-header-toggle" id="btnToggleReferralDrawer" title="Clique para abrir ou minimizar a área de encaminhamentos">
-          <div style="font-weight: 800; font-size: 14px; color: #5b21b6; display: flex; align-items: center; gap: 8px;">
-            <span>🏛️ Encaminhamentos — Regulação Estadual</span>
-            <span class="tab-badge" id="savedReferralsCountBadge" style="background: #ede9fe; color: #5b21b6;">0 salvos</span>
+        <div class="referral-header-toggle" id="btnToggleReferralDrawer" title="Abrir ou minimizar encaminhamentos">
+          <div class="referral-header-title">
+            <span>Encaminhamentos — Regulação estadual</span>
+            <span class="tab-badge" id="savedReferralsCountBadge">0 salvos</span>
           </div>
-          <button type="button" class="btn btn-secondary" id="referralDrawerToggleBtn" style="padding: 4px 10px; font-size: 12px;">
-            ▼ Abrir Encaminhamentos
+          <button type="button" class="btn btn-secondary btn-sm" id="referralDrawerToggleBtn">
+            Abrir encaminhamentos
           </button>
         </div>
 
-        <div id="referralDrawerBody" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid #e9d5ff;">
-          <!-- LISTA DE ENCAMINHAMENTOS JÁ GERADOS PARA ESTE PACIENTE (1. Cardio, 2. Pneumo...) -->
-          <div id="savedReferralsListContainer" style="margin-bottom: 14px; display: none;">
-            <div style="font-size: 12px; font-weight: 700; color: #4c1d95; margin-bottom: 6px;">
-              📑 Especialidades Geradas para este Paciente (clique para abrir, copiar ou fechar):
+        <div id="referralDrawerBody" class="referral-drawer-body">
+          <div id="savedReferralsListContainer" style="margin-bottom: 12px; display: none;">
+            <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;">
+              Especialidades geradas para este paciente
             </div>
             <div id="savedReferralsList" style="display: flex; flex-direction: column; gap: 8px;"></div>
           </div>
 
-          <!-- FORMULÁRIO PARA GERAR NOVO ENCAMINHAMENTO -->
-          <div style="background: #ffffff; border: 1px solid #d8b4fe; border-radius: 10px; padding: 12px;">
-            <div style="font-size: 12px; font-weight: 800; color: #5b21b6; margin-bottom: 4px;">
-              ➕ Adicionar Novo Encaminhamento para Especialidade:
+          <div class="referral-card-inner">
+            <div style="font-size: 13px; font-weight: 600; color: var(--text-main); margin-bottom: 4px;">
+              Adicionar encaminhamento
             </div>
-            <div style="font-size: 11.5px; color: #6b21a8; font-weight: 700; margin-bottom: 10px; display: flex; align-items: center; gap: 5px;">
-              📖 Integrado aos Protocolos do TelessaúdeRS (RegulaSUS): enquadramento de condição clínica e identificação automática de pendências
+            <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
+              Integrado aos protocolos do TelessaúdeRS (RegulaSUS) para enquadramento clínico e pendências.
             </div>
             <div class="referral-grid">
               <div>
-                <label style="font-size: 11.5px; font-weight: 700; color: #4c1d95; display: block; margin-bottom: 3px;">
-                  Especialidade Solicitada (SUS / Regulação):
-                </label>
+                <label class="panel-sub-label" for="referralSpecialtySelect">Especialidade solicitada (SUS / Regulação)</label>
                 <select id="referralSpecialtySelect" class="select-box">
                   <option value="Cardiologia">Cardiologia</option>
                   <option value="Pneumologia">Pneumologia</option>
@@ -929,53 +892,45 @@
               </div>
 
               <div>
-                <label style="font-size: 11.5px; font-weight: 700; color: #4c1d95; display: block; margin-bottom: 3px;">
-                  Ou digite outra especialidade/exame (opcional):
-                </label>
-                <input type="text" id="referralCustomSpecialty" class="input-text" placeholder="Ex: Cirurgia Plástica / Ecocardiograma..." autocomplete="off" />
+                <label class="panel-sub-label" for="referralCustomSpecialty">Outra especialidade ou exame (opcional)</label>
+                <input type="text" id="referralCustomSpecialty" class="input-text" placeholder="Ex: Cirurgia Plástica, Ecocardiograma" autocomplete="off" />
               </div>
             </div>
 
             <div style="margin-bottom: 8px;">
-              <label style="font-size: 11.5px; font-weight: 800; color: #5b21b6; display: flex; align-items: center; justify-content: space-between; margin-bottom: 3px;">
-                <span>🎯 Motivo do Encaminhamento / Condição Específica (busca direta no TelessaúdeRS):</span>
-                <span style="font-size: 11px; font-weight: 600; color: #7c3aed;">⚡ Localiza o protocolo na hora</span>
-              </label>
-              <input type="text" id="referralConditionInput" class="input-text" placeholder="Ex: Investigação de Insuficiência Cardíaca / Túnel do Carpo / Miomatose Uterina / Gonartrose..." autocomplete="off" style="font-weight: 600; border-color: #c084fc; background: #faf5ff;" />
+              <label class="panel-sub-label" for="referralConditionInput">Motivo do encaminhamento / condição específica (TelessaúdeRS)</label>
+              <input type="text" id="referralConditionInput" class="input-text" placeholder="Ex: Insuficiência Cardíaca, Túnel do Carpo, Gonartrose" autocomplete="off" />
             </div>
 
-            <div style="margin-bottom: 10px;">
-              <label style="font-size: 11.5px; font-weight: 700; color: #4c1d95; display: block; margin-bottom: 3px;">
-                📋 Tratamentos Prévios na APS / Dados Adicionais (opcional):
-              </label>
-              <input type="text" id="referralExtraDataInput" class="input-text" placeholder="Ex: Tratamento otimizado na APS há 6 meses sem controle; exames prévios adicionais..." autocomplete="off" />
+            <div style="margin-bottom: 12px;">
+              <label class="panel-sub-label" for="referralExtraDataInput">Tratamentos prévios na APS e dados adicionais (opcional)</label>
+              <input type="text" id="referralExtraDataInput" class="input-text" placeholder="Ex: Tratamento otimizado na APS há 6 meses sem controle" autocomplete="off" />
             </div>
 
-            <button type="button" class="btn btn-primary" id="btnGenerateReferral" style="width: 100%; background: #7c3aed;">
-              🏛️ Gerar Encaminhamento conforme Protocolo TelessaúdeRS (Regulação Estadual)
+            <button type="button" class="btn btn-primary" id="btnGenerateReferral" style="width: 100%;">
+              Gerar encaminhamento (TelessaúdeRS)
             </button>
           </div>
 
-          <!-- VISUALIZADOR DO ENCAMINHAMENTO SELECIONADO (COM BOTÃO DE FECHAR) -->
-          <div id="referralOutputContainer" style="display: none; margin-top: 12px; background: #fff; border: 1.5px solid #a855f7; border-radius: 10px; padding: 12px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px;">
-              <strong style="font-size: 13px; color: #4c1d95;" id="activeReferralTitleLabel">Encaminhamento Selecionado:</strong>
+          <div id="referralOutputContainer" class="referral-card-inner" style="display: none; margin-top: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+              <strong style="font-size: 13px; color: var(--text-main);" id="activeReferralTitleLabel">Encaminhamento selecionado</strong>
               <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                <button type="button" class="btn btn-primary" id="btnCopyJustificationOnly" style="padding: 6px 12px; font-size: 12px; background: #059669; border-color: #059669;">
-                  📋 Copiar Justificativa p/ GERCON
+                <button type="button" class="btn btn-primary btn-sm" id="btnCopyJustificationOnly">
+                  Copiar justificativa GERCON
                 </button>
-                <button type="button" class="btn btn-secondary" id="btnCopyReferral" style="padding: 6px 12px; font-size: 12px;">
-                  📋 Copiar Tudo
+                <button type="button" class="btn btn-secondary btn-sm" id="btnCopyReferral">
+                  Copiar tudo
                 </button>
-                <button type="button" class="btn btn-secondary" id="btnCloseActiveReferralView" style="padding: 6px 10px; font-size: 12px;">
-                  ✕ Fechar
+                <button type="button" class="btn btn-secondary btn-sm" id="btnCloseActiveReferralView">
+                  Fechar
                 </button>
               </div>
             </div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; padding: 6px 8px; background: #faf5ff; border: 1px solid #e9d5ff; border-radius: 8px;">
-              <input type="text" id="referralImproveInstruction" class="input-text" placeholder="O que melhorar? (opcional: ex. detalhar exame físico, tempo de tratamento, exames...)" style="flex: 1; min-width: 220px; padding: 6px 10px; font-size: 12px;" />
-              <button type="button" class="btn btn-primary" id="btnImproveReferral" style="padding: 6px 12px; font-size: 12px; background: #7c3aed; border-color: #7c3aed; white-space: nowrap;">
-                ✨ Melhorar Encaminhamento
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px;">
+              <input type="text" id="referralImproveInstruction" class="input-text" placeholder="Ajuste opcional (ex: detalhar exame físico ou tempo de tratamento)" style="flex: 1; min-width: 220px;" />
+              <button type="button" class="btn btn-secondary btn-sm" id="btnImproveReferral" style="white-space: nowrap;">
+                Refinar texto
               </button>
             </div>
             <textarea id="referralResultEditor" class="referral-editor"></textarea>
@@ -985,68 +940,63 @@
     </div>
   </div>
 
-  <!-- MODAL: EVOLUIR DE CASA / SINCRONIZAR COM OUTRO COMPUTADOR -->
+  <!-- MODAL: SINCRONIZAR ENTRE COMPUTADORES -->
   <div class="modal-backdrop" id="cloudSyncModal">
-    <div class="modal-card" style="max-width: 620px;">
+    <div class="modal-card">
       <div class="modal-header">
-        <h3 style="font-size: 16px;">🏠 Evoluir de Casa / Sincronizar entre Computadores</h3>
-        <button type="button" class="btn btn-secondary" id="btnCloseCloudSyncModal">✕</button>
+        <h3>Sincronizar entre computadores</h3>
+        <button type="button" class="btn-close-x" id="btnCloseCloudSyncModal" aria-label="Fechar">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
 
-      <!-- OPÇÃO 1: NUVEM COM PIN FIXO PESSOAL (ZERO-CONFIGURAÇÃO) -->
-      <div class="step-box" style="background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a; margin-bottom: 14px;">
+      <div class="step-box">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-          <strong style="font-size: 13.5px;">☁️ Opção 1 — Nuvem por PIN Fixo Pessoal (Zero-Configuração):</strong>
-          <span style="font-size: 11px; background: #dbeafe; color: #1e40af; padding: 2px 8px; border-radius: 12px; font-weight: 700;">Recomendada</span>
+          <strong>Opção 1 — Nuvem criptografada com PIN pessoal</strong>
+          <span class="q-status st-done">Recomendada</span>
         </div>
-        <p style="margin-top: 6px; font-size: 12.5px; line-height: 1.45;">
-          Defina seu PIN ou senha pessoal abaixo (uma única vez). No posto, clique em <strong>"Salvar no Posto"</strong>. Em casa, clique em <strong>"Puxar em Casa"</strong> com o mesmo PIN e todos os atendimentos carregarão instantaneamente!
+        <p style="margin-top: 6px; font-size: 12.5px; color: var(--text-secondary); line-height: 1.45;">
+          Defina um PIN pessoal uma única vez. Na UBS, salve o plantão na nuvem; em casa, puxe com o mesmo PIN.
         </p>
 
-        <!-- CAMPO DO PIN FIXO -->
-        <div style="margin-top: 10px; background: #ffffff; padding: 10px 12px; border-radius: 6px; border: 1px solid #bfdbfe;">
-          <label style="font-size: 12px; font-weight: 700; color: #1e40af; display: block; margin-bottom: 5px;">
-            🔑 Seu PIN Fixo Pessoal (Escolha uma senha para usar sempre no Posto e em Casa):
-          </label>
+        <div style="margin-top: 10px; background: var(--bg-card); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);">
+          <label class="panel-sub-label" for="syncFixedPinInput">PIN fixo pessoal (AES-256)</label>
           <div style="display: flex; gap: 8px;">
-            <input type="text" id="syncFixedPinInput" class="input-text" placeholder="Digite seu PIN ou senha pessoal..." style="font-size: 14px; font-weight: 700; letter-spacing: 1px; padding: 8px 10px; flex: 1; border: 1.5px solid #93c5fd;" autocomplete="off" />
-            <button type="button" class="btn btn-secondary" id="btnSaveSyncFixedPin" style="padding: 8px 12px; font-size: 12px; white-space: nowrap; font-weight: 700;">
-              💾 Salvar PIN
-            </button>
+            <input type="text" id="syncFixedPinInput" class="input-text" placeholder="Digite seu PIN ou senha pessoal" style="font-family: var(--font-mono); letter-spacing: 0.06em; flex: 1;" autocomplete="off" />
+            <button type="button" class="btn btn-secondary" id="btnSaveSyncFixedPin">Salvar PIN</button>
           </div>
-          <span style="font-size: 11px; color: #64748b; margin-top: 4px; display: block;">
-            🔒 Seus dados são criptografados com esse PIN (AES-256) antes de subir para a nuvem. Total sigilo e LGPD.
+          <span style="font-size: 11.5px; color: var(--text-muted); margin-top: 4px; display: block;">
+            Criptografia ponta a ponta antes do envio.
           </span>
         </div>
 
-        <label style="display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12.5px; font-weight: 700; cursor: pointer;">
+        <label class="subtype-radio-label" style="margin-top: 10px;">
           <input type="checkbox" id="chkAutoCloudSync" checked />
-          Salvar automaticamente na nuvem após finalizar cada atendimento no Posto
+          <span>Enviar automaticamente após finalizar cada atendimento</span>
         </label>
 
-        <div style="display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-primary" id="btnPushCloudSync" style="flex: 1; background: #2563eb; font-weight: 700; padding: 10px 14px; font-size: 13px;">
-            ☁️ Salvar Plantão no Posto
+        <div style="display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-primary" id="btnPushCloudSync" style="flex: 1;">
+            Salvar plantão na nuvem
           </button>
-          <button type="button" class="btn btn-primary" id="btnPullCloudSync" style="flex: 1; background: #059669; font-weight: 700; padding: 10px 14px; font-size: 13px;">
-            📥 Puxar Plantão em Casa
+          <button type="button" class="btn btn-secondary" id="btnPullCloudSync" style="flex: 1;">
+            Puxar plantão neste PC
           </button>
         </div>
-        <div id="cloudSyncStatusText" style="margin-top: 10px; font-size: 12.5px; font-weight: 700; color: #0369a1; min-height: 18px;"></div>
+        <div id="cloudSyncStatusText" style="margin-top: 10px; font-size: 12.5px; font-weight: 500; color: var(--accent); min-height: 18px;"></div>
       </div>
 
-      <!-- OPÇÃO 2: ARQUIVO PORTÁTIL -->
-      <div class="step-box" style="background: #f8fafc; border-color: #cbd5e1; color: #334155;">
-        <strong style="font-size: 13.5px;">📦 Opção 2 — Arquivo Portátil do Plantão (.ubs) (Backup 100% Offline):</strong>
-        <p style="margin-top: 4px; font-size: 12.5px;">
-          Caso o posto fique sem conexão à internet, baixe todos os atendimentos em um único arquivo leve para transferir via WhatsApp Web ou pendrive e abrir em casa:
+      <div class="step-box" style="margin-bottom: 0;">
+        <strong>Opção 2 — Arquivo portátil offline (.ubs)</strong>
+        <p style="margin-top: 4px; font-size: 12.5px; color: var(--text-secondary);">
+          Exporte os atendimentos para transferir por arquivo sem depender de nuvem.
         </p>
-        <div style="display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-secondary" id="btnExportPlantaoFile" style="flex: 1; font-weight: 700; padding: 8px 12px;">
-            📤 Baixar Arquivo (.ubs)
+        <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary" id="btnExportPlantaoFile" style="flex: 1;">
+            Baixar arquivo (.ubs)
           </button>
-          <label class="btn btn-secondary" style="flex: 1; cursor: pointer; font-weight: 700; text-align: center; padding: 8px 12px;">
-            📂 Abrir Arquivo em Casa
+          <label class="btn btn-secondary" style="flex: 1; cursor: pointer;">
+            Abrir arquivo (.ubs)
             <input type="file" id="importPlantaoFileInput" accept=".json,.ubs" style="display: none;" />
           </label>
         </div>
@@ -1054,208 +1004,202 @@
     </div>
   </div>
 
-  <!-- MODAL: CONFIGURAÇÃO DA CREDENCIAL API E MOSTRADOR DE LIMITES POR CHAVE -->
+  <!-- MODAL: CREDENCIAIS API E MOTOR -->
   <div class="modal-backdrop" id="apiKeyModal">
-    <div class="modal-card" style="max-width: 720px; max-height: 90vh; overflow-y: auto;">
+    <div class="modal-card" style="max-width: 720px;">
       <div class="modal-header">
-        <h3 style="font-size: 16px;">🔑 Credenciais API & Mostrador de Limites e Cota Disponível</h3>
-        <button type="button" class="btn btn-secondary" id="btnCloseApiKeyModal">✕</button>
+        <h3>Credenciais API e limites diários</h3>
+        <button type="button" class="btn-close-x" id="btnCloseApiKeyModal" aria-label="Fechar">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
 
-      <!-- MOSTRADOR EM TEMPO REAL DE LIMITES, USO E SALDO DISPONÍVEL DE CADA CHAVE API -->
-      <div id="apiKeysQuotaSection" style="background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px;">
+      <div id="apiKeysQuotaSection" class="step-box">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
           <div>
-            <strong style="font-size: 13.5px; color: #0f172a;">📊 Mostrador de Limites por Chave API (Hoje)</strong>
-            <div style="font-size: 11.5px; color: #64748b;">Acompanhe quanto já foi usado e quanto está disponível em cada chave e modelo</div>
+            <strong>Uso e cota disponível hoje</strong>
+            <div style="font-size: 12px; color: var(--text-muted);">Consumo por chave e modelo configurado</div>
           </div>
           <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-            <button type="button" class="btn btn-secondary" id="btnProbeKeysQuota" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700; color: #1d4ed8; border-color: #93c5fd; background: #eff6ff;" title="Testar comunicação em tempo real com o servidor do Google para cada chave">
-              🔍 Verificar Saldo Real no Google
+            <button type="button" class="btn btn-secondary btn-sm" id="btnProbeKeysQuota" title="Testar comunicação real com o Google para cada chave">
+              Verificar saldo real
             </button>
-            <button type="button" class="btn btn-secondary" id="btnResetTodayQuotaStats" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700; color: #1e293b; border-color: #cbd5e1; background: #ffffff;" title="Limpar marcações de esgotamento e zerar contador local de hoje">
-              🔄 Resetar Hoje
+            <button type="button" class="btn btn-secondary btn-sm" id="btnResetTodayQuotaStats" title="Zerar contador local de hoje">
+              Resetar hoje
             </button>
           </div>
         </div>
         <div id="apiKeysQuotaDashboard"></div>
       </div>
 
-      <!-- MOTOR DE TRANSCRIÇÃO LOCAL DE ÁUDIO (WHISPER NO NAVEGADOR — INDEPENDENTE POR COMPUTADOR) -->
-      <div id="whisperLocalConfigSection" style="background: #f0fdfa; border: 1.5px solid #99f6e4; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px;">
+      <!-- CONFIGURAÇÃO DO MOTOR LOCAL (WHISPER) -->
+      <div id="whisperLocalConfigSection" class="step-box">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
           <div>
-            <strong style="font-size: 13.5px; color: #115e59;">🎙️ Transcrição Local de Áudio (Whisper no Navegador)</strong>
-            <div style="font-size: 11.5px; color: #0f766e;">Salvo separadamente neste computador • Não precisa instalar nada • O Gemini continua organizando o SOAP</div>
+            <strong>Processamento local no navegador (Whisper)</strong>
+            <div style="font-size: 12px; color: var(--text-muted);">Configuração por computador • O Gemini organiza o SOAP</div>
           </div>
-          <span id="whisperHardwareBadge" style="font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: #ccfbf1; color: #115e59; border: 1px solid #5eead4;">
-            🔍 Verificando GPU...
-          </span>
+          <span id="whisperHardwareBadge" class="q-status">Verificando GPU...</span>
         </div>
 
         <div style="margin-bottom: 8px;">
-          <label for="audioEngineModeSelect" style="font-size: 12px; font-weight: 700; color: #134e4a; display: block; margin-bottom: 4px;">
-            Modo de Transcrição de Áudio neste computador:
-          </label>
-          <select id="audioEngineModeSelect" class="select-box" style="width: 100%; font-size: 12.5px; font-weight: 700;">
-            <option value="cloud">☁️ Somente Gemini (Nuvem) — melhor separação de vozes/ruídos</option>
-            <option value="auto">🔄 Automático Inteligente — usa Gemini e alterna sozinho p/ Whisper se der 503, limite ou consulta &gt;50 min</option>
-            <option value="whisper">🎙️ Sempre Whisper Local — transcreve no navegador (economiza ~85% da cota) e cai p/ Gemini se falhar</option>
+          <label class="panel-sub-label" for="audioEngineModeSelect">Modo de processamento neste computador</label>
+          <select id="audioEngineModeSelect" class="select-box">
+            <option value="cloud">Somente Gemini (Nuvem) — melhor separação de vozes e ruídos</option>
+            <option value="auto">Automático — usa Gemini e alterna para Whisper local em 503 ou consulta longa</option>
+            <option value="whisper">Sempre Whisper local — economiza cota da API com fallback para Gemini</option>
           </select>
         </div>
 
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px;">
-          <select id="whisperProfileSelect" class="select-box" style="flex: 1; min-width: 240px; font-size: 12.5px; font-weight: 600;">
-            <option value="auto">✨ Automático — Escolhe o mais indicado para este computador</option>
-            <option value="base">🪶 Ultra-Leve — Whisper Base (~75 MB • PC da UBS sem GPU, áudios curtos)</option>
-            <option value="turbo_compact">⚖️ Intermediário — Whisper Large V3 Turbo Compacto (~540 MB)</option>
-            <option value="small">⚡ Leve — Whisper Small (~240 MB • GPU básica ou áudio curto)</option>
-            <option value="turbo">🏆 Máxima Precisão — Whisper Large V3 Turbo FP16 (~1,4 GB • Mac M5)</option>
+          <select id="whisperProfileSelect" class="select-box" style="flex: 1; min-width: 240px;">
+            <option value="auto">Automático — escolhe o mais indicado para este computador</option>
+            <option value="base">Ultra-leve — Whisper Base (~75 MB • CPU UBS)</option>
+            <option value="turbo_compact">Intermediário — Whisper Large V3 Turbo Compacto (~540 MB)</option>
+            <option value="small">Leve — Whisper Small (~240 MB • GPU básica)</option>
+            <option value="turbo">Máxima precisão — Whisper Large V3 Turbo FP16 (~1,4 GB)</option>
           </select>
-          <button type="button" class="btn btn-primary" id="btnPreloadWhisper" style="padding: 6px 12px; font-size: 12px; font-weight: 700; background: #0d9488; border-color: #0f766e;">
-            ⬇️ Baixar / Testar Whisper Agora
+          <button type="button" class="btn btn-primary btn-sm" id="btnPreloadWhisper">
+            Baixar / testar Whisper
           </button>
-          <button type="button" class="btn btn-secondary" id="btnCancelWhisperDownload" style="display: none; padding: 6px 11px; font-size: 12px; font-weight: 700; background: #fee2e2; color: #b91c1c; border-color: #fca5a5;" title="Parar/cancelar o download atual do Whisper imediatamente">
-            ⏹️ Cancelar Download
+          <button type="button" class="btn btn-danger-quiet btn-sm" id="btnCancelWhisperDownload" style="display: none;">
+            Cancelar download
           </button>
-          <button type="button" class="btn btn-secondary" id="btnUnloadWhisper" style="padding: 6px 10px; font-size: 11.5px;" title="Descarregar modelo da memória RAM">
-            🧹 Liberar RAM
+          <button type="button" class="btn btn-secondary btn-sm" id="btnUnloadWhisper" title="Descarregar modelo da RAM">
+            Liberar RAM
           </button>
         </div>
 
-        <div id="whisperDownloadProgressWrap" style="display: none; margin-top: 6px;">
-          <div style="display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 700; color: #0f766e; margin-bottom: 4px;">
+        <div id="whisperDownloadProgressWrap" style="display: none; margin-top: 8px;">
+          <div style="display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 500; color: var(--text-secondary); margin-bottom: 4px;">
             <span id="whisperProgressLabel">Preparando Whisper...</span>
-            <span id="whisperProgressPct">0%</span>
+            <span id="whisperProgressPct" class="tabular">0%</span>
           </div>
-          <div style="width: 100%; height: 6px; background: rgba(13, 148, 136, 0.18); border-radius: 99px; overflow: hidden;">
-            <div id="whisperProgressBarFill" style="width: 0%; height: 100%; background: linear-gradient(90deg, #0d9488, #06b6d4); border-radius: 99px; transition: width 0.25s ease;"></div>
+          <div class="live-proc-bar-wrap" style="max-width: none;">
+            <div id="whisperProgressBarFill" class="live-proc-bar-fill"></div>
           </div>
         </div>
 
-        <div id="whisperConfigStatusText" style="margin-top: 6px; font-size: 11.5px; color: #115e59; line-height: 1.45;">
-          💡 Se ativado, o áudio é transcrito no próprio navegador (economiza ~85% da cota da API e evita erro 503). Se não gostar da transcrição de algum paciente, use o botão <strong>"☁️ Re-transcrever no Gemini"</strong> dentro do atendimento. Se falhar neste PC, cai automaticamente para o Gemini!
+        <div id="whisperConfigStatusText" style="margin-top: 6px; font-size: 12px; color: var(--text-muted); line-height: 1.45;">
+          Quando ativo, a etapa inicial roda no próprio navegador; dentro de qualquer atendimento é possível usar <strong>Reprocessar na nuvem</strong>.
         </div>
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label style="font-weight: 700; display: block; margin-bottom: 5px;">Dispositivo de Entrada (Microfone):</label>
+        <label class="field-label" for="micSelect" style="display: block; margin-bottom: 4px;">Dispositivo de entrada</label>
         <select id="micSelect" class="select-box">
-          <option value="">Padrão do Sistema</option>
+          <option value="">Padrão do sistema</option>
         </select>
       </div>
 
-      <!-- FORMULÁRIO OFICIAL PARA O GERENCIADOR DE SENHAS DO CHROME SALVAR A CHAVE GEMINI -->
       <form id="apiKeyForm" action="#apikey-saved" method="post" autocomplete="on">
         <div style="margin-bottom: 10px;">
-          <label style="font-weight: 700; display: block; margin-bottom: 4px; font-size: 12px; color: #475569;">Identificador da Chave:</label>
-          <input type="text" name="username" id="apiKeyChromeUsername" class="input-text" value="Chave API Gemini - Prontuário APS" autocomplete="username" readonly style="background: #f1f5f9; color: #334155; font-weight: 700; cursor: default;" />
+          <label class="panel-sub-label" for="apiKeyChromeUsername">Identificador</label>
+          <input type="text" name="username" id="apiKeyChromeUsername" class="input-text" value="Chave API Gemini - Prontuário APS" autocomplete="username" readonly style="background: var(--bg-subtle); color: var(--text-secondary); cursor: default;" />
         </div>
 
         <div style="margin-bottom: 10px;">
-          <label style="font-weight: 700; display: block; margin-bottom: 5px;">🔑 Chave de API #1 — Principal (AIza...):</label>
+          <label class="panel-sub-label" for="apiKeyInput">Chave API #1 — Principal (AIza...)</label>
           <input type="password" name="password" id="apiKeyInput" class="input-text" placeholder="AIzaSy..." autocomplete="current-password" />
         </div>
 
         <div style="margin-bottom: 10px;">
-          <label style="font-weight: 700; display: block; margin-bottom: 5px; color: #1d4ed8;">🔑 Chave de API #2 — Reserva Automática (AIza...):</label>
-          <input type="text" id="secondApiKeyInput" class="input-text" placeholder="Cole aqui a 2ª chave AIzaSy... (entra automaticamente como Chave 2)" style="font-family: monospace; font-size: 12.5px;" autocomplete="off" />
+          <label class="panel-sub-label" for="secondApiKeyInput">Chave API #2 — Reserva automática (AIza...)</label>
+          <input type="text" id="secondApiKeyInput" class="input-text" placeholder="Cole aqui a 2ª chave AIzaSy..." style="font-family: var(--font-mono); font-size: 12.5px;" autocomplete="off" />
         </div>
 
         <div style="margin-bottom: 12px;">
-          <label style="font-weight: 700; display: block; margin-bottom: 4px; font-size: 12px; color: #475569;">
-            ➕ Outras Chaves Extras (#3, #4... opcional — 1 por linha):
-          </label>
-          <textarea id="extraApiKeysInput" class="input-text" rows="2" placeholder="AIzaSy... (Se tiver 3ª ou 4ª chave, cole aqui)" style="font-family: monospace; font-size: 12px; resize: vertical;"></textarea>
+          <label class="panel-sub-label" for="extraApiKeysInput">Outras chaves extras (#3, #4 — opcional, 1 por linha)</label>
+          <textarea id="extraApiKeysInput" class="input-text" rows="2" placeholder="AIzaSy..." style="font-family: var(--font-mono); font-size: 12px; resize: vertical;"></textarea>
         </div>
 
         <div style="margin-bottom: 12px;">
-          <button type="button" class="btn btn-secondary" id="btnTestApiKeysValidity" style="padding: 5px 10px; font-size: 12px; font-weight: 700; color: #1d4ed8; border-color: #93c5fd; background: #eff6ff;">
-            🔎 Testar Chaves Salvas (mostra se a Chave 2 é reconhecida)
+          <button type="button" class="btn btn-secondary btn-sm" id="btnTestApiKeysValidity">
+            Testar chaves salvas
           </button>
-          <div id="apiKeysTestResult" style="margin-top: 6px; font-size: 12px; line-height: 1.5; color: #1e293b;"></div>
+          <div id="apiKeysTestResult" class="api-test-output"></div>
         </div>
 
         <div style="margin-bottom: 12px;">
-          <label style="font-weight: 700; display: block; margin-bottom: 5px; color: #1e293b;">
-            Modelo de Inteligência Artificial:
-          </label>
-          <select id="preferredModelSelect" class="select-box" style="width: 100%; font-size: 13px; font-weight: 600;">
-            <option value="gemini-3.5-flash-lite">⚡ Gemini 3.5 Flash Lite (500 req/dia por chave — Áudio Completo • Recomendado!)</option>
-            <option value="auto">🌟 Automático (Alterna sozinho conforme cota livre)</option>
-            <option value="gemini-4-hydrogen">🚀 Gemini 4 Hydrogen (Novo na API — Alta velocidade e áudio multimodal)</option>
-            <option value="gemini-3.1-flash-lite">⚡ Gemini 3.1 Flash Lite (500 req/dia por chave)</option>
-            <option value="gemini-2.5-flash">💎 Gemini 2.5 Flash (20 req/dia por chave)</option>
-            <option value="gemini-3-flash">💎 Gemini 3 Flash (20 req/dia por chave)</option>
-            <option value="gemini-3.8-flash">💎 Gemini 3.8 Flash (20 req/dia por chave)</option>
-            <option value="gemini-3.6-flash">💎 Gemini 3.6 Flash (20 req/dia por chave)</option>
-            <option value="gemma-4-31b" disabled>🌐 Gemma 4 31B (14.400/dia — Modelo de Texto/Foto, NÃO escuta áudio de voz)</option>
+          <label class="panel-sub-label" for="preferredModelSelect">Modelo de IA</label>
+          <select id="preferredModelSelect" class="select-box">
+            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (500 req/dia por chave • Recomendado)</option>
+            <option value="auto">Automático (alterna conforme cota livre)</option>
+            <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (alta velocidade e multimodal)</option>
+            <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite (500 req/dia por chave)</option>
+            <option value="gemini-2.5-flash">Gemini 2.5 Flash (20 req/dia por chave)</option>
+            <option value="gemini-3-flash">Gemini 3 Flash (20 req/dia por chave)</option>
+            <option value="gemini-3.8-flash">Gemini 3.8 Flash (20 req/dia por chave)</option>
+            <option value="gemini-3.6-flash">Gemini 3.6 Flash (20 req/dia por chave)</option>
+            <option value="gemma-4-31b" disabled>Gemma 4 31B (14.400/dia — apenas texto/imagem)</option>
           </select>
-          <small style="color: #64748b; display: block; margin-top: 4px; font-size: 11px;">
-            💡 Dica: Se o modelo selecionado atingir o limite diário da chave (erro 429), o sistema pula automaticamente para a próxima chave ou para o Gemini 3.5 Flash Lite (500/dia) sem interromper o atendimento.
+          <small style="color: var(--text-muted); display: block; margin-top: 4px; font-size: 11.5px;">
+            Em caso de limite diário (429), o sistema alterna automaticamente para a próxima chave ou para o Flash Lite.
           </small>
         </div>
 
         <div style="margin-bottom: 14px; font-size: 13px;">
-          <label style="font-weight: 700; display: block; margin-bottom: 5px;">Armazenamento:</label>
-          <label style="display: block; margin-bottom: 4px; cursor: pointer;">
+          <span class="panel-sub-label">Armazenamento</span>
+          <label class="subtype-radio-label" style="display: flex; margin-bottom: 4px;">
             <input type="radio" name="keyStorageMode" value="permanent" checked />
-            <strong>Salvar permanentemente neste navegador</strong>
+            <span>Salvar permanentemente neste navegador</span>
           </label>
-          <label style="display: block; cursor: pointer;">
+          <label class="subtype-radio-label" style="display: flex;">
             <input type="radio" name="keyStorageMode" value="session" />
-            <strong>Usar apenas nesta sessão</strong>
+            <span>Usar apenas nesta sessão</span>
           </label>
         </div>
 
         <div style="display: flex; justify-content: flex-end; gap: 8px;">
           <button type="submit" class="btn btn-primary" id="btnSaveApiKey">
-            💾 Salvar Credencial
+            Salvar credenciais
           </button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- MODAL: GERENCIAR / EDITAR OS 8 MODELOS DE EVOLUÇÃO -->
+  <!-- MODAL: PERSONALIZAR MÁSCARAS -->
   <div class="modal-backdrop" id="templatesModal">
     <div class="modal-card" style="max-width: 720px;">
       <div class="modal-header">
-        <h3 style="font-size: 16px;">📝 Personalizar Máscaras de Evolução (9 Modelos)</h3>
-        <button type="button" class="btn btn-secondary" id="btnCloseTemplatesModal">✕</button>
+        <h3>Personalizar máscaras de evolução (9 modelos)</h3>
+        <button type="button" class="btn-close-x" id="btnCloseTemplatesModal" aria-label="Fechar">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
-      <div style="margin-bottom: 10px;">
+      <div style="margin-bottom: 12px;">
         <select id="tplEditorSelect" class="select-box"></select>
       </div>
       <textarea id="tplEditorTextarea" class="evolution-editor" style="min-height: 320px; margin-bottom: 12px;"></textarea>
       <div style="display: flex; justify-content: space-between; align-items: center;">
         <button type="button" class="btn btn-secondary" id="btnResetTemplatesDefault">
-          🔄 Restaurar Padrão Original
+          Restaurar padrão original
         </button>
         <button type="button" class="btn btn-primary" id="btnSaveTemplateEdit">
-          💾 Salvar Alterações
+          Salvar alterações
         </button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL: REPORTAR BUG (100% ANÔNIMO / LGPD-SAFE) -->
+  <!-- MODAL: REPORTAR BUG (LGPD-SAFE) -->
   <div class="modal-backdrop" id="bugReportModal">
     <div class="modal-card" style="max-width: 680px;">
       <div class="modal-header">
-        <h3 style="font-size: 16px;">🐞 Reportar Bug ou Erro Técnico</h3>
-        <button type="button" class="btn btn-secondary" id="btnCloseBugReportModal">✕</button>
+        <h3>Reportar problema técnico</h3>
+        <button type="button" class="btn-close-x" id="btnCloseBugReportModal" aria-label="Fechar">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
 
-      <div id="bugReportLgpdBanner" style="background: #f0fdf4; border: 1px solid #86efac; color: #166534; padding: 10px 12px; border-radius: 8px; font-size: 12px; margin-bottom: 12px; line-height: 1.45;">
-        🔒 <strong>100% Seguro para LGPD:</strong> nenhum nome de paciente, áudio, texto de prontuário ou chave API é incluído automaticamente no relatório.
+      <div id="bugReportLgpdBanner" class="lgpd-banner">
+        <strong>100% compatível com LGPD:</strong> nenhum nome de paciente, áudio, evolução ou chave API é incluído automaticamente no relatório.
       </div>
 
       <div style="margin-bottom: 10px;">
-        <label for="bugReportCategorySelect" style="font-weight: 700; font-size: 13px; display: block; margin-bottom: 4px;">
-          Tipo de problema:
-        </label>
-        <select id="bugReportCategorySelect" class="select-box" style="width: 100%; font-size: 13px;">
+        <label class="panel-sub-label" for="bugReportCategorySelect">Tipo de problema</label>
+        <select id="bugReportCategorySelect" class="select-box">
           <option value="Invenção de dado (exame físico / exame)">Invenção de dado (exame físico / exame)</option>
           <option value="Omissão / cortou parte da transcrição">Omissão / cortou parte da transcrição</option>
           <option value="Whisper Local (lento / travou / erro)">Whisper Local (lento / travou / erro)</option>
@@ -1267,37 +1211,33 @@
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label for="bugReportDescriptionInput" style="font-weight: 700; font-size: 13px; display: block; margin-bottom: 4px;">
-          O que aconteceu? (evite citar dados identificáveis do paciente):
-        </label>
-        <textarea id="bugReportDescriptionInput" class="input-text" rows="3" placeholder="Ex.: No modelo SOAP inventou PA 120/80 que não foi falada, ou travou em 45%..." style="width: 100%; resize: vertical; font-size: 13px;"></textarea>
+        <label class="panel-sub-label" for="bugReportDescriptionInput">O que aconteceu? (evite citar dados do paciente)</label>
+        <textarea id="bugReportDescriptionInput" class="input-text" rows="3" placeholder="Ex: no modelo SOAP inseriu PA não informada, ou pausou em 45%" style="resize: vertical;"></textarea>
       </div>
 
       <div style="margin-bottom: 12px;">
-        <label style="font-weight: 700; font-size: 12px; display: block; margin-bottom: 4px; color: var(--text-muted);">
-          Diagnóstico técnico anônimo anexado automaticamente:
-        </label>
-        <pre id="bugReportDiagPreview" style="max-height: 180px; overflow: auto; font-size: 11.5px; line-height: 1.45; padding: 10px; border-radius: 8px; background: #f8fafc; border: 1px solid #cbd5e1; color: #0f172a; white-space: pre-wrap; word-break: break-word; margin: 0;"></pre>
+        <span class="panel-sub-label">Diagnóstico técnico anônimo anexado</span>
+        <pre id="bugReportDiagPreview" class="diag-pre"></pre>
       </div>
 
       <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
         <button type="button" class="btn btn-secondary" id="btnCopyBugReport">
-          📋 Copiar Relatório (colar no Chat / WhatsApp)
+          Copiar relatório
         </button>
         <button type="button" class="btn btn-primary" id="btnOpenGithubBugIssue">
-          🐙 Abrir Issue no GitHub
+          Abrir issue no GitHub
         </button>
       </div>
     </div>
   </div>
 
-  <!-- NOTIFICAÇÃO TOAST -->
+  <!-- TOAST -->
   <div class="toast" id="toastNotification"></div>
 
-  <!-- SCRIPTS LOCAIS -->
-  <script src="templates.js?v=20261202_95"></script>
-  <script src="zscore.js?v=20261202_95"></script>
-  <script src="db.js?v=20261202_95"></script>
-  <script src="app.js?v=20261202_95"></script>
+  <!-- SCRIPTS -->
+  <script src="templates.js?v=20261202_96"></script>
+  <script src="zscore.js?v=20261202_96"></script>
+  <script src="db.js?v=20261202_96"></script>
+  <script src="app.js?v=20261202_96"></script>
 </body>
 </html>

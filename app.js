@@ -350,8 +350,10 @@
     }
     const btn = document.getElementById('btnToggleDarkMode');
     if (btn) {
-      btn.innerHTML = isDark ? '☀️ Modo Claro' : '🌙 Modo Escuro';
-      btn.title = isDark ? 'Alternar para Modo Claro' : 'Alternar para Modo Escuro';
+      const sunSvg = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>';
+      const moonSvg = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+      btn.innerHTML = isDark ? `${sunSvg}<span>Claro</span>` : `${moonSvg}<span>Escuro</span>`;
+      btn.title = isDark ? 'Alternar para tema claro' : 'Alternar para tema escuro';
     }
   }
 
@@ -362,7 +364,7 @@
       localStorage.setItem('ubs_theme', nextTheme);
     } catch (_) {}
     applyTheme(nextTheme);
-    showToast(isDark ? '🌙 Modo Escuro ativado!' : '☀️ Modo Claro ativado!');
+    showToast(isDark ? 'Tema escuro ativado' : 'Tema claro ativado');
   };
 
   function stripLgbtSectionNumbers(txt) {
@@ -606,21 +608,22 @@
 
     const elDaily = document.getElementById('dailyTokenCounter');
     if (elDaily) {
+      const dot = (cls) => `<span class="status-dot ${cls}" style="margin-right: 4px;"></span>`;
       if (summary.keysCount === 0) {
-        elDaily.textContent = `🔑 Sem Chave API (Clique para configurar)`;
-        elDaily.style.color = '#dc2626';
+        elDaily.innerHTML = `${dot('is-error')}Configurar API`;
+        elDaily.style.color = 'var(--danger)';
       } else if (rpmLastMinute >= 12) {
-        elDaily.textContent = `🟡 Fila rápida • Usado: ${summary.totalUsed}/${summary.totalLimit} (${summary.totalAvail} disp.)`;
-        elDaily.style.color = '#d97706';
+        elDaily.innerHTML = `${dot('is-warn')}Fila rápida · ${summary.totalUsed}/${summary.totalLimit}`;
+        elDaily.style.color = 'var(--warning)';
       } else if (summary.isFallbackActive) {
-        elDaily.textContent = `🟢 ${keyLabel}: ${summary.totalAvail}/${summary.totalLimit} disp. (${modelShort} livre)`;
-        elDaily.style.color = '#059669';
+        elDaily.innerHTML = `${dot('is-ready')}${keyLabel} · ${summary.totalAvail}/${summary.totalLimit} disp. (${modelShort})`;
+        elDaily.style.color = 'var(--success)';
       } else if (summary.totalAvail === 0 && summary.totalLimit > 0) {
-        elDaily.textContent = `🟠 ${modelShort}: ${summary.totalUsed}/${summary.totalLimit} (0 disp. — alterna auto)`;
-        elDaily.style.color = '#d97706';
+        elDaily.innerHTML = `${dot('is-warn')}${modelShort}: ${summary.totalUsed}/${summary.totalLimit} (alterna auto)`;
+        elDaily.style.color = 'var(--warning)';
       } else {
-        elDaily.textContent = `🟢 ${keyLabel}: ${summary.totalUsed} usados • ${summary.totalAvail}/${summary.totalLimit} disp. (${modelShort})`;
-        elDaily.style.color = '#059669';
+        elDaily.innerHTML = `${dot('is-ready')}${keyLabel} · ${summary.totalAvail}/${summary.totalLimit} disp. (${modelShort})`;
+        elDaily.style.color = 'var(--text-main)';
       }
     }
   }
@@ -668,26 +671,18 @@
       ctx.clearRect(0, 0, 64, 64);
 
       if (mode === 'recording') {
-        // Círculo vermelho vivo de gravação ativa
-        ctx.fillStyle = '#dc2626';
+        // Discreto: mantém cruz médica clínica verde-petróleo sem sinal visual vermelho na aba
+        ctx.fillStyle = '#0f766e';
         ctx.beginPath();
         ctx.arc(32, 32, 29, 0, Math.PI * 2);
         ctx.fill();
 
-        // Anel branco interno + ponto central de gravação
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.arc(32, 32, 20, 0, Math.PI * 2);
-        ctx.stroke();
-
         ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(32, 32, 10, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(28, 16, 8, 32);
+        ctx.fillRect(16, 28, 32, 8);
       } else if (mode === 'paused') {
-        // Círculo âmbar com barras de pausa
-        ctx.fillStyle = '#d97706';
+        // Círculo neutro com barras de pausa
+        ctx.fillStyle = '#64748b';
         ctx.beginPath();
         ctx.arc(32, 32, 29, 0, Math.PI * 2);
         ctx.fill();
@@ -696,51 +691,42 @@
         ctx.fillRect(21, 18, 8, 28);
         ctx.fillRect(35, 18, 8, 28);
       } else if (mode === 'transcribing') {
-        // Círculo azul/índigo com arco de progresso e porcentagem
-        ctx.fillStyle = '#312e81';
+        // Círculo clínico discreto com arco de progresso
+        ctx.fillStyle = '#1e293b';
         ctx.beginPath();
         ctx.arc(32, 32, 29, 0, Math.PI * 2);
         ctx.fill();
 
-        // Trilha do arco
-        ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
         ctx.lineWidth = 6;
         ctx.beginPath();
         ctx.arc(32, 32, 24, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Arco de progresso (0% a 100%)
         const pct = Math.min(100, Math.max(5, percent));
         const endAngle = -Math.PI / 2 + (Math.PI * 2 * (pct / 100));
-        ctx.strokeStyle = '#38bdf8';
+        ctx.strokeStyle = '#14b8a6';
         ctx.lineWidth = 6;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.arc(32, 32, 24, -Math.PI / 2, endAngle);
         ctx.stroke();
 
-        // Número da porcentagem no centro
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 20px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(`${Math.round(pct)}`, 32, 33);
       } else {
-        // Pronto para próxima gravação: círculo verde esmeralda com check branco
-        ctx.fillStyle = '#059669';
+        // Pronto: cruz clínica discreta
+        ctx.fillStyle = '#0f766e';
         ctx.beginPath();
         ctx.arc(32, 32, 29, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 6.5;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(19, 33);
-        ctx.lineTo(28, 42);
-        ctx.lineTo(46, 22);
-        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(28, 17, 8, 30);
+        ctx.fillRect(17, 28, 30, 8);
       }
 
       let link = document.getElementById('dynamicFavicon') || document.querySelector("link[rel*='icon']");
@@ -760,21 +746,21 @@
       const mm = String(Math.floor(state.recordingSeconds / 60)).padStart(2, '0');
       const ss = String(state.recordingSeconds % 60).padStart(2, '0');
       if (state.isPaused) {
-        document.title = `⏸️ Pausado (${mm}:${ss}) • Prontuário APS`;
+        document.title = `Prontuário APS • Em pausa (${mm}:${ss})`;
         updateDynamicFavicon('paused');
       } else {
-        document.title = `🩺 Em atendimento (${mm}:${ss}) • Prontuário APS`;
+        document.title = `Prontuário APS • Atendimento (${mm}:${ss})`;
         updateDynamicFavicon('recording');
       }
     } else if (state.queueRunning && state.activeProcessingProgress) {
       const pct = Math.min(100, Math.max(0, Math.round(state.activeProcessingProgress.percent || 0)));
-      document.title = `⏳ ${pct}% Transcrevendo • Prontuário APS`;
+      document.title = `Prontuário APS • Processando (${pct}%)`;
       updateDynamicFavicon('transcribing', pct);
     } else if (state.queueRunning) {
-      document.title = `⏳ Transcrevendo • Prontuário APS`;
+      document.title = `Prontuário APS • Processando`;
       updateDynamicFavicon('transcribing', 15);
     } else {
-      document.title = `🟢 Pronto • Prontuário APS`;
+      document.title = `Prontuário APS`;
       updateDynamicFavicon('ready');
     }
   }
@@ -811,6 +797,29 @@
     } catch (_) {}
   }
 
+  function getClinicalIconSvg(templateId) {
+    const wrap = (inner) => `<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
+    switch (templateId) {
+      case 'prenatal':
+        return wrap('<path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z"/><path d="M12 8v8M8 12h8"/>');
+      case 'puericultura':
+        return wrap('<path d="M12 20v-8m0 0a4 4 0 1 0-4-4m4 4a4 4 0 1 1 4-4"/>');
+      case 'visita_domiciliar':
+        return wrap('<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>');
+      case 'interconsulta':
+        return wrap('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>');
+      case 'telessaude':
+        return wrap('<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>');
+      case 'lgbt_primeira':
+      case 'lgbt_seguimento':
+        return wrap('<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>');
+      case 'ditado_tecnico':
+        return wrap('<path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>');
+      default:
+        return wrap('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 14h6M12 11v6"/>');
+    }
+  }
+
   function renderTemplateSelector() {
     const container = document.getElementById('templateGrid');
     const promptHeader = document.getElementById('templatePromptHeader');
@@ -828,7 +837,7 @@
       }
     }
 
-    // Se o médico já selecionou o tipo de consulta ou já está gravando, esconde os outros tipos e a pergunta "Qual atendimento você vai realizar?"
+    // Se o médico já selecionou o tipo de consulta ou já está gravando, esconde os outros tipos e o título inicial
     if (state.templateLocked || state.isRecording) {
       if (promptHeader) promptHeader.style.display = 'none';
       container.style.display = 'none';
@@ -837,7 +846,7 @@
         const iconEl = document.getElementById('compactTplIcon');
         const nameEl = document.getElementById('compactTplName');
         const subEl = document.getElementById('compactTplSub');
-        if (iconEl) iconEl.textContent = activeTpl.icon || '🩺';
+        if (iconEl) iconEl.innerHTML = getClinicalIconSvg(activeTpl.id);
         if (nameEl) nameEl.textContent = activeTpl.name;
         if (subEl) subEl.textContent = state.isRecording ? 'Atendimento em andamento' : (activeTpl.badge || 'Modalidade selecionada');
       }
@@ -860,10 +869,10 @@
       btn.className = `template-card ${isSelected ? 'active' : ''}`;
       btn.innerHTML = `
         <div class="tpl-left">
-          <div class="tpl-icon-box">${tpl.icon || '📋'}</div>
+          <div class="tpl-icon-box">${getClinicalIconSvg(tpl.id)}</div>
           <div>
-            <div class="tpl-name">${tpl.name}</div>
-            <div class="tpl-sub">${tpl.badge || 'APS'}</div>
+            <div class="tpl-name">${escapeHtml(tpl.name)}</div>
+            <div class="tpl-sub">${escapeHtml(tpl.badge || 'APS')}</div>
           </div>
         </div>
         <span class="tpl-arrow">›</span>
@@ -877,7 +886,7 @@
         }
         renderTemplateSelector();
         togglePuericulturaZScorePanel();
-        showToast(`📋 Formato selecionado: ${tpl.name}`);
+        showToast(`Formato selecionado: ${tpl.name}`);
       });
       container.appendChild(btn);
     });
@@ -1832,9 +1841,9 @@
 
         const vuFill = document.getElementById('vuMeterFill');
         if (vuFill) {
-          // Barrinha de áudio se move em tempo real com a voz para confirmar que está captando o som
+          // Barra hairline discreta (baixa opacidade) para não chamar atenção visual
           vuFill.style.width = state.isPaused ? '0%' : `${Math.max(4, pct)}%`;
-          vuFill.style.backgroundColor = pct > 35 ? '#10b981' : '#3b82f6';
+          vuFill.style.backgroundColor = pct > 35 ? 'rgba(15, 118, 110, 0.42)' : 'rgba(100, 116, 139, 0.25)';
         }
 
         const now = Date.now();
@@ -1848,10 +1857,9 @@
             }
             const silenceBanner = document.getElementById('silenceWarningBanner');
             if (silenceBanner) {
-              // NUNCA pausa sozinho para não correr risco de perder a fala final do médico (ex.: prescrição)!
               if (state.silenceSeconds >= 20) {
                 silenceBanner.style.display = 'flex';
-                silenceBanner.innerHTML = `<span>⚠️ Sinal de áudio muito baixo — verifique se o microfone não está no mudo.</span>`;
+                silenceBanner.innerHTML = `<span>Sinal de entrada muito baixo — verifique se o dispositivo está ativo.</span>`;
               } else {
                 silenceBanner.style.display = 'none';
               }
@@ -2208,16 +2216,17 @@
       window.__lastProgressStepsKey = `${progressObj.consultId}:${stepsKey}`;
     }
 
-    // 1. Atualiza a barra fixa no topo da tela
+    // 1. Atualiza a barra discreta no topo da tela
     if (banner && bannerText) {
       banner.style.display = 'block';
-      banner.style.background = '#eef2ff';
-      banner.style.color = '#3730a3';
+      banner.classList.remove('is-success', 'is-error');
+      banner.style.background = '';
+      banner.style.color = '';
       if (spinner) spinner.style.display = 'inline-block';
       if (btnCancelBanner) btnCancelBanner.style.display = pct < 100 ? 'inline-flex' : 'none';
       if (pctBadge) {
         pctBadge.style.display = 'inline-block';
-        pctBadge.style.background = '#4f46e5';
+        pctBadge.style.background = '';
         pctBadge.textContent = `${pct}%`;
       }
       if (barWrap) barWrap.style.display = 'block';
@@ -2226,20 +2235,18 @@
         bannerSteps.style.display = 'flex';
         if (shouldRenderSteps || !bannerSteps.innerHTML) {
           bannerSteps.innerHTML = realSteps.map(s => {
-            const icon = s.done ? '✅' : (s.active ? '⏳' : '⚪');
-            const bg = s.done ? '#dcfce7' : (s.active ? '#dbeafe' : 'rgba(255,255,255,0.65)');
-            const col = s.done ? '#166534' : (s.active ? '#1d4ed8' : '#64748b');
-            return `<span style="background:${bg};color:${col};padding:2px 7px;border-radius:99px;border:1px solid rgba(99,102,241,0.18);">${icon} ${s.shortLabel}</span>`;
+            const cls = s.done ? 'step-chip is-done' : (s.active ? 'step-chip is-active' : 'step-chip');
+            return `<span class="${cls}">${s.shortLabel}</span>`;
           }).join('');
         }
       }
-      bannerText.textContent = `${stageText} "${progressObj.patientLabel}" (${progressObj.elapsedSec || 0}s)${modelSuffix}${extraQueue}`;
+      bannerText.textContent = `${stageText.replace(/^[^\wÀ-ÿ]+\s*/, '')} — ${progressObj.patientLabel} (${progressObj.elapsedSec || 0}s)${modelSuffix}${extraQueue}`;
     }
 
-    // 2. Atualiza o card do paciente em "Meu Histórico"
+    // 2. Atualiza o card no Histórico
     const cardStatusEl = document.getElementById(`qstatus_${progressObj.consultId}`);
     if (cardStatusEl) {
-      cardStatusEl.textContent = `⚡ ${pct}% — ${stageText.replace(/^[^\s]+\s*/, '')}`;
+      cardStatusEl.textContent = `${pct}% · ${stageText.replace(/^[^\wÀ-ÿ]+\s*/, '')}`;
     }
     const cardBarWrap = document.getElementById(`qbar_wrap_${progressObj.consultId}`);
     const cardBarFill = document.getElementById(`qbar_fill_${progressObj.consultId}`);
@@ -2249,10 +2256,10 @@
     }
     const cardSnippetEl = document.getElementById(`qsnippet_${progressObj.consultId}`);
     if (cardSnippetEl) {
-      cardSnippetEl.textContent = `${stageText} (${pct}% concluído • ${progressObj.elapsedSec || 0}s)`;
+      cardSnippetEl.textContent = `${stageText.replace(/^[^\wÀ-ÿ]+\s*/, '')} (${pct}% concluído · ${progressObj.elapsedSec || 0}s)`;
     }
 
-    // 3. Atualiza o painel de progresso dentro da janela do paciente (se estiver aberta)
+    // 3. Atualiza o painel de progresso dentro do modal (se estiver aberto)
     if (state.activeConsultationId === progressObj.consultId) {
       const modalBox = document.getElementById('modalLiveProgressBox');
       const modalStage = document.getElementById('modalProgressStageText');
@@ -2262,19 +2269,17 @@
       const editor = document.getElementById('mainEvolutionEditor');
 
       if (modalBox) modalBox.style.display = 'block';
-      if (modalStage) modalStage.textContent = `${stageText}${modelSuffix}`;
+      if (modalStage) modalStage.textContent = `${stageText.replace(/^[^\wÀ-ÿ]+\s*/, '')}${modelSuffix}`;
       if (modalPct) modalPct.textContent = `${pct}%`;
       if (modalFill) modalFill.style.width = `${pct}%`;
       if (modalSteps && (shouldRenderSteps || !modalSteps.innerHTML)) {
         modalSteps.innerHTML = realSteps.map(s => {
-          const icon = s.done ? '✅' : (s.active ? '⏳' : '⚪');
-          const bg = s.done ? '#dcfce7' : (s.active ? '#e0e7ff' : '#f1f5f9');
-          const col = s.done ? '#166534' : (s.active ? '#3730a3' : '#64748b');
-          return `<span style="background:${bg};color:${col};padding:3px 8px;border-radius:99px;">${icon} ${s.fullLabel}</span>`;
+          const cls = s.done ? 'step-chip is-done' : (s.active ? 'step-chip is-active' : 'step-chip');
+          return `<span class="${cls}">${s.fullLabel}</span>`;
         }).join('');
       }
       if (editor) {
-        editor.value = `⏳ [${pct}% CONCLUÍDO] ${stageText}\nTempo decorrido: ${progressObj.elapsedSec || 0}s${modelSuffix}\n\nAguarde alguns instantes — a evolução organizada aparecerá nesta tela automaticamente assim que chegar em 100% (não precisa clicar em Atualizar).`;
+        editor.value = `[${pct}%] ${stageText.replace(/^[^\wÀ-ÿ]+\s*/, '')}\nTempo decorrido: ${progressObj.elapsedSec || 0}s${modelSuffix}\n\nA evolução estruturada aparecerá automaticamente ao concluir.`;
       }
     }
   }
@@ -2566,19 +2571,19 @@
           }
 
           if (banner && bannerText) {
-            banner.style.background = '#dcfce7';
-            banner.style.color = '#166534';
+            banner.classList.remove('is-error');
+            banner.classList.add('is-success');
             if (spinner) spinner.style.display = 'none';
             if (btnCancelBanner) btnCancelBanner.style.display = 'none';
             if (pctBadge) {
-              pctBadge.style.background = '#166534';
+              pctBadge.style.background = 'var(--success)';
               pctBadge.textContent = '100%';
             }
             if (barFill) barFill.style.width = '100%';
             const alertBadgeHtml = (nextItem.auditAlerts && nextItem.auditAlerts.length > 0)
-              ? ` <span style="background:#fee2e2;color:#991b1b;border:1px solid #ef4444;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:700;margin-left:6px;">${escapeHtml(nextItem.auditAlerts.join(' • '))}</span>`
+              ? ` <span class="q-status st-err" style="margin-left:6px;">${escapeHtml(nextItem.auditAlerts.join(' · '))}</span>`
               : '';
-            bannerText.innerHTML = `✅ Prontuário de <strong>${escapeHtml(nextItem.patientLabel)}</strong> 100% concluído em ${Math.max(1, Math.round(elapsedSec))}s!${alertBadgeHtml} <button type="button" id="btnBannerOpenFinished" style="margin-left:10px;padding:3px 10px;border-radius:6px;border:1px solid #166534;background:#fff;color:#166534;font-weight:700;cursor:pointer;">Abrir Evolução Agora</button>`;
+            bannerText.innerHTML = `Prontuário de <strong>${escapeHtml(nextItem.patientLabel)}</strong> concluído em ${Math.max(1, Math.round(elapsedSec))}s${alertBadgeHtml} <button type="button" id="btnBannerOpenFinished" class="btn btn-secondary btn-sm" style="margin-left:8px;">Abrir evolução</button>`;
             document.getElementById('btnBannerOpenFinished')?.addEventListener('click', () => {
               selectConsultationToView(nextItem.id);
             });
@@ -2595,8 +2600,8 @@
             await window.ScribeDB.saveConsultation(nextItem);
             if (banner) banner.style.display = 'none';
             showToast(cancelMode === 'restored'
-              ? `🛑 Retranscrição de "${nextItem.patientLabel}" cancelada — evolução anterior mantida intacta!`
-              : `🛑 Transcrição de "${nextItem.patientLabel}" cancelada — áudio permanece salvo!`);
+              ? `Reprocessamento de "${nextItem.patientLabel}" cancelado — evolução anterior preservada`
+              : `Processamento de "${nextItem.patientLabel}" cancelado — registro salvo`);
           } else {
             console.error('Erro ao processar consulta na fila:', err);
             nextItem.status = 'error';
@@ -2606,15 +2611,15 @@
             if (banner && bannerText) {
               const bannerStepsEl = document.getElementById('liveProcessingStepsRow');
               if (bannerStepsEl) bannerStepsEl.style.display = 'none';
-              banner.style.background = '#fee2e2';
-              banner.style.color = '#991b1b';
+              banner.classList.remove('is-success');
+              banner.classList.add('is-error');
               if (spinner) spinner.style.display = 'none';
               if (pctBadge) {
-                pctBadge.style.background = '#dc2626';
+                pctBadge.style.background = 'var(--danger)';
                 pctBadge.textContent = 'Pausa';
               }
               if (barWrap) barWrap.style.display = 'none';
-              bannerText.innerHTML = `⚠️ Pausa no envio de "<strong>${escapeHtml(nextItem.patientLabel)}</strong>": ${escapeHtml(nextItem.errorMessage)} <button type="button" id="btnBannerRetryNow" style="margin-left:10px;padding:3px 10px;border-radius:6px;border:1px solid #991b1b;background:#fff;color:#991b1b;font-weight:700;cursor:pointer;">Reenviar Agora</button>`;
+              bannerText.innerHTML = `Pausa no envio de <strong>${escapeHtml(nextItem.patientLabel)}</strong>: ${escapeHtml(nextItem.errorMessage)} <button type="button" id="btnBannerRetryNow" class="btn btn-secondary btn-sm" style="margin-left:8px;">Reenviar</button>`;
               document.getElementById('btnBannerRetryNow')?.addEventListener('click', async () => {
                 nextItem.status = 'queued';
                 nextItem.errorMessage = '';
@@ -2752,16 +2757,16 @@
     if (topBtn) {
       topBtn.classList.remove('whisper-active', 'auto-active');
       if (mode === 'whisper') {
-        topBtn.textContent = '🎙️ Whisper';
+        topBtn.textContent = 'Local';
         topBtn.classList.add('whisper-active');
-        topBtn.title = `Sempre Whisper Local (${formatWhisperProfileLabel(effective)}) — fallback automático p/ Gemini se falhar. Clique para trocar.`;
+        topBtn.title = `Motor Local (${formatWhisperProfileLabel(effective)}) — fallback para Nuvem se falhar`;
       } else if (mode === 'auto') {
-        topBtn.textContent = '🔄 Auto';
+        topBtn.textContent = 'Auto';
         topBtn.classList.add('auto-active');
-        topBtn.title = `Automático Inteligente: usa Gemini e alterna sozinho p/ ${formatWhisperProfileLabel(effective)} se der erro 503, limite ou consulta >50 min. Clique para trocar.`;
+        topBtn.title = `Modo Automático: Nuvem com alternância para ${formatWhisperProfileLabel(effective)} em caso de limite`;
       } else {
-        topBtn.textContent = '☁️ Gemini';
-        topBtn.title = 'Somente Gemini na nuvem — clique para alternar para 🔄 Automático Inteligente ou 🎙️ Whisper Local.';
+        topBtn.textContent = 'Nuvem';
+        topBtn.title = 'Motor em Nuvem (Gemini) — clique para alternar para Automático ou Local';
       }
     }
     const modeSel = document.getElementById('audioEngineModeSelect');
@@ -2772,7 +2777,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_95', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_96', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -8126,19 +8131,19 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const row = document.createElement('div');
       row.className = `saved-ref-item ${state.activeReferralId === refItem.id ? 'active' : ''}`;
       row.innerHTML = `
-        <div style="font-weight: 700; font-size: 13px; color: #3b0764;">
+        <div style="font-weight: 600; font-size: 13px; color: var(--text-main);">
           ${idx + 1}. ${escapeHtml(refItem.specialty)}
-          ${refItem.protocolCondition ? `<span style="font-size: 11px; font-weight: 600; color: #7c3aed; margin-left: 6px;">[${escapeHtml(refItem.protocolCondition)}]</span>` : ''}
+          ${refItem.protocolCondition ? `<span style="font-size: 11.5px; font-weight: 500; color: var(--accent); margin-left: 6px;">[${escapeHtml(refItem.protocolCondition)}]</span>` : ''}
         </div>
         <div style="display: flex; gap: 6px; align-items: center;">
-          <button type="button" class="btn btn-secondary btn-ref-open" style="padding: 4px 10px; font-size: 12px;">
-            ${state.activeReferralId === refItem.id ? '👁️ Aberto' : 'Abrir'}
+          <button type="button" class="btn btn-secondary btn-sm btn-ref-open">
+            ${state.activeReferralId === refItem.id ? 'Aberto' : 'Abrir'}
           </button>
-          <button type="button" class="btn btn-primary btn-ref-copy" style="padding: 4px 10px; font-size: 12px;">
-            📋 Copiar
+          <button type="button" class="btn btn-primary btn-sm btn-ref-copy">
+            Copiar
           </button>
-          <button type="button" class="btn btn-secondary btn-ref-del" style="padding: 4px 8px; font-size: 12px; color: #dc2626;" title="Excluir este encaminhamento">
-            🗑️
+          <button type="button" class="btn btn-danger-quiet btn-sm btn-ref-del" title="Excluir este encaminhamento">
+            Excluir
           </button>
         </div>
       `;
@@ -8571,11 +8576,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     filtered.forEach(item => {
       const dt = new Date(item.createdAt);
-      const dateHeaderStr = dt.toLocaleDateString('pt-BR', {
+      const rawDateStr = dt.toLocaleDateString('pt-BR', {
         day: '2-digit',
         month: 'long',
         year: 'numeric'
-      }).toUpperCase();
+      });
+      const dateHeaderStr = rawDateStr.charAt(0).toUpperCase() + rawDateStr.slice(1);
 
       if (dateHeaderStr !== lastDateHeader) {
         lastDateHeader = dateHeaderStr;
@@ -8587,49 +8593,48 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
       const timeStr = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 
-      // Cria um resumo de 2 linhas da Avaliação/Conduta ou Subjetivo para exibir no card (igual ao print 2)
       const isActivelyProcessingThis = (item.status === 'uploading' && state.activeProcessingProgress && state.activeProcessingProgress.consultId === item.id);
       const activePct = isActivelyProcessingThis ? Math.min(100, Math.max(0, Math.round(state.activeProcessingProgress.percent || 5))) : (item.status === 'uploading' ? 8 : 0);
       const activeStage = isActivelyProcessingThis
         ? (state.activeProcessingProgress.stageLabel || getStageDescriptionForPercent(activePct))
-        : '🎙️ Transcrevendo e organizando evolução clínica...';
+        : 'Organizando evolução clínica';
 
       let snippet = '';
       if (item.status === 'done' && item.evolutionText) {
         const cleanEvo = item.evolutionText
           .replace(/^#.*$/gm, '')
-          .replace(/\n+/g, ' • ')
+          .replace(/\n+/g, ' · ')
           .trim();
         snippet = cleanEvo.slice(0, 240);
       } else if (item.status === 'uploading') {
-        snippet = `${activeStage} (${activePct}% concluído)`;
+        snippet = `${activeStage.replace(/^[^\wÀ-ÿ]+\s*/, '')} (${activePct}% concluído)`;
       } else if (item.status === 'queued') {
-        snippet = 'Na fila — aguardando vez para transcrever e organizar (0%)...';
+        snippet = 'Na fila — aguardando processamento (0%)';
       } else if (item.status === 'error') {
         snippet = 'Pendente de processamento — clique para abrir e atualizar.';
       } else {
-        snippet = 'Atendimento em andamento...';
+        snippet = 'Atendimento em andamento';
       }
 
       let statusHTML = '';
       if (item.status === 'recording') {
         statusHTML = `<span class="q-status st-rec" id="qstatus_${item.id}">Em andamento</span>`;
       } else if (item.status === 'queued') {
-        statusHTML = `<span class="q-status st-queue" id="qstatus_${item.id}">⏳ 0% Na fila</span>`;
+        statusHTML = `<span class="q-status st-queue" id="qstatus_${item.id}">Na fila · 0%</span>`;
       } else if (item.status === 'uploading') {
-        statusHTML = `<span class="q-status st-up" id="qstatus_${item.id}">⚡ ${activePct}% — ${escapeHtml(activeStage.replace(/^[^\s]+\s*/, ''))}</span>`;
+        statusHTML = `<span class="q-status st-up" id="qstatus_${item.id}">${activePct}% · ${escapeHtml(activeStage.replace(/^[^\wÀ-ÿ]+\s*/, ''))}</span>`;
       } else if (item.status === 'done') {
-        statusHTML = `<span class="q-status st-done" id="qstatus_${item.id}">✅ 100% Pronto</span>`;
+        statusHTML = `<span class="q-status st-done" id="qstatus_${item.id}">Pronto</span>`;
       } else if (item.status === 'error') {
-        statusHTML = `<span class="q-status st-err" id="qstatus_${item.id}">⚠️ Atualizar</span>`;
+        statusHTML = `<span class="q-status st-err" id="qstatus_${item.id}">Atualizar</span>`;
       }
 
       const pecBadge = item.evolvedInPEC
-        ? `<span class="q-status st-done" style="background:#dcfce7;color:#166534;">☑️ Evoluído no PEC</span>`
-        : `<span class="q-status" style="background:#f1f5f9;color:#475569;">📌 Falta Evoluir</span>`;
+        ? `<span class="q-status st-done">Evoluído no PEC</span>`
+        : `<span class="q-status">Falta evoluir</span>`;
 
       const auditBadge = (item.auditAlerts && item.auditAlerts.length > 0)
-        ? `<span class="q-status" style="background:#fee2e2;color:#991b1b;border:1px solid #ef4444;font-weight:700;" title="${escapeHtml(item.auditAlerts.join(' • '))}">⚠️ ${item.auditAlerts.length} aviso(s)</span>`
+        ? `<span class="q-status st-err" title="${escapeHtml(item.auditAlerts.join(' • '))}">${item.auditAlerts.length} aviso(s)</span>`
         : '';
 
       const refCount = (Array.isArray(item.referrals) && item.referrals.length) || (item.referralText ? 1 : 0);
@@ -8637,7 +8642,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         ? item.referrals.map(r => r.specialty).filter(Boolean).join(', ')
         : (item.referralSpecialty || '');
       const refBadge = refCount > 0
-        ? `<span class="q-status" style="background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;font-weight:700;" title="Encaminhamento(s): ${escapeHtml(refSummary)}">🏛️ ${refCount === 1 ? escapeHtml(refSummary || 'Encaminhamento') : `${refCount} Encaminhamentos`}</span>`
+        ? `<span class="q-status" style="border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft);" title="Encaminhamento(s): ${escapeHtml(refSummary)}">${refCount === 1 ? escapeHtml(refSummary || 'Encaminhamento') : `${refCount} encaminhamentos`}</span>`
         : '';
 
       const showProgressBar = (item.status === 'uploading' || item.status === 'queued');
@@ -8645,7 +8650,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       card.className = 'history-card';
       card.innerHTML = `
         <div class="h-card-left">
-          <div class="h-doc-icon">${item.templateIcon || '📄'}</div>
+          <div class="h-doc-icon">${getClinicalIconSvg(item.templateId)}</div>
           <div class="h-card-body">
             <div class="h-patient-row">
               <span class="h-patient-name">${escapeHtml(item.patientLabel)}</span>
@@ -8656,15 +8661,15 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               ${refBadge}
             </div>
             <div class="h-snippet" id="qsnippet_${item.id}">${escapeHtml(snippet)}</div>
-            <div id="qbar_wrap_${item.id}" style="display:${showProgressBar ? 'block' : 'none'};width:100%;max-width:440px;height:6px;background:#e0e7ff;border-radius:99px;overflow:hidden;margin-top:6px;">
-              <div id="qbar_fill_${item.id}" style="width:${activePct}%;height:100%;background:linear-gradient(90deg,#4f46e5,#0d9488);border-radius:99px;transition:width 0.35s ease;"></div>
+            <div id="qbar_wrap_${item.id}" class="q-card-progress-wrap" style="display:${showProgressBar ? 'block' : 'none'};">
+              <div id="qbar_fill_${item.id}" class="q-card-progress-fill" style="width:${activePct}%;"></div>
             </div>
           </div>
         </div>
         <div class="h-card-right">
-          ${showProgressBar ? `<button type="button" class="btn-cancel-queue-card" data-cancel-id="${item.id}" style="padding: 4px 9px; border-radius: 6px; border: 1px solid #dc2626; background: #fee2e2; color: #991b1b; font-weight: 800; font-size: 11.5px; cursor: pointer; margin-right: 6px;" title="Cancelar transcrição ou retranscrição">✖ Cancelar</button>` : ''}
+          ${showProgressBar ? `<button type="button" class="btn btn-sm btn-danger-quiet btn-cancel-queue-card" data-cancel-id="${item.id}" title="Cancelar processamento">Cancelar</button>` : ''}
           <span class="h-time">${timeStr}</span>
-          <span style="color:#94a3b8;font-size:18px;font-weight:700;">›</span>
+          <span style="color:var(--text-muted);font-size:15px;">›</span>
         </div>
       `;
 
@@ -8806,15 +8811,15 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const titleEl = document.getElementById('viewPatientTitle');
     if (titleEl) titleEl.textContent = consult.patientLabel;
     const badgeEl = document.getElementById('viewTemplateBadge');
-    if (badgeEl) badgeEl.textContent = `${consult.templateIcon || '🩺'} ${consult.templateName}`;
+    if (badgeEl) badgeEl.textContent = consult.templateName;
     const srcBadge = document.getElementById('viewTranscriptionSourceBadge');
     if (srcBadge) {
       if (consult.transcriptionEngine === 'whisper-local') {
         srcBadge.style.display = 'inline-flex';
-        srcBadge.textContent = `🎙️ ${consult.whisperModelUsed || 'Whisper Local'}`;
+        srcBadge.textContent = `Motor: ${consult.whisperModelUsed || 'Local'}`;
       } else if (consult.transcriptionEngine === 'gemini-cloud') {
         srcBadge.style.display = 'inline-flex';
-        srcBadge.textContent = '☁️ Áudio: Gemini';
+        srcBadge.textContent = 'Motor: Nuvem';
       } else {
         srcBadge.style.display = 'none';
       }
@@ -8825,8 +8830,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const btnUploadPostVdText = document.getElementById('btnUploadPostVdAudioText');
     if (btnUploadPostVdText) {
       btnUploadPostVdText.textContent = (consult.templateId === 'visita_domiciliar')
-        ? '📂 + Enviar Áudio Pós-VD'
-        : '📂 + Enviar Áudio Extra';
+        ? '+ Enviar arquivo pós-VD'
+        : '+ Enviar arquivo extra';
     }
 
     let hasRealLocalChunks = false;
@@ -8847,11 +8852,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     if (btnRetranscribeGemini) {
       const hasRawAudioSaved = Boolean(hasRealLocalChunks || consult.remoteFileUri);
       btnRetranscribeGemini.style.display = hasRawAudioSaved ? 'inline-flex' : 'none';
-      if (consult.transcriptionEngine === 'whisper-local') {
-        btnRetranscribeGemini.textContent = '☁️ Não gostou? Re-transcrever no Gemini';
-      } else {
-        btnRetranscribeGemini.textContent = '☁️ Re-transcrever no Gemini';
-      }
+      btnRetranscribeGemini.textContent = 'Reprocessar na nuvem';
     }
 
     // Sincroniza a Barra de Troca de Modelo do Histórico
@@ -8878,15 +8879,10 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     const btnPec = document.getElementById('btnToggleEvolvedPEC');
     if (btnPec) {
-      if (consult.evolvedInPEC) {
-        btnPec.textContent = '☑️ Já Evoluído no PEC';
-        btnPec.style.background = '#dcfce7';
-        btnPec.style.color = '#166534';
-      } else {
-        btnPec.textContent = '📌 Marcar como Evoluído no PEC';
-        btnPec.style.background = '#e2e8f0';
-        btnPec.style.color = '#1e293b';
-      }
+      btnPec.classList.toggle('btn-is-evolved', Boolean(consult.evolvedInPEC));
+      btnPec.textContent = consult.evolvedInPEC ? 'Evoluído no PEC' : 'Marcar evoluído no PEC';
+      btnPec.style.background = '';
+      btnPec.style.color = '';
     }
 
     const btnRestoreVer = document.getElementById('btnRestorePrevVersion');
@@ -9949,13 +9945,14 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const keys = getSavedApiKeysList();
     const btn = document.getElementById('btnOpenApiKeyModal');
     if (!btn) return;
+    const keySvg = '<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>';
     if (keys.length > 0) {
       btn.innerHTML = keys.length > 1
-        ? `🔒 ${keys.length} Chaves Ativas`
-        : `🔒 1 Chave Ativa`;
+        ? `${keySvg}<span>${keys.length} chaves</span>`
+        : `${keySvg}<span>1 chave</span>`;
       btn.classList.add('key-ok');
     } else {
-      btn.innerHTML = `🔑 Credencial API`;
+      btn.innerHTML = `${keySvg}<span>Credenciais</span>`;
       btn.classList.remove('key-ok');
     }
   }
@@ -10112,25 +10109,25 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     container.innerHTML = `
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px, 1fr)); gap:8px; margin-bottom:10px;">
-        <div style="background:#ffffff; border:1px solid #bae6fd; border-radius:8px; padding:8px 10px;">
-          <div style="font-size:0.7rem; color:#0369a1; font-weight:700; text-transform:uppercase;">Chaves Configuradas</div>
-          <div style="font-size:1.05rem; font-weight:800; color:#0f172a; margin-top:2px;">🔑 ${keys.length} ${keys.length === 1 ? 'Chave' : 'Chaves'}</div>
-          <div style="font-size:0.71rem; color:#64748b;">Rotação automática ativa</div>
+        <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:var(--text-muted); font-weight:500;">Chaves configuradas</div>
+          <div class="tabular" style="font-size:16px; font-weight:600; color:var(--text-main); margin-top:2px;">${keys.length} ${keys.length === 1 ? 'chave' : 'chaves'}</div>
+          <div style="font-size:11.5px; color:var(--text-muted);">Rotação automática</div>
         </div>
-        <div style="background:#ffffff; border:1px solid #bbf7d0; border-radius:8px; padding:8px 10px;">
-          <div style="font-size:0.7rem; color:#15803d; font-weight:700; text-transform:uppercase;">Modelo Ativo (${activeModelLabel})</div>
-          <div style="font-size:1.05rem; font-weight:800; color:#15803d; margin-top:2px;">🟢 ${topSummary.totalAvail} disp. / ${topSummary.totalLimit}</div>
-          <div style="font-size:0.71rem; color:#64748b;">Usado hoje: <strong>${topSummary.totalUsed}</strong> req.</div>
+        <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:var(--text-muted); font-weight:500;">Modelo ativo (${activeModelLabel})</div>
+          <div class="tabular" style="font-size:16px; font-weight:600; color:var(--success); margin-top:2px;">${topSummary.totalAvail} / ${topSummary.totalLimit}</div>
+          <div style="font-size:11.5px; color:var(--text-muted);">Usado hoje: ${topSummary.totalUsed} req.</div>
         </div>
-        <div style="background:#ffffff; border:1px solid #ddd6fe; border-radius:8px; padding:8px 10px;">
-          <div style="font-size:0.7rem; color:#6d28d9; font-weight:700; text-transform:uppercase;">Soma Todos os Modelos</div>
-          <div style="font-size:1.05rem; font-weight:800; color:#4c1d95; margin-top:2px;">⚡ ${globalAllModelsAvail} disponíveis</div>
-          <div style="font-size:0.71rem; color:#64748b;">De ${globalAllModelsLimit} req/dia totais</div>
+        <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:var(--text-muted); font-weight:500;">Todos os modelos</div>
+          <div class="tabular" style="font-size:16px; font-weight:600; color:var(--accent); margin-top:2px;">${globalAllModelsAvail} disponíveis</div>
+          <div style="font-size:11.5px; color:var(--text-muted);">De ${globalAllModelsLimit} req/dia</div>
         </div>
-        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:8px 10px;">
-          <div style="font-size:0.7rem; color:#475569; font-weight:700; text-transform:uppercase;">Consumo Hoje</div>
-          <div style="font-size:1.05rem; font-weight:800; color:#0f172a; margin-top:2px;">📊 ${state.dailyConsultationsProcessed} atend.</div>
-          <div style="font-size:0.71rem; color:#64748b;">${globalRequestsTrackedToday} chamadas (${(state.dailyTokensUsed || globalTokensTrackedToday).toLocaleString('pt-BR')} tok)</div>
+        <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:var(--text-muted); font-weight:500;">Consumo hoje</div>
+          <div class="tabular" style="font-size:16px; font-weight:600; color:var(--text-main); margin-top:2px;">${state.dailyConsultationsProcessed} atend.</div>
+          <div style="font-size:11.5px; color:var(--text-muted);">${globalRequestsTrackedToday} chamadas (${(state.dailyTokensUsed || globalTokensTrackedToday).toLocaleString('pt-BR')} tok)</div>
         </div>
       </div>
       ${keyCardsHtml}
@@ -10582,16 +10579,16 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             handleExternalAudioUpload([reportFile]);
           }
           if (btn) {
-            btn.textContent = '🎙️ Gravar Relato Pós-VD na UBS';
-            btn.style.background = '#7c3aed';
+            btn.textContent = 'Relato pós-VD na UBS';
+            btn.style.background = '';
           }
         };
         vdUbsReportRecorder.start(1000);
         if (btn) {
-          btn.textContent = '⏹️ Finalizar Relato Pós-VD na UBS';
-          btn.style.background = '#dc2626';
+          btn.textContent = 'Finalizar relato pós-VD';
+          btn.style.background = 'var(--danger)';
         }
-        showToast('🎙️ Relatando na UBS como foi a VD e o que foi feito... Clique novamente no botão para finalizar.');
+        showToast('Relato pós-VD em andamento — clique novamente no botão para concluir.');
       } catch (err) {
         alert('Não foi possível acessar o microfone: ' + err.message);
       }
@@ -11502,16 +11499,18 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const btnCancel = document.getElementById('btnCancelRec');
     const statusDot = document.getElementById('recStatusDot');
     const statusLabel = document.getElementById('recStatusLabel');
+    const sessionStrip = document.getElementById('clinicalSessionStrip');
 
     if (state.isRecording) {
       btnStart.style.display = 'none';
       btnPause.style.display = 'inline-flex';
       btnStop.style.display = 'inline-flex';
       if (btnCancel) btnCancel.style.display = 'inline-flex';
-      btnPause.textContent = state.isPaused ? '▶️ Retomar' : '⏸️ Pausar';
+      btnPause.textContent = state.isPaused ? 'Retomar' : 'Pausar';
       statusDot.className = state.isPaused ? 'rec-dot paused' : 'rec-dot active';
+      if (sessionStrip) sessionStrip.classList.add('is-active');
       statusLabel.textContent = state.isPaused
-        ? 'Atendimento pausado'
+        ? 'Atendimento em pausa'
         : 'Atendimento em andamento';
     } else {
       btnStart.style.display = 'inline-flex';
@@ -11519,6 +11518,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       btnStop.style.display = 'none';
       if (btnCancel) btnCancel.style.display = 'none';
       statusDot.className = 'rec-dot';
+      if (sessionStrip) sessionStrip.classList.remove('is-active');
       statusLabel.textContent = 'Pronto para iniciar';
     }
   }
@@ -11535,7 +11535,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const stats = await window.ScribeDB.getStorageStats();
     const el = document.getElementById('diskUsageBadge');
     if (el) {
-      el.textContent = `💽 ${stats.totalAudioMB} MB (${stats.consultationCount})`;
+      el.textContent = `${stats.totalAudioMB} MB (${stats.consultationCount})`;
     }
   }
 
