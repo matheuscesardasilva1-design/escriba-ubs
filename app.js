@@ -2784,7 +2784,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_99', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_100', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -7297,7 +7297,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               updateTokenMonitorUI(model);
               renderApiKeysQuotaDashboard();
               allFailedByDailyQuota = false;
-              return { responseJson, modelUsed: model, keyIndex: kIdx + 1, keysTotal: keysToTry.length };
+              return { responseJson, modelUsed: model, keyIndex: kIdx + 1, keysTotal: keysToTry.length, usedWebGrounding: Boolean(hasToolsInBody && !disableToolsForThisModel) };
             }
 
             const errData = await res.json().catch(() => ({}));
@@ -7378,6 +7378,17 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             }
 
             if (res.status === 429 || res.status === 503) {
+              // Se a requisição usou Google Search Grounding (tools) e recebeu 429 na cota gratuita,
+              // NÃO marca o modelo como esgotado/desativado — apenas remove tools e reenvia no modo clínico direto!
+              if (res.status === 429 && hasToolsInBody && !disableToolsForThisModel) {
+                disableToolsForThisModel = true;
+                if (onStatusUpdate) {
+                  onStatusUpdate(`⚡ Busca Web sem cota gratuita em ${formatModelName(model)} — consultando no modo direto...`);
+                }
+                attempt--;
+                continue;
+              }
+
               const elDaily = document.getElementById('dailyTokenCounter');
               const isZeroLimit = /\blimit:\s*0\b/i.test(errMsg);
               const isDailyQuota = /per day|daily|quota exceeded.*day|free_tier_requests|retry in \d+h|\blimit:\s*20\b/i.test(errMsg);
@@ -7509,8 +7520,20 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         for (const gemmaModel of gemmaCandidates) {
           try {
             if (onStatusUpdate) onStatusUpdate(`⚡ Fallback de emergência (${formatModelName(gemmaModel)})...`);
+            const sysInstr = requestBody?.systemInstruction?.parts?.map(p => p.text || '').join('\n').trim() || '';
+            const gemmaContents = Array.isArray(requestBody.contents)
+              ? requestBody.contents.map((c, idx) => {
+                  if (idx === 0 && sysInstr && c?.role === 'user' && Array.isArray(c.parts)) {
+                    return {
+                      ...c,
+                      parts: [{ text: `${sysInstr}\n\n${c.parts[0]?.text || ''}` }, ...c.parts.slice(1)]
+                    };
+                  }
+                  return c;
+                })
+              : [];
             const gemmaBody = {
-              contents: requestBody.contents,
+              contents: gemmaContents,
               generationConfig: {
                 temperature: requestBody.generationConfig?.temperature ?? 0.1,
                 maxOutputTokens: Math.min(requestBody.generationConfig?.maxOutputTokens || 8192, 8192)
@@ -7527,7 +7550,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               recordKeyModelUsage(currentKey, gemmaModel, responseJson?.usageMetadata?.totalTokenCount || 0);
               updateTokenMonitorUI(gemmaModel);
               renderApiKeysQuotaDashboard();
-              return { responseJson, modelUsed: gemmaModel };
+              return { responseJson, modelUsed: gemmaModel, usedWebGrounding: false };
             }
           } catch (_) {}
         }
@@ -11837,7 +11860,10 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         actions.className = 'copilot-msg-actions';
         const meta = document.createElement('span');
         meta.style.cssText = 'font-size: 11px; color: var(--text-muted);';
-        meta.textContent = msg.modelLabel ? `Modelo: ${msg.modelLabel}` : 'Assistente APS';
+        const baseModelLabel = msg.modelLabel ? `Modelo: ${msg.modelLabel}` : 'Assistente APS';
+        meta.textContent = msg.webFallbackNote
+          ? `${baseModelLabel} · Modo direto (sem cota Web gratuita na chave)`
+          : baseModelLabel;
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'btn btn-secondary btn-sm';
@@ -11972,7 +11998,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         requestBody.tools = [{ google_search: {} }];
       }
 
-      const { responseJson, modelUsed } = await callGeminiWithFallbackAndRetry(
+      const { responseJson, modelUsed, usedWebGrounding } = await callGeminiWithFallbackAndRetry(
         requestBody,
         apiKey,
         (statusMsg) => {
@@ -11988,7 +12014,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         {
           fastTimeoutMs: 45000,
           maxRounds: 1,
-          allowGemmaFallback: !useWebSearch
+          allowGemmaFallback: true
         }
       );
 
@@ -12002,7 +12028,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         role: 'ai',
         text: answerText,
         sources,
-        modelLabel: formatModelName(modelUsed || '')
+        modelLabel: formatModelName(modelUsed || ''),
+        webFallbackNote: Boolean(useWebSearch && !usedWebGrounding)
       });
     } catch (err) {
       replaceLoadingMsg({
