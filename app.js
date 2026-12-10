@@ -2784,7 +2784,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_98', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_99', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -8970,31 +8970,6 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     }
     updateVdPendenciesConvertButtonVisibility(editor.value);
 
-    // Exibe os códigos CIAP-2 e CID-10 fora da evolução (em painel separado com cópia em 1 clique)
-    const cidBox = document.getElementById('cidCiapOutsideBox');
-    const cidList = document.getElementById('cidCiapChipsList');
-    if (cidBox && cidList) {
-      const codes = Array.isArray(consult.cidCiapCodes) ? consult.cidCiapCodes.filter(Boolean) : [];
-      if (codes.length > 0) {
-        cidBox.style.display = 'block';
-        cidList.innerHTML = '';
-        codes.forEach(codeStr => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'btn btn-secondary';
-          btn.style.cssText = 'padding: 4px 10px; font-size: 12px; background: #ffffff; border-color: #86efac; color: #14532d; font-weight: 700;';
-          btn.textContent = `📋 ${codeStr}`;
-          btn.addEventListener('click', (ev) => {
-            copyToClipboard(codeStr, `🏷️ Código copiado: ${codeStr}`, ev.currentTarget);
-          });
-          cidList.appendChild(btn);
-        });
-      } else {
-        cidBox.style.display = 'none';
-        cidList.innerHTML = '';
-      }
-    }
-
     const rawBox = document.getElementById('rawTranscriptBox');
     const rawTextEl = document.getElementById('rawTranscriptText');
     if (rawBox && rawTextEl) {
@@ -11832,6 +11807,11 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
       if (msg.role === 'user') {
         box.textContent = msg.text;
+      } else if (msg.isLoading) {
+        const loadingRow = document.createElement('div');
+        loadingRow.style.cssText = 'display:flex; align-items:center; gap:8px; color: var(--text-secondary); font-size: 12.5px;';
+        loadingRow.innerHTML = `<span class="spinner-ring"></span><span>${escapeHtml(msg.text || 'Consultando...')}</span>`;
+        box.appendChild(loadingRow);
       } else {
         const body = document.createElement('div');
         body.className = 'copilot-msg-body';
@@ -11915,7 +11895,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       return;
     }
 
-    const apiKey = getActiveApiKey();
+    const apiKey = getSavedApiKey();
     if (!apiKey) {
       showToast('⚠️ Configure sua Chave API do Gemini no topo para usar o Assistente Clínico.', 'warn');
       openApiKeyModal();
@@ -11930,7 +11910,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     }
 
     const { contextText } = buildAnonymousClinicalContext(scope);
-    const priorHistory = bucket.history.slice(-6).map(m => ({
+    const priorHistory = bucket.history.filter(m => !m.isLoading).slice(-6).map(m => ({
       role: m.role === 'user' ? 'user' : 'model',
       parts: [{ text: m.text }]
     }));
@@ -11944,6 +11924,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           : question));
 
     bucket.history.push({ role: 'user', text: displayQuestion });
+    const loadingMsg = { role: 'ai', text: 'Consultando diretrizes e contexto do caso...', isLoading: true };
+    bucket.history.push(loadingMsg);
     if (inputEl && !presetMode) inputEl.value = '';
     renderCopilotMessages(scope);
 
@@ -11953,6 +11935,16 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       sendBtn.disabled = true;
       sendBtn.textContent = 'Consultando...';
     }
+
+    const replaceLoadingMsg = (finalEntry) => {
+      const idx = bucket.history.indexOf(loadingMsg);
+      if (idx !== -1) {
+        bucket.history[idx] = finalEntry;
+      } else {
+        bucket.history.push(finalEntry);
+      }
+      renderCopilotMessages(scope);
+    };
 
     try {
       const useWebSearch = Boolean(webChk ? webChk.checked : true);
@@ -11984,6 +11976,11 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         requestBody,
         apiKey,
         (statusMsg) => {
+          const cleanStatus = (statusMsg || '').replace(/^[^\wÀ-ÿ]+\s*/, '').trim();
+          if (cleanStatus) {
+            loadingMsg.text = cleanStatus;
+            renderCopilotMessages(scope);
+          }
           if (sendBtn && statusMsg) {
             sendBtn.textContent = statusMsg.includes('429') ? 'Alternando chave...' : 'Consultando...';
           }
@@ -12001,21 +11998,19 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         throw new Error('Resposta vazia retornada pelo modelo.');
       }
       const sources = extractGroundingSources(responseJson);
-      bucket.history.push({
+      replaceLoadingMsg({
         role: 'ai',
         text: answerText,
         sources,
         modelLabel: formatModelName(modelUsed || '')
       });
-      renderCopilotMessages(scope);
     } catch (err) {
-      bucket.history.push({
+      replaceLoadingMsg({
         role: 'ai',
         text: `Não foi possível concluir a consulta agora: ${err.message || 'falha de rede/cota'}.`,
         sources: [],
         modelLabel: 'Erro'
       });
-      renderCopilotMessages(scope);
       showToast(`Erro no Assistente Clínico: ${err.message || 'tente novamente'}`, 'error');
     } finally {
       bucket.busy = false;
