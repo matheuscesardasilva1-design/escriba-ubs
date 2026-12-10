@@ -105,8 +105,8 @@ Ciente, concordante e sem dúvidas`
 # Vacinas:
 
 SUBJETIVO
-Paciente comparece acompanhado(a) [do familiar se citado no áudio]. Familiar relata que a criança está bem.
-Alimentação: [descrever aleitamento/fórmula, volume aproximado e introdução alimentar de forma objetiva].
+Paciente comparece acompanhado(a) [do familiar se citado no áudio]. [Descrever integralmente motivo da consulta, queixas/intercorrências, histórico recente e sintomas negados pertinentes.]
+Alimentação e hábitos: [descrever aleitamento/fórmula, marca, volume/diluição/frequência, introdução alimentar, suplementação, sono, evacuações, telas/creche/cuidadores se citados no áudio ou notas.]
 
 OBJETIVO
 BEG, MUC, ativo, eupneico em ar ambiente, anictérico e acianótico
@@ -1003,6 +1003,10 @@ window.buildMedicalEvolutionPrompt = function(templateObj, quickNotes, zScoreSum
   const parsedPrev = window.parsePreviousConsultationData(previousConsultationText);
   const isPrenatalTemplate = templateObj.id === 'prenatal';
   const effectivePatientSex = isPrenatalTemplate ? 'F' : (patientSex || '');
+  const isPuericulturaTemplate = templateObj.id === 'puericultura';
+  const isInterconsultaTemplate = templateObj.id === 'interconsulta';
+  const isLgbtTemplate = templateObj.id === 'lgbt_primeira' || templateObj.id === 'lgbt_seguimento';
+  const isGeralTemplate = templateObj.id === 'geral';
   const isTelessaudeTemplate = templateObj.id === 'telessaude';
   const isVdTemplate = templateObj.id === 'visita_domiciliar';
   const isFreeDictationTemplate = templateObj.id === 'ditado_tecnico';
@@ -1130,15 +1134,16 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
   * "Contradizendo relato anterior..."
   * "O médico conversou com o paciente..."
 - O "SUBJETIVO" CONTÉM EXCLUSIVAMENTE A VOZ E A ANAMNESE DO PACIENTE:
-  * No SUBJETIVO, coloque SOMENTE as queixas, sintomas, história da doença atual, tolerabilidade a remédios, hábitos de vida referidos (álcool, tabaco, sono, substâncias), sintomas que o paciente nega ("Nega febre...", "Nega sintomas de anemia...") e demandas ou dúvidas trazidas pelo paciente (ex.: "Demonstra interesse em iniciar terapia hormonal e questiona sobre critérios para mastectomia", "Manifesta desejo de ser doador de órgãos").
+  * No SUBJETIVO, coloque SOMENTE as queixas, sintomas, história da doença atual, tolerabilidade a remédios, hábitos de vida referidos (álcool, tabaco, sono, substâncias), sintomas que o paciente nega ("Nega febre...", "Nega sintomas...") e demandas ou dúvidas trazidas pelo paciente${isLgbtTemplate ? ' (ex.: "Demonstra interesse em iniciar terapia hormonal e questiona sobre critérios para mastectomia", "Manifesta desejo de ser doador de órgãos")' : ''}.
 - É ERRO MÉDICO GRAVÍSSIMO COLOCAR ORIENTAÇÕES, CONDUTAS OU ENCAMINHAMENTOS DENTRO DO SUBJETIVO:
   * NENHUMA orientação médica pode ficar no SUBJETIVO!
-  * Se o médico explicou que precisa compensar a anemia antes de iniciar testosterona -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!
+${isLgbtTemplate ? `  * Se o médico explicou que precisa compensar a anemia antes de iniciar testosterona -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!
   * Se o médico orientou cessar cigarro ou maconha pelo risco de trombose/eritrocitose -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!
   * Se o médico encaminhou para mastectomia via GERCON e orientou acompanhar a fila -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!
   * Se o médico orientou musculação/atividade física ou orientações dietéticas -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!
   * Se o médico orientou sobre doação de órgãos -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!
-  * Se o médico prescreveu Ferripolimaltose ou qualquer medicação -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!
+  * Se o médico prescreveu Ferripolimaltose ou qualquer medicação -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!` : `  * Se o médico explicou alguma conduta, dieta, hidratação, cessação de tabagismo ou manobra de desengasgo -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!
+  * Se o médico solicitou exame, encaminhou (ex.: GERCON) ou prescreveu/ajustou medicação -> ISSO É CONDUTA! NUNCA COLOQUE NO SUBJETIVO!`}
   * REGRA DE OURO: Se é plano, conselho, orientação ao paciente, pedido de exame, encaminhamento ou receita, VAI PARA A CONDUTA! O SUBJETIVO é estritamente a fala, queixa e relato do paciente.
 - TRAVA OBRIGATÓRIA PARA ÁUDIO DE TESTE / NADA A VER / SILÊNCIO:
   Se o áudio anexado NÃO for uma consulta médica real (por exemplo: teste rápido ou ruído/silêncio) e não houver notas clínicas, evolução prévia nem PDF de exame anexado:
@@ -1155,7 +1160,7 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
     1) Cabeçalho "#" EXCLUSIVO para condições CRÔNICAS / comorbidades permanentes / antecedentes cirúrgicos relevantes (# Comorbidade) + # MUC:, # Tabagista:, # Alergias: (PROIBIDO colocar queixas agudas de hoje nas "#")
     2) SUBJETIVO (Anamnese completa e queixas em linguagem médica formal)
     3) OBJETIVO (Ectoscopia base, sinais vitais e exame físico estruturado)
-    4) EXAMES COMPLEMENTARES (e ULTRASSONOGRAFIA apenas no Pré-Natal)
+    4) EXAMES COMPLEMENTARES${isPrenatalTemplate ? ' e ULTRASSONOGRAFIA' : ''} (somente se houver exames avaliados hoje${isPrenatalTemplate ? ' ou anteriores do Pré-Natal' : ''})
     5) AVALIAÇÃO (Hipóteses diagnósticas sem traços e sem códigos CID-10 no texto)
     6) CONDUTA (Em 1ª pessoa verbal do médico: Prescrevo, Oriento, Explico, Renovo medicações de uso contínuo, sem tópicos)
     7) PLANO (OBRIGATÓRIO criar o título isolado "PLANO" em maiúsculas ao final, separado abaixo da CONDUTA, sempre que houver qualquer ação, exame, encaminhamento, reavaliação ou meta planejada para próximas consultas ou condicionada a resultados/evolução!)
@@ -1173,7 +1178,7 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
      * Quando houver evolução prévia, MANTENHA 100% das linhas "#" de patologias crônicas e antecedentes prévios (ex.: "# HAS", "# DM2", "# Prematuro de 34+4", "# HIV", "# Hipotireoidismo") e suas sub-linhas com traço ("- ..."). PORÉM, se uma pendência cirúrgica antiga (ex.: "- Plano CX no HVN", "- Aguardando cirurgia") JÁ FOI REALIZADA, substitua pela informação pós-operatória real.
      * PROIBIÇÃO CRÍTICA NAS "#": JAMAIS insira nas linhas "#" do topo diagnósticos novos feitos/levantados NA CONSULTA DE HOJE — especialmente **hipovitaminoses** ("Hipovitaminose D", "Deficiência de vitamina D/B12"), achados de exames de hoje, queixas/infecções agudas (IVAS, gripe, diarreia, ITU, dermatite) ou idade corrigida ("# IC: ..."). Diagnósticos novos de hoje pertencem ESTRITAMENTE à seção "AVALIAÇÃO" (e seu tratamento à "CONDUTA")! Apenas patologias crônicas PRÉVIAS já presentes na evolução anterior pertencem ao cabeçalho "#".
      * PACIENTE HÍGIDO / SEM COMORBIDADES: Se o paciente (ou responsável/familiar) informar explicitamente que NÃO tem problemas de saúde / não tem doenças crônicas / é saudável, escreva na primeira linha "#" acima de "# MUC:": "# Nega comorbidades" (e preencha "# MUC: Nega" se não usar medicações contínuas, e "# Alergias: Nega" se negar alergias).
-   - PADRÃO OBRIGATÓRIO DO HISTÓRICO OBSTÉTRICO (PARIDADE) NO PRÉ-NATAL:
+${isPrenatalTemplate ? `   - PADRÃO OBRIGATÓRIO DO HISTÓRICO OBSTÉTRICO (PARIDADE) NO PRÉ-NATAL:
      * NUNCA assuma "G01" como padrão se a paridade não foi informada!
      * Quando a paridade constar na evolução anterior, nas notas ou for falada no áudio, escreva SEMPRE no formato compacto sem espaços com 2 dígitos após o G: exemplo "# G01PV0PC0A0", "# G02PV1PC0A0", "# G03PV1PC1A0", mantendo na linha de baixo qualquer observação com traço "- " que já existia (ex.: "- Gestação atual planejada"). Se a paridade não foi informada em lugar nenhum, mantenha "# G PV PC A" em branco para o médico preencher.
    - PADRÃO OBRIGATÓRIO DA IDADE GESTACIONAL ("# IG") E PRESERVAÇÃO DOS DADOS DA ECOGRAFIA:
@@ -1197,25 +1202,26 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
        - COVID: [data ou Pendente]
      * REGRA CRÍTICA ANTI-DUPLICAÇÃO DE VACINAS: Se uma vacina (como DTPA, DT/Antitetânica, VSR/VVSR, COVID/COVID19, Influenza ou Hepatite B) JÁ POSSUI DATA DE APLICAÇÃO na evolução anterior ou na consulta atual (ex.: "- DTPA: 26/10/2026"), é TERMINANTEMENTE PROIBIDO escrever outra linha "- DTPA: Pendente"! Substitua "Pendente" pela data real aplicada e mantenha apenas UMA linha para cada vacina!
    - ATUALIZAÇÃO OBRIGATÓRIA DE "# TOXO:" NO CABEÇALHO:
-     * Se houver exame de Toxoplasmose (IgM e IgG), atualize obrigatoriamente a linha "# TOXO:" no cabeçalho informando se é Suscetível (IgG NR e IgM NR) ou Imune (IgG R e IgM NR) com a respectiva data.
+     * Se houver exame de Toxoplasmose (IgM e IgG), atualize obrigatoriamente a linha "# TOXO:" no cabeçalho informando se é Suscetível (IgG NR e IgM NR) ou Imune (IgG R e IgM NR) com a respectiva data.` : ''}
    - REGRA ESTRITA DA "# MUC:" (MEDICAÇÕES EM USO NO MOMENTO DA CONSULTA — SEM MISTURAR DOSES, SEM LINHAS SOLTAS "- MEDICAMENTO" E SEM INCLUIR PRESCRIÇÃO NOVA DE HOJE!):
      * Liste na "# MUC:" todas as medicações que o paciente já estava em uso ao chegar na consulta de hoje (incluindo medicações contínuas da última consulta, separadas por vírgula com nome + concentração + posologia exata de cada uma).
      * NÃO deixe linhas soltas com traço "- Omeprazol..." fora da "# MUC:", e NÃO coloque na "# MUC:" medicações prescritas pela primeira vez na consulta de HOJE!
-   - PUERICULTURA (ALIMENTAÇÃO APENAS NO SUBJETIVO):
-     * Na Puericultura, NUNCA coloque "# Alimentação:" no cabeçalho "#" inicial! O tópico "Alimentação:" fica dentro do "SUBJETIVO".
+${isPuericulturaTemplate ? `   - PUERICULTURA (ALIMENTAÇÃO APENAS NO SUBJETIVO):
+     * Na Puericultura, NUNCA coloque "# Alimentação:" no cabeçalho "#" inicial! O tópico "Alimentação:" fica dentro do "SUBJETIVO".` : ''}
    - REGISTRO DO FAMILIAR / ACOMPANHANTE E PROIBIÇÃO DE CONTRADIÇÕES:
      * Se um acompanhante for citado no áudio DE HOJE com nome/parentesco explícitos, registre no início do SUBJETIVO. Se o nome ou parentesco não foi explicitamente falado, NUNCA invente nomes próprios (como "Joel") nem parentesco ("filho")!
-     * Se a gestante/paciente relatar QUALQUER queixa, dor, sintoma, ida à emergência ou sinal de alarme no áudio, REMOVA IMEDIATAMENTE as frases padrão "Paciente refere estar bem, sem queixas", "Familiar relata que paciente está bem", "Nega intercorrências" e "Sem demais queixas", e apague "Nega [sintoma]" para qualquer sintoma que ela tenha apresentado!
+     * Se o paciente/acompanhante relatar QUALQUER queixa, dor, sintoma, ida à emergência ou sinal de alarme no áudio, REMOVA IMEDIATAMENTE as frases padrão "Paciente refere estar bem, sem queixas", "Familiar relata que paciente está bem", "Nega intercorrências" e "Sem demais queixas", e apague "Nega [sintoma]" para qualquer sintoma apresentado!
 
 2. REDAÇÃO MÉDICA FORMAL NO SUBJETIVO & PROIBIÇÃO ABSOLUTA DE CONDUTAS OU LINGUAGEM DE IA:
    - SEPARAÇÃO ESTRITA: O SUBJETIVO É EXCLUSIVAMENTE A VOZ E HISTÓRIA DO PACIENTE!
      * É TERMINANTEMENTE PROIBIDO colocar qualquer fala, conselho, orientação médica, encaminhamento ou prescrição do médico dentro do SUBJETIVO!
      * NUNCA escreva frases como "Médico orientou", "Médico reforçou", "Médico explicou", "Realizado encaminhamento" dentro do SUBJETIVO! Toda e qualquer orientação ou encaminhamento falado pelo médico durante a consulta pertence OBRIGATORIAMENTE à seção CONDUTA.
-   - LINGUAGEM SEMIOLÓGICA TÉCNICA, SÍNTESE CLÍNICA INTELIGENTE (NÃO TRANSCRIÇÃO LITERAL DE CONVERSA!) E ORGANIZAÇÃO EM PARÁGRAFOS:
-     * COMPREENSÃO E SÍNTESE CLÍNICA (PROIBIDO TRANSCREVER CONVERSA LITERALMENTE): Você NÃO deve despejar cada frase falada na conversa em blocos enormes! Leia e COMPREENDA o significado clínico do diálogo para sintetizar de forma objetiva, organizada e limpa em parágrafos curtos por tema (1º Motivo da consulta / HDA; 2º Alimentação / comorbidades / revisão; 3º Adesão medicamentosa e demandas administrativas). Descarte detalhes coloquiais irrelevantes para o prontuário (ex.: tipo de frasco/galão usado na lavagem nasal, por que não comprou determinada fruta no mercado, reprodução literal de balbucios como "na-na-na", comentários sobre rascunho), mantendo 100% das informações clinicamente relevantes (sintomas, tempo, alimentação/fórmula e volume, doses, exames, solicitações e marcos reais do desenvolvimento em frase objetiva)!
-     * Escreva o "SUBJETIVO" SEMPRE em linguagem médica técnica, formal, clara e concisa. PROIBIDO iniciar com nome/apelido entre parênteses como "Paciente (Dona Maria)" ou "Paciente (Seu João)" — escreva simplesmente "Paciente comparece...".
-     * TRADUÇÃO OBRIGATÓRIA PARA TERMINOLOGIA MÉDICA TÉCNICA (SEM OMITIR NENHUM SINTOMA): Converta 100% das expressões leigas/coloquiais do diálogo para termos semiológicos técnicos de prontuário (ex.: "falta de ar" → dispneia; "batedeira/coração acelerado" → palpitações; "ardência ao urinar" → disúria; "urinar toda hora" → polaciúria; "dor de cabeça" → cefaleia; "enjoo" → náuseas; "azia/queimação" → pirose; "barriga estufada" → distensão abdominal; "dor nas juntas" → artralgia; "formigamento/dormência" → parestesia; "fraqueza/cansaço" → astenia/fadiga; "inchaço nas pernas" → edema de membros inferiores; "catarro" → expectoração; "sangue nas fezes" → hematoquezia).
-     * COBERTURA CLÍNICA TEMÁTICA (ZERO OMISSÃO DO QUE É IMPORTANTE): Agrupe e sintetize por tema clínico TODOS os dados clinicamente relevantes do início, meio e fim da consulta (queixas principais e secundárias, sintomas negados pertinentes, achados examinados, hipóteses, doses exatas, pedidos/atestados/declarações e orientações), conectando trechos espalhados no assunto certo. REGRA DE OURO: Na dúvida se uma informação é clinicamente útil, INCLUA-A no tópico correto; descarte apenas conversa social fora do contexto médico e repetições literais.
+   - COBERTURA CLÍNICA 100% INTEGRAL (ZERO OMISSÃO) & ORGANIZAÇÃO POR TEMA:
+     * Leia a consulta do primeiro ao último segundo e organize o SUBJETIVO em linguagem médica técnica formal, agrupando por tema clínico (1º Motivo da consulta / HDA completa; 2º Queixas secundárias, revisão de sistemas e sintomas negados pertinentes; 3º História pregressa, alimentação/fórmulas/volumes e hábitos — sono, evacuações, telas, creche/escola, tabagismo, etilismo; 4º Adesão medicamentosa e demandas administrativas).
+     * PRESERVE 100% DE TODOS OS FATOS CLÍNICOS RELEVANTES: toda queixa principal e secundária, tempo de evolução, intensidade/fatores de melhora ou piora, passagens por emergência/hospital, sintomas negados pertinentes, hábitos de vida, alimentação/volumes, marcos do desenvolvimento, medicações com doses/posologias exatas, achados de exame físico, exames, explicações/orientações, atestados, encaminhamentos e retorno citados no início, meio ou fim da consulta ou nas Anotações Rápidas!
+     * NUNCA RESUMA NEM CORTE FATOS CLÍNICOS PARA DEIXAR O TEXTO CURTO: descarte APENAS saudações sociais ("bom dia, pode sentar") e repetições literais idênticas da mesma frase. Na dúvida se uma informação clínica ou detalhe de história é útil para o prontuário, INCLUA-A no tópico correto!
+     * PROIBIDO iniciar com nome/apelido entre parênteses como "Paciente (Dona Maria)" — escreva simplesmente "Paciente comparece...".
+     * TRADUÇÃO PARA TERMINOLOGIA MÉDICA TÉCNICA (SEM OMITIR NENHUM SINTOMA): Converta expressões leigas/coloquiais para termos semiológicos formais (ex.: "falta de ar" → dispneia; "batedeira" → palpitações; "ardência ao urinar" → disúria; "urinar toda hora" → polaciúria; "dor de cabeça" → cefaleia; "enjoo" → náuseas; "azia" → pirose; "barriga estufada" → distensão abdominal; "dor nas juntas" → artralgia; "formigamento/dormência" → parestesia; "fraqueza/cansaço" → astenia/fadiga; "inchaço nas pernas" → edema de membros inferiores; "catarro" → expectoração; "sangue nas fezes" → hematoquezia).
      * É TERMINANTEMENTE PROIBIDO escrever gírias, onomatopeias ou coloquialismos chulos no SUBJETIVO!
    - IMPORTAÇÃO OBRIGATÓRIA DO CONTROLE DE HGT E CONTROLE DE PA (SEMPRE NO SUBJETIVO — PROIBIDO OMITIR OU JOGAR EM OBJETIVO/EXAMES!):
      * Sempre que o médico descrever, ler no áudio, digitar nas Anotações Rápidas ou anexar foto/PDF de Controle de HGT (glicemia capilar / dextro / perfil glicêmico domiciliar) ou Controle de PA (MRPA / aferições domiciliares de pressão arterial), É ESTRITAMENTE OBRIGATÓRIO importar 100% dos valores, horários, datas, faixas, picos e hipoglicemias descritos para o final do "SUBJETIVO" sem traço inicial, exatamente no formato limpo:
@@ -1241,10 +1247,10 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
    - NUNCA copie o exame físico antigo (PA, Peso, AU, BCF da consulta passada) como se fosse o de hoje!
 
 4. REGRA ESTRITA DE EXAMES COMPLEMENTARES (ORDEM CRONOLÓGICA ESTRITA, ZERO DUPLICAÇÃO E ZERO TÍTULOS REPLICADOS!):
-   - ${hasAnyExamsToFormat ? 'Há exames complementares a registrar! Inclua-os logo após o OBJETIVO e antes da AVALIAÇÃO.' : 'Se NÃO houver exames trazidos/anexados/falados na consulta de HOJE, NÃO crie o bloco EXAMES COMPLEMENTARES e NÃO copie exames da evolução antiga.'}
    - ${isPrenatalTemplate
      ? 'NO PRÉ-NATAL (MANUTENÇÃO OBRIGATÓRIA DE 100% DOS EXAMES DA EVOLUÇÃO ANTIGA + ADIÇÃO DOS NOVOS EM ORDEM CRONOLÓGICA ESTRITA): Quando houver evolução prévia de Pré-Natal com exames registrados, mantenha TODOS os exames anteriores ("- LABS DD/MM/AAAA: ..." e "- US ... (DD/MM/AAAA): ...") e inclua os exames novos, ordenando SEMPRE da data mais antiga para a data mais recente (ordem cronológica crescente) e NUNCA duplicando a mesma data de exame!'
      : 'PROIBIÇÃO ABSOLUTA DE COPIAR EXAMES DA EVOLUÇÃO ANTIGA NO SOAP E DEMAIS CONSULTAS: Nesta modalidade de consulta, É TERMINANTEMENTE PROIBIDO copiar os exames ("- LABS ..." ou "- US ...") que estavam na evolução antiga! Registre em EXAMES COMPLEMENTARES SOMENTE os exames novos avaliados/trazidos na consulta de HOJE. Se não houver exames novos hoje, omita a seção EXAMES COMPLEMENTARES.'}
+   - ${hasAnyExamsToFormat ? `Há exames complementares a registrar! Inclua-os logo após o OBJETIVO e antes da AVALIAÇÃO.
    - PROIBIÇÃO ABSOLUTA DE REPLICAR PALAVRAS COMO "ULTRASSONOGRAFIAS / IMAGEM", "EXAMES DE IMAGEM" OU "- LABORATORIAIS:":
      * No Pré-Natal, use EXCLUSIVAMENTE o título "EXAMES COMPLEMENTARES" (seguido diretamente pelas linhas "- LABS DD/MM/AAAA: ...") e o título "ULTRASSONOGRAFIA" (seguido diretamente pelas linhas "- US ... (DD/MM/AAAA): ...").
      * JAMAIS escreva subtítulos extras como "ULTRASSONOGRAFIAS / IMAGEM", "EXAMES DE IMAGEM", "- LABORATORIAIS:" ou "LABORATORIAIS:"!
@@ -1261,12 +1267,13 @@ Você está redigindo o prontuário como o PRÓPRIO MÉDICO ASSISTENTE. O prontu
        - Sempre que houver perfil do ferro com Ferro sérico ("Ferro") e TIBC / CTLF / CLLF / Transferrina, calcule automaticamente o Índice de Saturação de Transferrina em % (IST = Ferro / TIBC * 100; ou se houver apenas Transferrina sem TIBC: TIBC = Transferrina * 1,25) e coloque ao lado a indicação "(calculado)" usando EXCLUSIVAMENTE os números reais do laudo.
      * SANGUE OCULTO NAS FEZES SEMPRE COM A SIGLA "SOF" NA MESMA LINHA DOS DEMAIS EXAMES:
        - Quando houver Pesquisa de Sangue Oculto nas Fezes, inclua OBRIGATORIAMENTE em conjunto com os demais exames na mesma linha "- LABS DD/MM/AAAA:" usando a sigla "SOF" ("SOF negativo" ou "SOF positivo"). NUNCA coloque em linha separada!
-${hasAnyExamsToFormat ? `     * Use OBRIGATORIAMENTE este formato de siglas (substituindo [val] APENAS pelos resultados REAIS existentes no laudo/fala do paciente de HOJE — JAMAIS inclua exames que não existem no laudo!):
-       - LABS DD/MM/AAAA: Hb [val] | Ht [val] | VCM [val] | Leuco [val] | Plaq [val] | RNI [val] | KPTT [val] | GJ [val] | HbA1c [val]% | CT [val] | HDL [val] | LDL [val] | TAG [val] | Creat [val] | TFG [val] (CKD-EPI G[x]) | Ureia [val] | TGO [val] | TGP [val] | GGT [val] | BT [val] | FA [val] | PCR [val] | Ferro [val] | Ferritina [val] | Transferrina [val] | TIBC [val] | IST [val]% (calculado) | TSH [val] | T4L [val] | B12 [val] | Na [val] | K [val] | EQU [resultado] | EPF [resultado] | SOF [resultado]` : `     * 🚨 ALERTA CRÍTICO DE SEGURANÇA DO PACIENTE: NÃO HÁ EXAMES ANEXADOS OU DIGITADOS NESTA CONSULTA! É TERMINANTEMENTE PROIBIDO criar o bloco "EXAMES COMPLEMENTARES" ou inventar qualquer resultado laboratorial ou de imagem — somente crie "EXAMES COMPLEMENTARES" se o médico ou paciente tiver falado EXPLICITAMENTE um resultado de exame real na transcrição de HOJE!`}
+     * Use OBRIGATORIAMENTE este formato de siglas (substituindo [val] APENAS pelos resultados REAIS existentes no laudo/fala do paciente de HOJE — JAMAIS inclua exames que não existem no laudo!):
+       - LABS DD/MM/AAAA: Hb [val] | Ht [val] | VCM [val] | Leuco [val] | Plaq [val] | RNI [val] | KPTT [val] | GJ [val] | HbA1c [val]% | CT [val] | HDL [val] | LDL [val] | TAG [val] | Creat [val] | TFG [val] (CKD-EPI G[x]) | Ureia [val] | TGO [val] | TGP [val] | GGT [val] | BT [val] | FA [val] | PCR [val] | Ferro [val] | Ferritina [val] | Transferrina [val] | TIBC [val] | IST [val]% (calculado) | TSH [val] | T4L [val] | B12 [val] | Na [val] | K [val] | EQU [resultado] | EPF [resultado] | SOF [resultado]
    - TÍTULO CORRETO DA SEÇÃO DE EXAMES:
      * Na Consulta Geral (SOAP) e demais consultas fora do Pré-Natal, coloque tanto os exames laboratoriais ("- LABS ...") quanto os exames de imagem ("- TC ...", "- USG ...", "- RX ...", "- ECOCARDIO ...") dentro da seção "EXAMES COMPLEMENTARES" (NUNCA coloque uma Tomografia "- TC" debaixo do título "ULTRASSONOGRAFIA"!).
      * Apenas na Consulta de Pré-Natal separe em "EXAMES COMPLEMENTARES" (para "- LABS") e "ULTRASSONOGRAFIA" (para "- US OBSTÉTRICA / MORFOLÓGICA").
-   - PROIBIDO ESCREVER "N/R" OU "Não realizado" para exames que não constam no laudo.
+   - PROIBIDO ESCREVER "N/R" OU "Não realizado" para exames que não constam no laudo.` : `🚨 ALERTA CRÍTICO DE SEGURANÇA DO PACIENTE: NÃO HÁ EXAMES ANEXADOS OU DIGITADOS NESTA CONSULTA!
+   - É TERMINANTEMENTE PROIBIDO criar o bloco "EXAMES COMPLEMENTARES" ou inventar qualquer resultado laboratorial ou de imagem — somente crie "EXAMES COMPLEMENTARES" (em formato compacto "- LABS DD/MM/AAAA: ..." ou "- [IMAGEM]: ...", sem unidades de medida e sem escrever "N/R") se o médico ou paciente tiver falado EXPLICITAMENTE um resultado de exame real na transcrição de HOJE!`}
 
 5. REGRA ESTRITA DA AVALIAÇÃO (SEM NUMERAÇÃO E CADA DIAGNÓSTICO EM SUA PRÓPRIA LINHA SEPARADA):
    - Na seção AVALIAÇÃO, liste cada hipótese diagnóstica / problema clínico avaliado em SUA PRÓPRIA LINHA SEPARADA (com quebra de linha \\n).
@@ -1300,46 +1307,34 @@ ${hasAnyExamsToFormat ? `     * Use OBRIGATORIAMENTE este formato de siglas (sub
    - É TERMINANTEMENTE PROIBIDO usar frases genéricas no PLANO (como "Seguimento ambulatorial na APS conforme necessidade clínica", "Sem pendências", "Acompanhamento ambulatorial").
    - Um agendamento simples sem ação clínica associada ("Retorno em 30 dias") pertence à CONDUTA, não ao PLANO.
 
-8. REGRAS ESPECÍFICAS DE TELESSAÚDE, INTERCONSULTA, PUERICULTURA, PRÉ-NATAL E VISITA DOMICILIAR:
-   - No PRÉ-NATAL (OBSTETRÍCIA):
-     * A paciente é SEMPRE do sexo Feminino (F).
-   - Na INTERCONSULTA COM A ENFERMAGEM:
+${(isPrenatalTemplate || isInterconsultaTemplate || isTelessaudeTemplate || isPuericulturaTemplate || isVdTemplate) ? `8. REGRAS ESPECÍFICAS DO MODELO ATIVO (${templateObj.name}):
+${isPrenatalTemplate ? `   - No PRÉ-NATAL (OBSTETRÍCIA):
+     * A paciente é SEMPRE do sexo Feminino (F).` : ''}${isInterconsultaTemplate ? `   - Na INTERCONSULTA COM A ENFERMAGEM:
      * ${soapSubtypeHeader && /resumid/i.test(soapSubtypeHeader) ? `O médico selecionou a VERSÃO RESUMIDA:
        NÃO gere cabeçalho '#', NÃO inclua MUC nem patologias prévias, e NÃO divida em blocos de SUBJETIVO, OBJETIVO, AVALIAÇÃO e CONDUTA.
        Gere estritamente o título "## INTERCONSULTA COM A ENFERMAGEM ##" seguido de TEXTO CORRIDO DETALHADO E OBJETIVO para ditado rápido, relatando a interconsulta a pedido da enfermagem, dados clínicos, exame direcionado se houver, diagnóstico e as condutas pactuadas alinhadas com a equipe de enfermagem.` : `O médico selecionou a VERSÃO COMPLETA:
-       Siga rigorosamente a estrutura padrão completa com cabeçalho "#", "# MUC:", "# Alergias:", SUBJETIVO, OBJETIVO, AVALIAÇÃO e CONDUTA (e PLANO apenas se o médico citou ações futuras).`}
-   - Na DISCUSSÃO COM TELESSAÚDE (TELECONSULTORIA):
+       Siga rigorosamente a estrutura padrão completa com cabeçalho "#", "# MUC:", "# Alergias:", SUBJETIVO, OBJETIVO, AVALIAÇÃO e CONDUTA (e PLANO apenas se o médico citou ações futuras).`}` : ''}${isTelessaudeTemplate ? `   - Na DISCUSSÃO COM TELESSAÚDE (TELECONSULTORIA):
      * DEIXE EXCLUSIVAMENTE A PARTE DA CONDUTA! É TERMINANTEMENTE PROIBIDO gerar blocos de SUBJETIVO, OBJETIVO ou AVALIAÇÃO e PROIBIDO importar cabeçalho '#' com comorbidades anteriores!
      * A evolução do Telessaúde deve conter estritamente o título "## DISCUSSÃO COM TELESSAÚDE (TELECONSULTORIA) ##" e a seção "CONDUTA". NADA MAIS!
-     * Na CONDUTA: transcreva e estruture toda a discussão da Teleconsultoria, contextualização do caso, considerações do teleconsultor, parecer especializado, orientações diagnósticas e plano terapêutico alinhado em TEXTO CORRIDO DETALHADO (em 1ª pessoa do médico: "Discuto caso com a teleconsultoria do Telessaúde...", "Alinho conduta...", "Oriento...", "Prescrevo..."), sem tópicos e sem listas numeradas, preservando todas as orientações especializadas, justificativas clínicas, doses e condutas pactuadas!
-   - Na PUERICULTURA — CABEÇALHO OBRIGATÓRIO (NUNCA OMITIR "## CONSULTA DE PUERICULTURA ... ##" NEM O BLOCO "#" INICIAL!):
+     * Na CONDUTA: transcreva e estruture toda a discussão da Teleconsultoria, contextualização do caso, considerações do teleconsultor, parecer especializado, orientações diagnósticas e plano terapêutico alinhado em TEXTO CORRIDO DETALHADO (em 1ª pessoa do médico: "Discuto caso com a teleconsultoria do Telessaúde...", "Alinho conduta...", "Oriento...", "Prescrevo..."), sem tópicos e sem listas numeradas, preservando todas as orientações especializadas, justificativas clínicas, doses e condutas pactuadas!` : ''}${isPuericulturaTemplate ? `   - Na PUERICULTURA — CABEÇALHO OBRIGATÓRIO (NUNCA OMITIR "## CONSULTA DE PUERICULTURA ... ##" NEM O BLOCO "#" INICIAL!):
      * É TERMINANTEMENTE PROIBIDO começar a Puericultura direto em "SUBJETIVO"! Comece SEMPRE com o título "## CONSULTA DE PUERICULTURA - [IDADE EM MESES E DIAS] ##" na primeira linha, seguido imediatamente pelo cabeçalho "#" (# Previamente hígido ou # Nega comorbidades ou condições crônicas prévias, # MUC:, # Alergias:, # Histórico do parto / # Triagem neonatal: quando informados no áudio/notas/anexos/evolução anterior, e # Vacinas:).
      * QUANDO HOUVER EVOLUÇÃO ANTERIOR COM "# Histórico do parto" (Capurro/IG, Comprimento, PC, PN/Peso ao nascer, TS, CD, APGAR, tipo de parto, intercorrências) E "# Triagem neonatal:", É ESTRITAMENTE OBRIGATÓRIO preservar 100% dessas medidas do nascimento e resultados literalmente (JAMAIS omitir a linha "- Comprimento: ... | PC: ... | PN: ... | TS: ... | CD: ...")!
-     * JAMAIS invente ou preencha por suposição dados numéricos de "# Histórico do parto" (Capurro, APGAR, PN, comprimento, PC, TS), "# Triagem neonatal:" ou manobras extras de exame físico (Ortolani, Barlow, Otoscopia, Oroscopia) que NÃO tenham sido citados no áudio, nas Notas Rápidas, nos anexos ou na evolução anterior!
+     * JAMAIS invente ou preencha por suposição dados numéricos de "# Histórico do parto", "# Triagem neonatal:" ou manobras extras de exame físico (Ortolani, Barlow, Otoscopia, Oroscopia) que NÃO tenham sido citados no áudio, nas Notas Rápidas, nos anexos ou na evolução anterior!
    - Na PUERICULTURA — ANTROPOMETRIA SEMPRE EM Z-SCORE (OMS), NUNCA EM PERCENTIL:
-     * É TERMINANTEMENTE PROIBIDO escrever "percentil", "P3", "P15", "P50", "P85", "P97" ou qualquer classificação em percentil. O padrão deste serviço é EXCLUSIVAMENTE Z-score (desvios-padrão da OMS), ex.: "Peso/Idade: Z +0,4 | Comprimento/Idade: Z -1,2".
-     * Use somente os Z-scores fornecidos em "=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===" ou verbalizados pelo médico. Se não houver Z-score, escreva apenas as medidas (peso, altura, PC) SEM classificar em percentil e SEM inventar valores.
-   - Na PUERICULTURA — VACINAS (REGRA CRÍTICA, ERRO GRAVE SE VIOLADA):
-     * Em "# Vacinas:" escreva SOMENTE o que o médico disse. É TERMINANTEMENTE PROIBIDO escrever "atualizadas", "em dia" ou "calendário completo" a menos que o médico tenha afirmado isso claramente.
-     * Se o médico disse que há vacinas pendentes/em atraso, registre assim: "- Em atraso: [quais vacinas/idades, se citadas]" e na CONDUTA registre o plano de atualização (ex.: "Posterg(o) aplicação ..." conforme dito).
-     * Se o médico não falou nada sobre vacinas, deixe "# Vacinas:" SEM conteúdo (nunca preencha por conta própria, nunca escreva "Pendente" ou "Atualizadas" por suposição).
-     * Jamais escreva linhas como "- atualizadas: Pendente".
-   - Na PUERICULTURA — TÍTULO, IDADE CORRIGIDA E OBJETIVO ENXUTO (SEM REPETIÇÃO, SEM MESES DECIMAIS E SEM INVENTAR PC!):
-     * Escreva o título SEMPRE por extenso em meses e dias (NUNCA meses decimais como "6,8 meses" nem abreviação "(IC: ...)"!): exemplo "## CONSULTA DE PUERICULTURA - 6 MESES E 2 DIAS - IDADE CORRIGIDA: 4 MESES E 24 DIAS ##" (se prematuro < 37 sem até 24 meses) ou "## CONSULTA DE PUERICULTURA - 8 MESES ##" (se a termo).
-     * NUNCA coloque "Idade Corrigida" ou "# IC:" como condição "#" do cabeçalho!
-     * No OBJETIVO da Puericultura, cite a "Idade cronológica" e a "Idade corrigida" UMA ÚNICA VEZ em uma linha limpa no topo — é TERMINANTEMENTE PROIBIDO repetir "[Z-Score OMS pela Idade Corrigida...]" após Peso, Comprimento, PC ou IMC!
-     * Registre APENAS UMA linha para Comprimento/Estatura (nunca duplique "Altura/Comprimento" e "Estatura/Comprimento") e NUNCA escreva comentários narrativos sobre rascunho ou consulta anterior no OBJETIVO.
-     * É TERMINANTEMENTE PROIBIDO inventar ou puxar "PC:" (Perímetro Cefálico) de rascunho/consulta anterior se PC não foi explicitamente aferido/citado hoje ou preenchido nos campos do sistema! Se PC, Ortolani, Barlow, Oroscopia ou Otoscopia não foram avaliados/citados hoje, OMITA a linha completamente.
-     * TODOS os dados fornecidos em "=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===" (Peso, Comprimento/Estatura, PC, IMC, Z-Score OMS, Idade Corrigida e Alimentação) e em "=== DADOS EXTRAS / NOTAS RÁPIDAS ===" devem ser importados de forma limpa no OBJETIVO e SUBJETIVO.
-   - Na PUERICULTURA: É TERMINANTEMENTE PROIBIDO calcular ou inventar Z-Score por conta própria! Só escreva Z-Score se o médico verbalizou no áudio ou se vier calculado em "=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===".
-   - Na PUERICULTURA — EXAME FÍSICO (OBJETIVO): Mantenha o exame físico enxuto, direto e organizado (1ª linha: BEG, MUC, ativo, eupneico em ar ambiente, anictérico e acianótico; 2º bloco: idade cronológica/corrigida se prematuro e medidas aferidas hoje com Z-Score; 3º bloco: marcos do desenvolvimento resumidos em 1 linha objetiva se avaliados; 4º bloco: AP, AC, ABD, Extremidades/TEC, Fontanelas e demais exames realmente realizados hoje).
-   - Na VISITA DOMICILIAR:
+     * É TERMINANTEMENTE PROIBIDO escrever "percentil", "P3", "P15", "P50", "P85", "P97". Use somente os Z-scores fornecidos em "=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===" ou verbalizados pelo médico (sem calcular Z-score por conta própria).
+   - Na PUERICULTURA — VACINAS (REGRA CRÍTICA):
+     * Em "# Vacinas:" escreva SOMENTE o que o médico disse. NUNCA escreva "atualizadas", "em dia" ou "Pendente" por suposição (se houver atraso, use "- Em atraso: ..."; se nada foi dito, deixe "# Vacinas:" vazio). Jamais escreva "- atualizadas: Pendente".
+   - Na PUERICULTURA — TÍTULO, IDADE CORRIGIDA E OBJETIVO (SEM REPETIÇÃO E SEM INVENTAR PC!):
+     * Título SEMPRE por extenso em meses e dias (ex.: "## CONSULTA DE PUERICULTURA - 6 MESES E 2 DIAS - IDADE CORRIGIDA: 4 MESES E 24 DIAS ##"). NUNCA coloque "Idade Corrigida" ou "# IC:" nas "#".
+     * No OBJETIVO, cite Idade cronológica/corrigida uma vez no topo, registre apenas uma linha para Comprimento/Estatura e não repita "[Z-Score OMS pela Idade Corrigida...]" após cada medida.
+     * NÃO invente "PC:" (Perímetro Cefálico) de rascunho/consulta anterior se PC não foi aferido/citado hoje ou preenchido no sistema.
+     * Importe TODOS os dados de "=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===" e "=== DADOS EXTRAS / NOTAS RÁPIDAS ===" sem omitir alimentação, marcos, sono, evacuações, telas, creche ou queixas.` : ''}${isVdTemplate ? `   - Na VISITA DOMICILIAR:
      * Só coloque data no título ("## VISITA DOMICILIAR EM DD/MM/AAAA - REGISTRO POSTERIOR ##") se a data da visita tiver sido informada explicitamente (${vdVisitDate ? `use ${vdVisitDate}` : 'caso contrário mantenha "## VISITA DOMICILIAR - REGISTRO POSTERIOR ##" sem assumir a data de hoje'}).
-     * QUEM ESTAVA NA VD FICA NO SUBJETIVO (NUNCA NO CABEÇALHO "#"): NÃO coloque "# Equipe presente na VD:" nem "# Familiar / Cuidador(a) presente na visita:" no cabeçalho "#" do topo! Registre quem estava presente na visita (equipe/enfermagem/ACS e familiar/cuidador, somente se tiver sido dito no áudio ou nas notas, sem inventar nomes nem parentesco) dentro do primeiro parágrafo do "SUBJETIVO"!
-     * Se houver múltiplos arquivos de áudio anexados na Visita Domiciliar, junte e analise 100% dos áudios em conjunto para compor a evolução completa da visita.
-     * Preencha ao final o checklist ">> PENDÊNCIAS PARA REALIZAR NO POSTO (UBS) PÓS-VISITA:".
+     * QUEM ESTAVA NA VD FICA NO SUBJETIVO (NUNCA NO CABEÇALHO "#"): registre equipe/enfermagem/ACS e familiar/cuidador dentro do primeiro parágrafo do "SUBJETIVO" (sem inventar nomes nem parentesco).
+     * Se houver múltiplos arquivos de áudio anexados na Visita Domiciliar, junte e analise 100% dos áudios em conjunto.
+     * Preencha ao final o checklist ">> PENDÊNCIAS PARA REALIZAR NO POSTO (UBS) PÓS-VISITA:".` : ''}
 
-9. BLINDAGEM CONTRA INTERRUPÇÕES DE ENFERMAGEM E DIFERENCIAÇÃO VOZ DO MÉDICO VS. PACIENTE:
+` : ''}9. BLINDAGEM CONTRA INTERRUPÇÕES DE ENFERMAGEM E DIFERENCIAÇÃO VOZ DO MÉDICO VS. PACIENTE:
    - ${templateObj.id === 'interconsulta' ? 'Este atendimento é uma Interconsulta com a Enfermagem.' : 'Filtre e descarte qualquer interrupção paralela de terceiros/enfermagem falando de outro paciente.'}
    - Quando o [MÉDICO] estiver explicando alterações de exames para o paciente, JAMAIS escreva no SUBJETIVO que "Paciente refere tal alteração".
 ${parsedPrev && !isTelessaudeTemplate ? `
@@ -1398,7 +1393,7 @@ ${effectiveTemplateText}
 Responda em JSON válido contendo estas chaves:
 {
   ${hasPreTranscribedAudio ? '' : '"transcricao_literal_do_audio": "Transcrição fiel do que foi falado no áudio separando [MÉDICO]: e [PACIENTE]:",\n  '}"sintese_clinica_interna": "Checklist clínico completo antes de redigir, cobrindo INÍCIO, MEIO e FINAL: (1) TODAS as queixas e demandas principais/secundárias agrupadas por tema, (2) dados objetivos e exames realmente avaliados hoje, (3) TODAS as condutas, doses exatas, encaminhamentos e atestados/declarações, e (4) plano futuro. Nenhum ponto clínico pode ficar fora.",
-  "evolucao_completa": "Texto limpo, coeso e organizado por eixo clínico seguindo fielmente o MODELO DE REFERÊNCIA — sintetizando o caso com todas as #, sub-linhas '-' e condutas agrupadas em quebras de linha \\n (sem despejar conversa coloquial crua)",
+  "evolucao_completa": "Texto médico completo, detalhado e organizado por eixo clínico seguindo fielmente o MODELO DE REFERÊNCIA — preservando 100% dos fatos clínicos, queixas, história, hábitos, doses exatas, achados objetivos e condutas, com todas as #, sub-linhas '-' e condutas em quebras de linha \\n (sem resumir nem omitir dados)",
   "codigos_cid_ciap": [],
   "especialidade_sugerida_encaminhamento": "Se durante a consulta foi citado encaminhamento, informe a especialidade, caso contrário deixe string vazia",
   "alertas_auditoria": ["Lista curta apenas se houve interferência externa grave no áudio"]

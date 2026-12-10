@@ -3190,12 +3190,12 @@
   async function splitLongAudioBlobsForGeminiStage1(blobs, durationSeconds, onProgress) {
     const list = Array.isArray(blobs) ? blobs.filter(b => b && b.size > 0) : [];
     if (list.length === 0) return null;
-    const needsSplit = (durationSeconds || 0) > 300 || list.some(b => b.size > 10 * 1024 * 1024);
+    const needsSplit = (durationSeconds || 0) > 420 || list.some(b => b.size > 10 * 1024 * 1024);
     if (!needsSplit) return null;
 
     const sampleRate = 16000;
-    const winSamples = 240 * sampleRate; // 4 minutos por parte (garante janela ampla sem timeout)
-    const overlapSamples = 2 * sampleRate; // 2 segundos de sobreposição entre cortes
+    const winSamples = 420 * sampleRate; // 7 minutos por parte (menos quebras de contexto e menor pressão de RPM/RPD)
+    const overlapSamples = 3 * sampleRate; // 3 segundos de sobreposição entre cortes
     const stepSamples = winSamples - overlapSamples;
     const segments = [];
     let totalDecodedSec = 0;
@@ -3203,7 +3203,7 @@
     try {
       for (let bIdx = 0; bIdx < list.length; bIdx++) {
         if (onProgress) {
-          onProgress(16, `✂️ Preparando partes de 4 min para transcrição completa (${bIdx + 1}/${list.length})...`);
+          onProgress(16, `✂️ Preparando partes de 7 min para transcrição completa (${bIdx + 1}/${list.length})...`);
         }
         const pcm = await decodeAudioBlobTo16kMono(list[bIdx]);
         if (!pcm || pcm.length === 0) continue;
@@ -3968,7 +3968,7 @@
       ].filter(Boolean).join('\n\n');
       const anchoredTranscript = formatAnchoredTranscriptForPrompt(verbatimTranscript);
       parts.push({
-        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL DE RACIOCÍNIO CLÍNICO (ZERO OMISSÃO): Leia a consulta do primeiro ao último trecho (INÍCIO, MEIO e FINAL), COMPREENDA o caso como um todo e conecte assuntos espalhados sobre o mesmo tema em uma narrativa médica coesa. REGRA DE OURO: Na dúvida se uma informação é clinicamente relevante, INCLUA-A no parágrafo temático correto; descarte APENAS ruído puramente social ou repetição literal. É proibido omitir qualquer queixa secundária, sintoma negado relevante, Controle de HGT/PA, exame físico realmente avaliado, dado digitado acima, dose exata, atestado/declaração, encaminhamento ou orientação do início ao fim da consulta.`
+        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL DE COMPLETUDE E FIDELIDADE CLÍNICA (ZERO OMISSÃO): Leia a consulta do primeiro ao último trecho (INÍCIO, MEIO e FINAL), COMPREENDA o caso como um todo e conecte assuntos espalhados sobre o mesmo tema sem perder NENHUM detalhe clínico. REGRA DE OURO: Na dúvida se uma informação é clinicamente relevante, INCLUA-A no parágrafo temático correto; descarte APENAS ruído puramente social sem relação clínica ou repetição literal. É proibido omitir qualquer queixa principal ou secundária, sintoma negado relevante, cronologia, hábito de vida/alimentação, marco do desenvolvimento, histórico familiar/prenatal, Controle de HGT/PA, exame físico realmente avaliado, dado digitado acima, dose/concentração/posologia exata, exame solicitado, atestado/declaração, encaminhamento, retorno ou orientação do início ao fim da consulta.`
       });
     } else if (hasAudioAttached && audioParts.length > 0) {
       parts.push(...audioParts);
@@ -3976,18 +3976,18 @@
 
     const medicalSystemInstruction = {
       parts: [{
-        text: `Você é um Médico de Família e Comunidade experiente registrando a consulta no prontuário oficial (PEC / e-SUS).
-Você redige o prontuário como o PRÓPRIO MÉDICO ASSISTENTE (primeira pessoa profissional ou impessoal médico), NUNCA como um estenógrafo transcrevendo conversa cronologicamente nem como observador externo narrando o que aconteceu.
+        text: `Você é um Médico de Família e Comunidade experiente registrando a consulta no prontuário oficial (PEC / e-SUS) com COMPLETUDE E FIDELIDADE CLÍNICA MÁXIMA (ZERO OMISSÃO).
+Você redige o prontuário como o PRÓPRIO MÉDICO ASSISTENTE (primeira pessoa profissional em CONDUTA e escrita clínica formal em SUBJETIVO/OBJETIVO), NUNCA como observador externo ("o médico orientou").
 
 FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
-1. COMPREENDER O TODO: Leia a consulta do início ao fim identificando o motivo central do atendimento, TODAS as queixas/demandas secundárias, linha do tempo dos sintomas, comorbidades prévias e o plano real traçado — agrupando menções espalhadas em pontos diferentes da conversa dentro do mesmo tópico clínico.
-2. ORGANIZAR POR EIXO TEMÁTICO:
-   - SUBJETIVO: Parágrafos curtos agrupados por tema clínico (HDA e queixas principais/secundárias -> revisão de sistemas/comorbidades/alimentação -> adesão e demandas), sem misturar condutas médicas e sem ruído puramente coloquial.
-   - OBJETIVO: Enxuto e telegráfico, contendo apenas dados e sistemas realmente avaliados hoje (sem repetir etiquetas e sem copiar rasuras/rascunhos anteriores).
-   - AVALIAÇÃO: Direta e limpa (1 diagnóstico/hipótese real por linha, sem duplicar sinônimos).
-   - CONDUTA: Todas as ações agrupadas logicamente em 1ª pessoa (prescrições com doses exatas -> solicitações de exames/encaminhamentos/atestados/declarações -> orientações e sinais de alarme -> retorno).
-   - PLANO: Apenas ações/metas para consultas futuras.
-3. REGRA DE OURO (ZERO OMISSÃO CLÍNICA + ORGANIZAÇÃO LIMPA): Na dúvida se uma informação é clinicamente relevante, INCLUA-A (organizada no parágrafo temático correto). Descarte APENAS conversa social fora do contexto médico ou repetição literal da mesma frase. É erro grave omitir qualquer queixa secundária, sintoma negado relevante, medicamento, dose, exame, encaminhamento, atestado/declaração ou orientação falados no início, meio ou final da consulta.
+1. COMPREENDER O TODO COM ZERO OMISSÃO: Leia a consulta do início ao fim identificando o motivo central do atendimento, TODAS as queixas e demandas secundárias, linha do tempo completa dos sintomas, antecedentes, comorbidades, exames e o plano real traçado — agrupando menções espalhadas em pontos diferentes da conversa dentro do mesmo tópico clínico sem resumir em excesso.
+2. ORGANIZAR POR EIXO TEMÁTICO COM COMPLETUDE:
+   - SUBJETIVO: Parágrafos completos e claros agrupados por tema clínico (HDA detalhada e todas as queixas principais/secundárias -> negativos pertinentes -> antecedentes, hábitos/alimentação, sono, desenvolvimento -> adesão terapêutica e demandas), sem misturar condutas médicas e sem ruído puramente social.
+   - OBJETIVO: Limpo e fiel, contendo TODOS os dados vitais, medidas/Z-scores e sistemas do exame físico realmente avaliados hoje (sem inventar o que não foi examinado e sem copiar rascunhos anteriores).
+   - AVALIAÇÃO: Completa e direta (cada diagnóstico, hipótese sindrômica ou problema ativo abordado hoje).
+   - CONDUTA: Todas as ações agrupadas logicamente em 1ª pessoa (prescrições com concentrações, doses e posologias exatas -> solicitações de exames/encaminhamentos/atestados/declarações -> orientações detalhadas e sinais de alarme -> plano de retorno).
+   - PLANO: Todas as ações e metas combinadas para consultas futuras.
+3. REGRA DE OURO (ZERO OMISSÃO CLÍNICA + ORGANIZAÇÃO LIMPA): Na dúvida se uma informação é clinicamente relevante, INCLUA-A no tópico correto — nunca enxugue ou resuma a ponto de apagar fatos clínicos reais. Descarte APENAS saudações/conversa social sem valor clínico ou repetição literal idêntica. É erro grave omitir qualquer queixa secundária, sintoma negado relevante, dado digitado pelo médico, medicamento, dose, exame, encaminhamento, atestado/declaração ou orientação falados no início, meio ou final da consulta.
 4. É TERMINANTEMENTE PROIBIDO escrever "Médico orientou/reforçou/explicou" ou colocar condutas, orientações ou prescrições dentro do SUBJETIVO.`
       }]
     };
@@ -4129,12 +4129,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const clinicalBodyLen = newClinicalBody.trim().length;
 
       const cov = evaluateTranscriptCoverage(auditTranscript, finalEvolution, auditQuickNotes);
-      const tooShortForTranscript = clinicalBodyLen < 350 && auditTranscript.length >= 1500;
-      const missedNumericFacts = (cov.totalNumeric >= 2 && cov.numericCoverage < 0.80)
-        || (cov.secondHalfNumeric >= 2 && cov.secondHalfCoverage < 0.75);
-      const missedClinicalTopics = (cov.totalTopics >= 2 && cov.topicCoverage < 0.85)
-        || cov.missingTopicsByThird.meio.length >= 2
-        || cov.missingTopicsByThird.final.length >= 2;
+      const tooShortForTranscript = clinicalBodyLen < 500 && auditTranscript.length >= 1200;
+      const missedNumericFacts = (cov.totalNumeric >= 1 && cov.numericCoverage < 0.90)
+        || (cov.secondHalfNumeric >= 1 && cov.secondHalfCoverage < 0.85);
+      const missedClinicalTopics = (cov.totalTopics >= 1 && cov.topicCoverage < 0.92)
+        || cov.missingTopicsByThird.meio.length >= 1
+        || cov.missingTopicsByThird.final.length >= 1;
       const missedFromNotes = cov.missingFromNotesCount > 0;
 
       if (hitMaxTokens || tooShortForTranscript || missedNumericFacts || missedClinicalTopics || missedFromNotes) {
@@ -4168,9 +4168,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (consultation.zScoreSummary && consultation.zScoreSummary.trim()) {
           expandParts.push({ text: `=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===\n${consultation.zScoreSummary.trim()}` });
         }
-        expandParts.push({ text: `=== RASCUNHO ATUAL (REVISAR PONTOS FALTANTES SEM INCHAR TEXTO) ===\n${finalEvolution}` });
+        expandParts.push({ text: `=== RASCUNHO ATUAL (COMPLETAR COM 100% DAS INFORMAÇÕES CLÍNICAS FALTANTES) ===\n${finalEvolution}` });
         expandParts.push({
-          text: `REVISÃO CLÍNICA TEMÁTICA: Compare o rascunho acima com a transcrição completa (INÍCIO, MEIO e FINAL) e as Notas Rápidas do médico.${missingFactsHint}\nREGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e TODO o cabeçalho "#" (# MUC:, # Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) antes de SUBJETIVO — NUNCA apague o cabeçalho!\n2) Transcreva TODAS as concentrações, doses e posologias exatas faladas no áudio ou digitadas nas Notas Rápidas (ex.: mg, mcg, mg/ml, ml, gotas, jatos, puffs, 12/12h, 2x/dia) em # MUC: e/ou CONDUTA.\n3) NUNCA invente nomes comerciais/medicações inexistentes.\n4) Encaixe cada informação faltante no parágrafo temático correto (SUBJETIVO por tema, OBJETIVO enxuto, CONDUTA em ações claras, PLANO se houver ação futura), mantendo concisão clínica.\nResponda em JSON válido com a chave "evolucao_completa".`
+          text: `REVISÃO CLÍNICA DE COMPLETUDE (ZERO OMISSÃO): Compare minuciosamente o rascunho acima com a transcrição completa (INÍCIO, MEIO e FINAL) e as Notas Rápidas do médico.${missingFactsHint}\nREGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e TODO o cabeçalho "#" (# MUC:, # Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) antes de SUBJETIVO — NUNCA apague nem abrevie o cabeçalho!\n2) Restaure TODAS as queixas secundárias, sintomas negativos pertinentes, hábitos/alimentação, achados de exame físico realmente avaliados, encaminhamentos, exames solicitados e orientações que tenham sido omitidos.\n3) Transcreva TODAS as concentrações, doses e posologias exatas faladas no áudio ou digitadas nas Notas Rápidas (ex.: mg, mcg, mg/ml, ml, gotas, jatos, puffs, 12/12h, 2x/dia) em # MUC: e/ou CONDUTA.\n4) NUNCA invente nomes comerciais/medicações nem valores de exame físico inexistentes.\n5) Encaixe cada informação restaurada na seção e no parágrafo temático correto (SUBJETIVO por tema, OBJETIVO completo para o que foi examinado, CONDUTA em ações claras em 1ª pessoa, PLANO se houver ação futura).\nResponda em JSON válido com a chave "evolucao_completa".`
         });
         const expandBody = {
           systemInstruction: medicalSystemInstruction,
@@ -4205,7 +4205,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               }
             }
             const expandedCov = evaluateTranscriptCoverage(auditTranscript, candidateEvo, auditQuickNotes);
-            if (expandedCov.totalMissingCount < cov.totalMissingCount || hitMaxTokens || tooShortForTranscript) {
+            if (expandedCov.totalMissingCount < cov.totalMissingCount || (tooShortForTranscript && candidateEvo.length > finalEvolution.length) || hitMaxTokens) {
               finalEvolution = candidateEvo;
             }
             totalTokensUsed += expandRes.responseJson?.usageMetadata?.totalTokenCount || 0;
@@ -6425,9 +6425,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           }
         }
         for (const cl of currentLabLines) {
-          const dateStr = extractExamDate(cl);
-          if (!isPrenatal && (prevOldLabKeys.includes(normLineKey(cl)) || (dateStr && prevOldLabDates.includes(dateStr)))) {
-            continue; // Bloqueia cópia de exame antigo no SOAP!
+          if (!isPrenatal && prevOldLabKeys.includes(normLineKey(cl))) {
+            continue; // Bloqueia cópia exata de exame antigo no SOAP, mas permite outros exames da mesma data!
           }
           if (!isExamLineSupportedByTodayEvidence(cl)) {
             console.warn('[Anti-Alucinação Exames] Removida linha laboratorial sem lastro na consulta de hoje:', cl);
@@ -6668,7 +6667,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const isPueri = templateId === 'puericultura' || /CONSULTA DE PUERICULTURA/i.test(text);
       const isPrenatal = templateId === 'prenatal' || /CONSULTA DE PRÉ-NATAL/i.test(text);
       const isLgbt = templateId === 'lgbt_primeira' || templateId === 'lgbt_seguimento';
-      const todayExamEvidence = `${rawTranscript || ''}\n${quickNotes || ''}\n${zScoreSummary || ''}`;
+      const todayExamEvidence = `${rawTranscript || ''}\n${quickNotes || ''}\n${zScoreSummary || ''}\n${preTranscribedExamsText || ''}`;
+      const hasUnparsedExamAttachment = Boolean(hasAttachedExams && !(preTranscribedExamsText && String(preTranscribedExamsText).trim()));
       const hasEvidenceToAudit = todayExamEvidence.trim().length >= 30;
       const normObjEvidence = todayExamEvidence
         .toLowerCase()
@@ -6676,12 +6676,48 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         .replace(/,/g, '.');
 
       // Verifica se os números de um sinal vital/medida (PA, FC, FR, Tax, SpO2, HGT, Peso, Altura, IMC, Circunferência, AU, BCF)
-      // realmente existem no áudio/notas/Z-score de hoje (aceitando fala brasileira ex.: "12 por 8" <-> "120/80" e números por extenso!)
-      const SPOKEN_PT_NUMS = {
+      // realmente existem no áudio/notas/Z-score de hoje (aceitando fala brasileira ex.: "12 por 8" <-> "120/80" e números por extenso de 0 a 199!)
+      const SPOKEN_PT_UNITS = {
+        0: ['zero'], 1: ['um', 'uma'], 2: ['dois', 'duas'], 3: ['tres'], 4: ['quatro'],
         5: ['cinco'], 6: ['seis'], 7: ['sete'], 8: ['oito'], 9: ['nove'], 10: ['dez'],
         11: ['onze'], 12: ['doze'], 13: ['treze'], 14: ['catorze', 'quatorze'], 15: ['quinze'],
-        16: ['dezesseis'], 17: ['dezessete'], 18: ['dezoito'], 19: ['dezenove'], 20: ['vinte'],
-        35: ['trinta e cinco'], 36: ['trinta e seis'], 37: ['trinta e sete'], 38: ['trinta e oito'], 39: ['trinta e nove']
+        16: ['dezesseis'], 17: ['dezessete'], 18: ['dezoito'], 19: ['dezenove']
+      };
+      const SPOKEN_PT_TENS = {
+        20: 'vinte', 30: 'trinta', 40: 'quarenta', 50: 'cinquenta',
+        60: 'sessenta', 70: 'setenta', 80: 'oitenta', 90: 'noventa'
+      };
+      const getSpokenPtWords = (numVal) => {
+        if (isNaN(numVal) || numVal < 0 || numVal >= 200) return [];
+        if (numVal < 20) return SPOKEN_PT_UNITS[numVal] || [];
+        if (numVal === 100) return ['cem'];
+        if (numVal > 100) {
+          const rest = numVal - 100;
+          return getSpokenPtWords(rest).map(w => `cento e ${w}`);
+        }
+        const ten = Math.floor(numVal / 10) * 10;
+        const unit = numVal % 10;
+        const tenWord = SPOKEN_PT_TENS[ten];
+        if (!tenWord) return [];
+        if (unit === 0) return [tenWord];
+        return (SPOKEN_PT_UNITS[unit] || []).map(u => `${tenWord} e ${u}`);
+      };
+      const hasSpokenNumberMatch = (numStr) => {
+        const cleanStr = String(numStr || '').trim();
+        if (!cleanStr) return false;
+        if (normObjEvidence.includes(cleanStr)) return true;
+        const [intRaw, decRaw] = cleanStr.split('.');
+        const intPart = parseInt(intRaw, 10);
+        if (isNaN(intPart)) return false;
+        if (intPart >= 10 && new RegExp(`\\b${intPart}\\b`).test(normObjEvidence)) return true;
+        const words = getSpokenPtWords(intPart);
+        if (words.some(w => new RegExp(`\\b${w}\\b`).test(normObjEvidence))) return true;
+        // Aceita frações faladas com ",5" -> "e meio" / "e meia" (ex.: 7.5 -> "7 e meio" ou "sete e meio")
+        if (decRaw && /^50*$/.test(decRaw)) {
+          if (new RegExp(`\\b${intPart}\\s+e\\s+mei[oa]\\b`).test(normObjEvidence)) return true;
+          if (words.some(w => new RegExp(`\\b${w}\\s+e\\s+mei[oa]\\b`).test(normObjEvidence))) return true;
+        }
+        return false;
       };
       const hasVitalNumberInEvidence = (vitalChunk) => {
         const primaryChunk = String(vitalChunk || '')
@@ -6689,7 +6725,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           .replace(/\([^)]*\)/g, ' ')
           .replace(/\[[^\]]*\]/g, ' ')
           .replace(/,/g, '.');
-        // PA: ex. 120/80 ou 120x80 -> aceita 120, 80, ou fala reduzida 12 & 8 (ou palavras "doze" / "oito")
+        // PA: ex. 120/80 ou 120x80 -> aceita 120, 80, ou fala reduzida 12 & 8 (ou palavras por extenso!)
         const paMatch = primaryChunk.match(/\b(\d{2,3})\s*[\/x×]\s*(\d{2,3})\b/i);
         if (paMatch) {
           const sys = parseInt(paMatch[1], 10);
@@ -6699,20 +6735,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const matchNumOrWord = (fullN, shortN) => {
             if (new RegExp(`\\b${fullN}\\b`).test(normObjEvidence)) return true;
             if (shortN >= 5 && shortN <= 25 && new RegExp(`\\b${shortN}\\b`).test(normObjEvidence)) return true;
-            const words = SPOKEN_PT_NUMS[shortN] || [];
+            const words = [...getSpokenPtWords(fullN), ...getSpokenPtWords(shortN)];
             return words.some(w => new RegExp(`\\b${w}\\b`).test(normObjEvidence));
           };
           return matchNumOrWord(sys, sysShort) && matchNumOrWord(dia, diaShort);
         }
         const nums = primaryChunk.match(/\b\d+(?:\.\d+)?\b/g) || [];
         if (nums.length === 0) return true;
-        return nums.some(n => {
-          if (normObjEvidence.includes(n)) return true;
-          const intPart = parseInt(n.split('.')[0], 10);
-          if (!isNaN(intPart) && intPart >= 10 && new RegExp(`\\b${intPart}\\b`).test(normObjEvidence)) return true;
-          if (SPOKEN_PT_NUMS[intPart] && SPOKEN_PT_NUMS[intPart].some(w => normObjEvidence.includes(w))) return true;
-          return false;
-        });
+        return nums.some(n => hasSpokenNumberMatch(n));
       };
 
       const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso(?:\s+referid[oa])?|Altura(?:\/Comprimento)?|Estatura(?:\/Comprimento)?|Comprimento|IMC|PC|Per[íi]metro\s+cef[áa]lico|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
@@ -6781,7 +6811,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               keptChunks.push(cTrim);
               continue;
             }
-            if (!hasEvidenceToAudit) {
+            if (!hasEvidenceToAudit || hasUnparsedExamAttachment) {
               keptChunks.push(cTrim);
               continue;
             }
@@ -6832,12 +6862,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (/^(?:Tireoide|Pesco[çc]o|Cabe[çc]a\s+e\s+pesco[çc]o|Linfonodos)\s*:/i.test(ln) && !/\b(?:tireoide|pesco[çc]o|cervical|linfonodo|g[âa]nglio|n[óo]dulo|b[óo]cio|palpa[çc][ãa]o)\b/i.test(todayExamEvidence)) return false;
         if (/^Mamas?\s*:/i.test(ln) && !/\b(?:mama|mamas|seio|broto\s+mam[áa]rio|n[óo]dulo|mamilo|descarga\s+papilar|axila|ginecomastia)\b/i.test(todayExamEvidence)) return false;
         if (/^(?:Genit[áa]lia|Exame\s+ginecol[óo]gico|Toque\s+(?:retal|vaginal)|Especular)\s*:/i.test(ln) && !/\b(?:genit|vagina|vulva|colo|especul|toque|pr[óo]stata|p[êe]nis|test[íi]culo|escroto|corrimento|les[ãa]o\s+genital|preventivo|coleta)\b/i.test(todayExamEvidence)) return false;
-        // Em SOAP Geral, VD, Interconsulta e LGBTQIAP+ (e Pré-Natal exceto ABD padrão), bloqueia segmentos físicos genéricos normais não examinados!
+        // Em SOAP Geral, VD, Interconsulta e LGBTQIAP+ (e Pré-Natal exceto ABD padrão), bloqueia segmentos físicos genéricos normais não examinados,
+        // mas preserva AC/AP/ABD/MMII se houve registro explícito de exame físico geral realizado hoje!
+        const hasGeneralPhysicalExamPhrase = /\b(?:exame\s+f[íi]sico(?:\s+(?:geral|normal|sem\s+altera[çc][õo]es|inocente|completo))?|vou\s+(?:te\s+)?examinar|vamos\s+examinar|deitar\s+na\s+maca|tudo\s+normal\s+no\s+exame|pulm[ãa]o\s+limpo|cora[çc][ãa]o\s+(?:bom|normal)|barriga\s+mole)\b/i.test(normObjEvidence);
         if (!isPueri) {
-          if (/^AC\s*:/i.test(ln) && !/\b(?:cora[çc][ãa]o|card[íi]ac|ausculta|sopro|ritmo|bulha|rcr|bnf|2t|ac\b|batimento|escutar|ouvir|cora[çc][ãa]ozinho|peitinho|pulso)\b/i.test(todayExamEvidence)) return false;
-          if (/^AP\s*:/i.test(ln) && !/\b(?:pulm[ãa]o|pulmonar|ausculta|respir|murm[úu]rio|sibilo|ronco|estertor|mv\+|mvud|sra|ap\b|tosse|falta\s+de\s+ar|dispneia|peito|respira|puxa\s+o\s+ar|solta\s+o\s+ar|chiado|catarro|peitinho|escutar)\b/i.test(todayExamEvidence)) return false;
-          if (!isPrenatal && /^ABD\s*:/i.test(ln) && !/\b(?:abd[ôo]m|barriga|palpa[çc][ãa]o|epig[áa]str|fossa\s+il[íi]aca|hipoc[ôo]ndrio|rha|visceromegal|blumberg|murphy|giordano|abd\b|deita|maca)\b/i.test(todayExamEvidence)) return false;
-          if (/^MMII\s*:/i.test(ln) && !/\b(?:mmii|membro[s]?\s+inferior|perna|tornozelo|p[ée]s?|edema|incha[çc]o|panturrilha|pulso[s]?\s+pedios|homans|cacifo)\b/i.test(todayExamEvidence)) return false;
+          if (/^AC\s*:/i.test(ln) && !hasGeneralPhysicalExamPhrase && !/\b(?:cora[çc][ãa]o|card[íi]ac|ausculta|sopro|ritmo|bulha|rcr|bnf|2t|ac\b|batimento|escutar|ouvir|cora[çc][ãa]ozinho|peitinho|pulso)\b/i.test(todayExamEvidence)) return false;
+          if (/^AP\s*:/i.test(ln) && !hasGeneralPhysicalExamPhrase && !/\b(?:pulm[ãa]o|pulmonar|ausculta|respir|murm[úu]rio|sibilo|ronco|estertor|mv\+|mvud|sra|ap\b|tosse|falta\s+de\s+ar|dispneia|peito|respira|puxa\s+o\s+ar|solta\s+o\s+ar|chiado|catarro|peitinho|escutar)\b/i.test(todayExamEvidence)) return false;
+          if (!isPrenatal && /^ABD\s*:/i.test(ln) && !hasGeneralPhysicalExamPhrase && !/\b(?:abd[ôo]m|barriga|palpa[çc][ãa]o|epig[áa]str|fossa\s+il[íi]aca|hipoc[ôo]ndrio|rha|visceromegal|blumberg|murphy|giordano|abd\b|deita|maca)\b/i.test(todayExamEvidence)) return false;
+          if (/^MMII\s*:/i.test(ln) && !hasGeneralPhysicalExamPhrase && !/\b(?:mmii|membro[s]?\s+inferior|perna|tornozelo|p[ée]s?|edema|incha[çc]o|panturrilha|pulso[s]?\s+pedios|homans|cacifo)\b/i.test(todayExamEvidence)) return false;
           if (/^(?:Osteomuscular|Aparelho\s+locomotor|Articula[çc][õo]es|Coluna)\s*:/i.test(ln) && !/\b(?:joelho|ombro|punho|m[ãa]o|tornozelo|p[ée]|quadril|coluna|lombar|cervical|articula|mobilidade|for[çc]a|marcha|lasegue|phalen|tinel|edema|crepit|dor\s+a\s+palpa)\b/i.test(todayExamEvidence)) return false;
         }
         return true;
