@@ -4129,12 +4129,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const clinicalBodyLen = newClinicalBody.trim().length;
 
       const cov = evaluateTranscriptCoverage(auditTranscript, finalEvolution, auditQuickNotes);
-      const tooShortForTranscript = clinicalBodyLen < 500 && auditTranscript.length >= 1200;
-      const missedNumericFacts = (cov.totalNumeric >= 1 && cov.numericCoverage < 0.90)
-        || (cov.secondHalfNumeric >= 1 && cov.secondHalfCoverage < 0.85);
-      const missedClinicalTopics = (cov.totalTopics >= 1 && cov.topicCoverage < 0.92)
-        || cov.missingTopicsByThird.meio.length >= 1
-        || cov.missingTopicsByThird.final.length >= 1;
+      const tooShortForTranscript = clinicalBodyLen < 350 && auditTranscript.length >= 1500;
+      const missedNumericFacts = (cov.totalNumeric >= 3 && cov.numericCoverage < 0.75)
+        || (cov.secondHalfNumeric >= 3 && cov.secondHalfCoverage < 0.70);
+      const missedClinicalTopics = (cov.totalTopics >= 4 && cov.topicCoverage < 0.75)
+        || cov.missingTopicsByThird.meio.length >= 3
+        || cov.missingTopicsByThird.final.length >= 3;
       const missedFromNotes = cov.missingFromNotesCount > 0;
 
       if (hitMaxTokens || tooShortForTranscript || missedNumericFacts || missedClinicalTopics || missedFromNotes) {
@@ -4168,9 +4168,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (consultation.zScoreSummary && consultation.zScoreSummary.trim()) {
           expandParts.push({ text: `=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===\n${consultation.zScoreSummary.trim()}` });
         }
-        expandParts.push({ text: `=== RASCUNHO ATUAL (COMPLETAR COM 100% DAS INFORMAÇÕES CLÍNICAS FALTANTES) ===\n${finalEvolution}` });
+        expandParts.push({ text: `=== RASCUNHO ATUAL (FAZER APENAS INSERÇÕES CIRÚRGICAS DO QUE REALMENTE FALTOU, MANTENDO A ESTRUTURA EXATA) ===\n${finalEvolution}` });
         expandParts.push({
-          text: `REVISÃO CLÍNICA DE COMPLETUDE (ZERO OMISSÃO): Compare minuciosamente o rascunho acima com a transcrição completa (INÍCIO, MEIO e FINAL) e as Notas Rápidas do médico.${missingFactsHint}\nREGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e TODO o cabeçalho "#" (# MUC:, # Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) antes de SUBJETIVO — NUNCA apague nem abrevie o cabeçalho!\n2) Restaure TODAS as queixas secundárias, sintomas negativos pertinentes, hábitos/alimentação, achados de exame físico realmente avaliados, encaminhamentos, exames solicitados e orientações que tenham sido omitidos.\n3) Transcreva TODAS as concentrações, doses e posologias exatas faladas no áudio ou digitadas nas Notas Rápidas (ex.: mg, mcg, mg/ml, ml, gotas, jatos, puffs, 12/12h, 2x/dia) em # MUC: e/ou CONDUTA.\n4) NUNCA invente nomes comerciais/medicações nem valores de exame físico inexistentes.\n5) Encaixe cada informação restaurada na seção e no parágrafo temático correto (SUBJETIVO por tema, OBJETIVO completo para o que foi examinado, CONDUTA em ações claras em 1ª pessoa, PLANO se houver ação futura).\nResponda em JSON válido com a chave "evolucao_completa".`
+          text: `REVISÃO CIRÚRGICA DE COMPLETUDE: Compare o rascunho acima com a transcrição completa e as Notas Rápidas do médico.${missingFactsHint}\nREGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e TODO o cabeçalho "#" (# MUC:, # Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) SEM alterar texto, SEM expandir frases e SEM adicionar parênteses explicativos nas "#"!\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, MUC...", "Peso:", "Comprimento:", "PC:", "IMC:", "AP:", "AC:", "ABD:", "Extremidades:", "Fontanelas normotensas", "Sem sinais de desidratação") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:", "Aparato Osteoarticular:", "Cabeça e Pescoço:", "Hidratação:" ou "Perímetro Cefálico (PC):"!\n3) Insira apenas queixas, negativos pertinentes, hábitos/alimentação, doses/posologias exatas (mg, mcg, ml, gotas, jatos) ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente Ortolani/Barlow, marcas comerciais inexistentes (ex.: cremes/fórmulas) nem sintomas negados pelo paciente (como febre).\nResponda em JSON válido com a chave "evolucao_completa".`
         });
         const expandBody = {
           systemInstruction: medicalSystemInstruction,
@@ -4205,7 +4205,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               }
             }
             const expandedCov = evaluateTranscriptCoverage(auditTranscript, candidateEvo, auditQuickNotes);
-            if (expandedCov.totalMissingCount < cov.totalMissingCount || (tooShortForTranscript && candidateEvo.length > finalEvolution.length) || hitMaxTokens) {
+            const hasFormattingRegression = /\b(?:Aparato\s+Respirat|Aparato\s+Cardiovasc|Aparato\s+Osteoarticular)\b/i.test(candidateEvo);
+            const improvedNotes = expandedCov.missingFromNotesCount < cov.missingFromNotesCount;
+            const significantlyImproved = (cov.totalMissingCount - expandedCov.totalMissingCount) >= 2;
+            if (!hasFormattingRegression && (improvedNotes || significantlyImproved || (tooShortForTranscript && candidateEvo.length > finalEvolution.length) || hitMaxTokens)) {
               finalEvolution = candidateEvo;
             }
             totalTokensUsed += expandRes.responseJson?.usageMetadata?.totalTokenCount || 0;
@@ -4614,7 +4617,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/\bneutroferro\b/g, 'neutrofer')
       .replace(/\bMovin\s*Lax\b/gi, 'Muvinlax')
       .replace(/\bProctil\b/g, 'Proctyl')
-      .replace(/\bproctil\b/g, 'proctyl');
+      .replace(/\bproctil\b/g, 'proctyl')
+      .replace(/\bvofmitador\b/gi, 'vomitador');
   }
 
   // Ancora a transcrição literal em 3 ou 5 trechos (Início / Primeira Metade / Meio / Segunda Metade / Fim) para evitar "lost-in-the-middle"
@@ -6245,10 +6249,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 if (hasRealIntercurrence && /^-\s*Intercorr[êe]ncias?\s*:\s*(?:nenhuma|sem\s+intercorr[êe]ncias|nega)\.?\s*$/i.test(sl)) {
                   continue;
                 }
-                if (/^-\s*Idade\s+por\s+capurro\s*:/i.test(sl)) {
-                  const hasVal = /^-\s*Idade\s+por\s+capurro\s*:\s*\S+/i.test(sl);
-                  if (!capurroLine || (hasVal && (!/^-\s*Idade\s+por\s+capurro\s*:\s*\S+/i.test(capurroLine) || sl.length > capurroLine.length))) {
-                    capurroLine = sl;
+                if (/^-\s*(?:Idade(?:\s+gestacional)?\s+(?:por\s+)?capurro|IG(?:\s+ao\s+nascer|\s+por\s+capurro)?|Capurro)\s*:/i.test(sl)) {
+                  const capVal = sl.replace(/^-\s*(?:Idade(?:\s+gestacional)?\s+(?:por\s+)?capurro|IG(?:\s+ao\s+nascer|\s+por\s+capurro)?|Capurro)\s*:\s*/i, '').trim();
+                  const normCapLine = capVal ? `- Idade por capurro: ${capVal}` : '- Idade por capurro:';
+                  const hasVal = Boolean(capVal);
+                  if (!capurroLine || (hasVal && (!/^-\s*Idade\s+por\s+capurro\s*:\s*\S+/i.test(capurroLine) || normCapLine.length > capurroLine.length))) {
+                    capurroLine = normCapLine;
                   }
                   continue;
                 }
@@ -6399,10 +6405,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const classifyObjFamily = (lineStr) => {
             const tr = String(lineStr || '').trim();
             if (/^(?:Idade\s+Cronol[óo]gica|Idade\s+Corrigida)\b/i.test(tr)) return 'age';
-            if (/^Peso\s*:/i.test(tr)) return 'weight';
-            if (/^(?:Altura|Estatura|Comprimento)(?:\/(?:Altura|Estatura|Comprimento))?\s*:/i.test(tr)) return 'height';
-            if (/^(?:PC|Per[íi]metro\s+cef[áa]lico)\s*:/i.test(tr)) return 'hc';
-            if (/^IMC\s*:/i.test(tr)) return 'bmi';
+            if (/^Peso(?:\s*\([^)]*\))?\s*:/i.test(tr)) return 'weight';
+            if (/^(?:Altura|Estatura|Comprimento)(?:\/(?:Altura|Estatura|Comprimento))?(?:\s*\([^)]*\))?\s*:/i.test(tr)) return 'height';
+            if (/^(?:PC|Per[íi]metro\s+cef[áa]lico)(?:\s*\([^)]*\))?\s*:/i.test(tr)) return 'hc';
+            if (/^IMC(?:\s*\([^)]*\))?\s*:/i.test(tr)) return 'bmi';
             return null;
           };
 
@@ -6949,7 +6955,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         return nums.some(n => hasSpokenNumberMatch(n));
       };
 
-      const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso(?:\s+referid[oa])?|Altura(?:\/Comprimento)?|Estatura(?:\/Comprimento)?|Comprimento|IMC|PC|Per[íi]metro\s+cef[áa]lico|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
+      const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso(?:\s+referid[oa])?|Altura(?:\/Comprimento)?|Estatura(?:\/Comprimento)?|Comprimento|IMC(?:\s*\([^)]*\))?|PC(?:\s*\([^)]*\))?|Per[íi]metro\s+cef[áa]lico(?:\s*\([^)]*\))?|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
       const isUnexaminedPlaceholder = (str) => {
         const s = String(str || '').trim();
         if (!s) return false;
@@ -6988,10 +6994,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
         // Padroniza rótulos por extenso para as siglas fixas
         ln = ln
-          .replace(/^Ausculta\s+pulmonar\s*:\s*/i, 'AP: ')
-          .replace(/^Aparelho\s+respirat[óo]rio\s*:\s*/i, 'AP: ')
-          .replace(/^Ausculta\s+card[íi]aca\s*:\s*/i, 'AC: ')
-          .replace(/^Aparelho\s+cardiovascular\s*:\s*/i, 'AC: ')
+          .replace(/^(?:Ausculta\s+pulmonar|(?:Aparelho|Aparato|Sistema)\s+respirat[óo]rio)\s*:\s*/i, 'AP: ')
+          .replace(/^(?:Ausculta\s+card[íi]aca|(?:Aparelho|Aparato|Sistema)\s+cardiovascular)\s*:\s*/i, 'AC: ')
+          .replace(/^Per[íi]metro\s+cef[áa]lico(?:\s*\(PC\))?\s*:\s*/i, 'PC: ')
+          .replace(/^Hidrata[çc][ãa]o\s*:\s*(?=Sem\s+sinais\s+de\s+desidrata)/i, '')
+          .replace(/^Cabe[çc]a\s+e\s+Pesco[çc]o\s*:\s*(?=Fontanelas?)/i, '')
+          .replace(/^Pele\s+e\s+Anexos\s*:\s*/i, 'Pele: ')
           .replace(/^Abd[ôo]men?\s*:\s*/i, 'ABD: ')
           .replace(/^Membros\s+inferiores\s*:\s*/i, 'MMII: ')
           .replace(/^Sistema\s+nervoso\s*:\s*/i, 'SN: ')
@@ -7020,7 +7028,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               continue;
             }
             // PC (Perímetro cefálico) exige menção explícita de PC/cabeça/perímetro cefálico + número no áudio/notas/Z-score
-            const isPcLine = /^(?:PC|Per[íi]metro\s+cef[áa]lico)\s*:/i.test(cTrim);
+            const isPcLine = /^(?:PC|Per[íi]metro\s+cef[áa]lico)(?:\s*\([^)]*\))?\s*:/i.test(cTrim);
             const hasPcKeywordInEvidence = /\b(?:pc|perimetro\s+cefalico|perimetro\s+craniano|circunferencia\s+cefalica|cabeca|cabecinha)\b/i.test(normObjEvidence);
             if (isPcLine && !hasPcKeywordInEvidence) {
               console.warn('[Anti-Alucinação Objetivo] Removido PC sem menção no áudio/notas:', cTrim);
@@ -7047,8 +7055,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (!hasEvidenceToAudit) return true;
         // Nunca remove achados positivos/alterados do exame físico! Só audita linhas genéricas normais ("boilerplate") sem lastro na consulta
         // Na Puericultura, também bloqueia manobras extras inventadas como Ortolani/Barlow normais quando não citadas
-        if (isPueri && /\b(?:ortolani|barlow)\b/i.test(ln) && /\b(?:negativ|normal|ausente|sem\s+altera)/i.test(ln) && !/\b(?:positiv|alterad|estalido|click|lux[aá]vel|sublux[aá]vel|assimetr)\b/i.test(ln)) {
-          if (!/\b(?:ortolani|barlow|quadril|anca|displasia|manobra|perninha|coxa)\b/i.test(todayExamEvidence)) {
+        if (isPueri && /\b(?:ortolani|barlow)\b/i.test(ln) && /\b(?:negativ|normal|ausente|sem\s+altera|est[áa]vei)/i.test(ln) && !/\b(?:positiv|alterad|estalido|click|lux[aá]vel|sublux[aá]vel|assimetr)\b/i.test(ln)) {
+          if (!/\b(?:ortolani|barlow|quadril|anca|displasia|coxofemoral|perninha|coxa|manobras?\s+(?:de\s+)?(?:ortolani|barlow|do\s+quadril))\b/i.test(todayExamEvidence)) {
             return false;
           }
         }
