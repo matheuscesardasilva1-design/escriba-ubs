@@ -634,23 +634,23 @@ window.parsePreviousConsultationData = function(prevRawText) {
       continue;
     }
 
-    // Reconhece cabeçalhos padrão e variações de evolução antiga/externa
-    if (/^(?:\d+[\.\-\)]\s*)?(?:SUBJETIVO|ANAMNESE|HIST[ÓO]RIA(?:\s+CL[ÍI]NICA)?|HDA|QUEIXA\s+PRINCIPAL|QP|S\s*[:\-])\b/i.test(trimmed)) {
+    // Reconhece cabeçalhos padrão e variações de evolução antiga/externa (incluindo #S/#O/#A/#P do PEC!)
+    if (/^(?:#+\s*|\d+[\.\-\)]\s*)?(?:SUBJETIVO|ANAMNESE|HIST[ÓO]RIA(?:\s+CL[ÍI]NICA)?|HDA|QUEIXA\s+PRINCIPAL|QP)\b|^(?:#+\s*|\d+[\.\-\)]\s*)?S(?:\s*[:\-]|\s*$)/i.test(trimmed)) {
       flushUsgEntry();
       currentSection = 'subjetivo';
       continue;
     }
-    if (/^(?:\d+[\.\-\)]\s*)?(?:OBJETIVO|EXAME\s+F[ÍI]SICO|EXAME\s+CL[ÍI]NICO|EF|O\s*[:\-])\b/i.test(trimmed)) {
+    if (/^(?:#+\s*|\d+[\.\-\)]\s*)?(?:OBJETIVO|EXAME\s+F[ÍI]SICO|EXAME\s+CL[ÍI]NICO|EF)\b|^(?:#+\s*|\d+[\.\-\)]\s*)?O(?:\s*[:\-]|\s*$)/i.test(trimmed)) {
       flushUsgEntry();
       currentSection = 'objetivo';
       continue;
     }
-    if (/^(?:#\s*|\d+[\.\-\)]\s*)?(?:EXAMES\s+COMPLEMENTARES|EXAMES\s+LABORATORIAIS|EXAMES|LABS|LABORAT[ÓO]RIO)\s*:?\s*$/i.test(trimmed)) {
+    if (/^(?:#+\s*|\d+[\.\-\)]\s*)?(?:EXAMES\s+COMPLEMENTARES|EXAMES\s+LABORATORIAIS|EXAMES|LABS|LABORAT[ÓO]RIO)\s*:?\s*$/i.test(trimmed)) {
       flushUsgEntry();
       currentSection = 'exames_labs';
       continue;
     }
-    if (/^(?:#\s*|\d+[\.\-\)]\s*)?(?:ULTRASSONOGRAFIAS?(?:\s*\/\s*IMAGEM)?|ECOGRAFIAS?|EXAMES\s+DE\s+IMAGEM|IMAGEM|USG|US|RAIO-X|TC|RM)\s*:?\s*$/i.test(trimmed)) {
+    if (/^(?:#+\s*|\d+[\.\-\)]\s*)?(?:ULTRASSONOGRAFIAS?(?:\s*\/\s*IMAGEM)?|ECOGRAFIAS?|EXAMES\s+DE\s+IMAGEM|IMAGEM|USG|US|RAIO-X|TC|RM)\s*:?\s*$/i.test(trimmed)) {
       flushUsgEntry();
       currentSection = 'exames_usg';
       continue;
@@ -660,14 +660,18 @@ window.parsePreviousConsultationData = function(prevRawText) {
       currentSection = 'other_structured';
       continue;
     }
-    if (/^(?:\d+[\.\-\)]\s*)?(?:AVALIA[ÇC][ÃA]O|HIP[ÓO]TESE(?:S)?(?:\s+DIAGN[ÓO]STICA[S]?)?|DIAGN[ÓO]STICO(?:S)?|IMPRESS[ÃA]O(?:\s+DIAGN[ÓO]STICA)?|A\s*[:\-])\b/i.test(trimmed)) {
+    const avalHdrMatch = trimmed.match(/^(?:(?:#+\s*|\d+[\.\-\)]\s*)?(?:AVALIA[ÇC][ÃA]O|HIP[ÓO]TESE(?:S)?(?:\s+DIAGN[ÓO]STICA[S]?)?|DIAGN[ÓO]STICO(?:S)?|IMPRESS[ÃA]O(?:\s+DIAGN[ÓO]STICA)?)\b|(?:#+\s*|\d+[\.\-\)]\s*)?A(?:\s*[:\-]|\s*$))\s*[:\-–]?\s*(.*)$/i);
+    if (avalHdrMatch) {
       flushUsgEntry();
       currentSection = 'avaliacao';
+      if (avalHdrMatch[1] && avalHdrMatch[1].trim()) avaliacaoLines.push(avalHdrMatch[1].trim());
       continue;
     }
-    if (/^(?:\d+[\.\-\)]\s*)?(?:CONDUTA|PLANO(?:\s+TERAP[ÊE]UTICO)?|TRATAMENTO|PRESCRI[ÇC][ÃA]O|ORIENTA[ÇC][ÕO]ES|CD|P\s*[:\-])\b/i.test(trimmed)) {
+    const condHdrMatch = trimmed.match(/^(?:(?:#+\s*|\d+[\.\-\)]\s*)?(?:CONDUTA|PLANO(?:\s+TERAP[ÊE]UTICO)?|TRATAMENTO|PRESCRI[ÇC][ÃA]O|ORIENTA[ÇC][ÕO]ES|CD)\b|(?:#+\s*|\d+[\.\-\)]\s*)?P(?:\s*[:\-]|\s*$))\s*[:\-–]?\s*(.*)$/i);
+    if (condHdrMatch) {
       flushUsgEntry();
       currentSection = 'conduta';
+      if (condHdrMatch[1] && condHdrMatch[1].trim()) condutaLines.push(condHdrMatch[1].trim());
       continue;
     }
 
@@ -874,9 +878,12 @@ window.parsePreviousConsultationData = function(prevRawText) {
     }
     const cleaned = rawPart
       .replace(/^[\s\-\*#•\d\.\)]+/, '')
+      .replace(/^(?:LME|APAC|BPC|INSS)\s*[-–:]\s*/i, '')
+      .replace(/^[A-Z]\d{2}(?:\.\d{1,2})?\s*[-–:]\s*/i, '')
       .replace(/^(?:Hip[óo]tese(?:s)?(?:\s+diagn[óo]stica[s]?)?|Diagn[óo]stico(?:s)?|Comorbidades?|Antecedentes?(?:\s+pessoais)?|Lista\s+de\s+problemas|Patologias?)\s*:\s*/i, '')
       .replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '')
-      .replace(/(?:\s*(?:,|—|-|\()|\s+)(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:abandono\s+terap[êe]utico|tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+(?:de|irregular)|ajuste|seguimento)[^\n,)]*|sem\s+tratamento|com\s+m[áa]\s+ades[ãa]o|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida|sem\s+controle|de\s+longa\s+data)\)?\s*$/i, '')
+      .replace(/(?:\s*(?:,|—|–|-|\()|\s+)(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:abandono\s+terap[êe]utico|tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+(?:de|irregular)|ajuste|seguimento)[^\n,)]*|sem\s+tratamento|com\s+m[áa]\s+ades[ãa]o|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida|sem\s+controle|de\s+longa\s+data)\)?\.?\s*$/i, '')
+      .replace(/\.+$/, '')
       .trim();
 
     if (!cleaned || cleaned.length < 2 || cleaned.length > 95) return;

@@ -4611,7 +4611,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/\bDesloratidina\b/g, 'Desloratadina')
       .replace(/\bdesloratidina\b/g, 'desloratadina')
       .replace(/\bNeutroferro\b/g, 'Neutrofer')
-      .replace(/\bneutroferro\b/g, 'neutrofer');
+      .replace(/\bneutroferro\b/g, 'neutrofer')
+      .replace(/\bMovin\s*Lax\b/gi, 'Muvinlax')
+      .replace(/\bProctil\b/g, 'Proctyl')
+      .replace(/\bproctil\b/g, 'proctyl');
   }
 
   // Ancora a transcrição literal em 3 ou 5 trechos (Início / Primeira Metade / Meio / Segunda Metade / Fim) para evitar "lost-in-the-middle"
@@ -6033,6 +6036,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       let currentHSection = '';
       let skippingDuplicateCondition = false;
       let skippingAcuteCondition = false;
+      let skippingSoapLeakInHeader = false;
       for (let hIdx = 0; hIdx < hLines.length; hIdx++) {
         const hl = hLines[hIdx];
         const tr = hl.trim();
@@ -6042,11 +6046,20 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           if (!isTopDocumentTitle && (/^#\s+[^#].*##\s*$/.test(tr) || /^#\s*(?:ATENDIMENTO\s+DA\s+PESSOA|CONSULTA\s+(?:GERAL|M[ÉE]DICA|DE\s+PR[ÉE]-NATAL|DE\s+PUERICULTURA|AGENDADA)|DEMANDA\s+ESPONT[ÂA]NEA|RETORNO\s+M[ÉE]DICO|VISITA\s+DOMICILIAR|INTERCONSULTA|DISCUSS[ÃA]O\s+COM\s+TELESSA[ÚU]DE)\b/i.test(tr))) {
             skippingDuplicateCondition = false;
             skippingAcuteCondition = false;
+            skippingSoapLeakInHeader = false;
+            continue;
+          }
+          // Bloqueia vazamento de cabeçalhos SOAP (#S, #O, #A, #P, #CD, #SUBJETIVO, #OBJETIVO, #AVALIAÇÃO, #CONDUTA, #PLANO) no cabeçalho "#"
+          if (/^#\s*(?:S|O|A|P|CD|SUBJETIVO|OBJETIVO|AVALIA[ÇC][ÃA]O|CONDUTA|PLANO|ANAMNESE|EXAME\s+F[ÍI]SICO)(?:\s*[:\-].*|\s*)$/i.test(tr)) {
+            skippingDuplicateCondition = false;
+            skippingAcuteCondition = false;
+            skippingSoapLeakInHeader = true;
             continue;
           }
           currentHSection = tr.toUpperCase();
           skippingDuplicateCondition = false;
           skippingAcuteCondition = false;
+          skippingSoapLeakInHeader = false;
           const isStructuralHdr = /^##/.test(tr) || (window.isStructuralHashLine
             ? window.isStructuralHashLine(tr)
             : /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(currentHSection));
@@ -6082,11 +6095,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           filteredHLines.push(cleanConditionLine);
           continue;
         }
-        if ((skippingDuplicateCondition || skippingAcuteCondition) && (tr.startsWith('-') || tr.startsWith('>'))) {
+        if ((skippingDuplicateCondition || skippingAcuteCondition || skippingSoapLeakInHeader) && (tr.startsWith('-') || tr.startsWith('>'))) {
           continue;
         }
         skippingDuplicateCondition = false;
         skippingAcuteCondition = false;
+        skippingSoapLeakInHeader = false;
         // Remove sub-linha deslocada de etilismo (ex.: "- consome cerveja...") abaixo de condição não relacionada quando já existe linha "Etilismo:"
         if (tr.startsWith('-') && headerHasEtilismoLine && !/^#\s*(?:ETILISM|[ÁA]LCOOL|USO\s+DE\s+SUBST|DEPEND[ÊE]NCIA|H[ÁA]BITOS)/i.test(currentHSection)) {
           if (/^-\s*(?:(?:eventualmente\s+)?consome\s+(?:cerveja|vinho|[áa]lcool|destilado|bebida\s+alco[óo]lica)|etilismo\b)/i.test(tr)) {
