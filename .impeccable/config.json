@@ -1,0 +1,15 @@
+{
+  "buildPath": "code",
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-10T02:04:56.055Z",
+        "reason": "Clinical EHR utility intentionally uses Inter with JetBrains Mono for dense medical forms and tabular numerals"
+      }
+    ]
+  }
+}

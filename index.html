@@ -57,13 +57,13 @@
 
   <!-- BARRA SUPERIOR -->
   <header class="topbar">
-    <div class="brand brand-clickable" id="brandHomeBtn" title="Ir para a página inicial">
-      <div class="brand-icon" aria-hidden="true">
+    <button type="button" class="brand brand-clickable" id="brandHomeBtn" title="Ir para a página inicial">
+      <span class="brand-icon" aria-hidden="true">
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-      </div>
+      </span>
       <span class="brand-title">Prontuário APS</span>
       <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-103</span>
-    </div>
+    </button>
 
     <nav class="nav-tabs">
       <button type="button" class="nav-tab active" id="tabBtnRecord" data-target="pageRecord">
@@ -83,9 +83,9 @@
       <button type="button" class="btn-top" id="btnToggleWhisperMode" title="Alternar motor de processamento entre Local e Nuvem">
         Nuvem
       </button>
-      <span class="quota-pill" id="btnOpenQuotaMonitor" title="Abrir mostrador de uso e saldo das chaves API">
+      <button type="button" class="quota-pill" id="btnOpenQuotaMonitor" title="Abrir mostrador de uso e saldo das chaves API">
         <strong id="dailyTokenCounter">Sistema pronto (0 hoje)</strong>
-      </span>
+      </button>
       <button type="button" class="btn-top" id="btnOpenCloudSyncModal" title="Sincronizar atendimentos entre consultório e casa">
         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
         <span>Sincronizar</span>
@@ -106,7 +106,7 @@
   </header>
 
   <!-- BARRA DISCRETA DE PROCESSAMENTO EM SEGUNDO PLANO -->
-  <div id="liveProcessingBanner" class="live-processing-banner" style="display: none;">
+  <div id="liveProcessingBanner" class="live-processing-banner" role="status" aria-live="polite" style="display: none;">
     <div class="live-proc-inner">
       <div class="live-proc-row">
         <span class="spinner-ring" id="liveProcSpinner"></span>
@@ -126,7 +126,7 @@
        ======================================================================== -->
   <main class="page-container" id="pageRecord">
     <div class="center-header" id="templatePromptHeader">
-      <h2>Novo atendimento</h2>
+      <h1>Novo atendimento</h1>
       <p>Selecione o formato clínico abaixo. As evoluções ficam salvas em <strong>Histórico</strong>.</p>
     </div>
 
@@ -199,7 +199,7 @@
             <input type="checkbox" id="chkPosteriorRecord" />
             <span>Registro posterior</span>
           </label>
-          <input type="date" id="posteriorDateInput" class="input-text input-date-compact" style="display: none;" title="Data real do atendimento (opcional)" />
+          <input type="date" id="posteriorDateInput" class="input-text input-date-compact" aria-label="Data real do atendimento" style="display: none;" title="Data real do atendimento (opcional)" />
         </div>
         <div class="sheet-header-right">
           <span id="diskSaveIndicator" class="disk-indicator">Salvo localmente</span>
@@ -211,8 +211,8 @@
 
       <div class="patient-meta-row">
         <input type="search" id="patientIdentifier" name="ubs_patient_clinical_identifier" class="input-text input-patient-id" placeholder="Iniciais, nome ou número do prontuário" autocomplete="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
-        <input type="number" id="patientAgeInput" min="0" max="130" class="input-text input-patient-age" placeholder="Idade (opc.)" title="Idade opcional do paciente (para cálculos automáticos como TFG CKD-EPI)" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
-        <select id="patientSexSelect" class="select-box select-patient-sex" title="Sexo opcional (ou lido do PDF do exame)">
+        <input type="number" id="patientAgeInput" min="0" max="130" class="input-text input-patient-age" aria-label="Idade do paciente" placeholder="Idade (opc.)" title="Idade opcional do paciente (para cálculos automáticos como TFG CKD-EPI)" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+        <select id="patientSexSelect" class="select-box select-patient-sex" aria-label="Sexo do paciente" title="Sexo opcional (ou lido do PDF do exame)">
           <option value="">Sexo (Auto/PDF)</option>
           <option value="F">Feminino (F)</option>
           <option value="M">Masculino (M)</option>
@@ -427,7 +427,7 @@
             <button type="button" class="btn btn-primary btn-sm" id="btnQuickRecordVdUbsReport" title="Registrar agora na UBS o resumo pós-VD">
               Relato pós-VD na UBS
             </button>
-            <input type="date" id="vdVisitDateInput" class="input-text input-date-compact" title="Data real em que a visita foi realizada" autocomplete="off" />
+            <input type="date" id="vdVisitDateInput" class="input-text input-date-compact" aria-label="Data da visita domiciliar" title="Data real em que a visita foi realizada" autocomplete="off" />
             <button type="button" class="btn btn-secondary btn-sm" id="btnClearVdDate" title="Limpar data da VD">Limpar</button>
           </div>
         </div>
@@ -467,7 +467,7 @@
             </div>
           </div>
           <div id="liveExamCalculatedSummary" class="live-exam-summary"></div>
-          <textarea id="liveExamTranscriptionEditor" class="textarea-box input-mono-sm" rows="3" autocomplete="off"></textarea>
+          <textarea id="liveExamTranscriptionEditor" class="textarea-box input-mono-sm" aria-label="Exames complementares extraídos" rows="3" autocomplete="off"></textarea>
         </div>
       </div>
 
@@ -497,15 +497,15 @@
 
       <!-- ENCAMINHAMENTO DURANTE O ATENDIMENTO -->
       <div class="referral-section" id="liveReferralSection">
-        <div class="referral-header-toggle" id="btnToggleLiveReferralDrawer" title="Abrir encaminhamento durante a consulta">
-          <div class="referral-header-title">
+        <button type="button" class="referral-header-toggle" id="btnToggleLiveReferralDrawer" title="Abrir encaminhamento durante a consulta">
+          <span class="referral-header-title">
             <span>Encaminhamentos — Regulação estadual</span>
             <span class="tab-badge" id="liveSavedReferralsCountBadge">Durante a consulta</span>
-          </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="liveReferralDrawerToggleBtn">
+          </span>
+          <span class="btn btn-secondary btn-sm drawer-toggle-indicator" id="liveReferralDrawerToggleBtn">
             Abrir encaminhamento
-          </button>
-        </div>
+          </span>
+        </button>
 
         <div id="liveReferralDrawerBody" class="referral-drawer-body">
           <div class="referral-card-inner">
@@ -565,23 +565,23 @@
               </button>
             </div>
 
-            <textarea id="liveReferralResultEditor" class="referral-editor" rows="7" placeholder="Digite aqui durante a consulta ou gere a partir do registro atual"></textarea>
+            <textarea id="liveReferralResultEditor" class="referral-editor" aria-label="Texto do encaminhamento gerado durante a consulta" rows="7" placeholder="Digite aqui durante a consulta ou gere a partir do registro atual"></textarea>
           </div>
         </div>
       </div>
 
       <!-- ASSISTENTE CLÍNICO APS DURANTE O ATENDIMENTO -->
       <div class="copilot-section" id="liveClinicalCopilotSection">
-        <div class="referral-header-toggle" id="btnToggleLiveCopilotDrawer" title="Abrir ou minimizar apoio clínico durante a consulta">
-          <div class="referral-header-title">
+        <button type="button" class="referral-header-toggle" id="btnToggleLiveCopilotDrawer" title="Abrir ou minimizar apoio clínico durante a consulta">
+          <span class="referral-header-title">
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             <span>Apoio clínico APS — Dúvidas e condutas</span>
             <span class="tab-badge">Anônimo</span>
-          </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="liveCopilotDrawerToggleBtn">
+          </span>
+          <span class="btn btn-secondary btn-sm drawer-toggle-indicator" id="liveCopilotDrawerToggleBtn">
             Abrir apoio clínico
-          </button>
-        </div>
+          </span>
+        </button>
 
         <div id="liveCopilotDrawerBody" class="referral-drawer-body">
           <div class="referral-card-inner">
@@ -600,7 +600,7 @@
             <div id="liveCopilotMessages" class="copilot-messages"></div>
 
             <div class="copilot-input-row">
-              <input type="text" id="liveCopilotInput" class="input-text copilot-input-field" placeholder="Pergunte sobre conduta, interação, critério GERCON ou posologia..." autocomplete="off" />
+              <input type="text" id="liveCopilotInput" class="input-text copilot-input-field" aria-label="Pergunta ao apoio clínico APS" placeholder="Pergunte sobre conduta, interação, critério GERCON ou posologia..." autocomplete="off" />
               <button type="button" class="btn btn-primary" id="btnLiveCopilotSend">Consultar</button>
             </div>
 
@@ -732,7 +732,7 @@
   <!-- ========================================================================
        MODAL: DETALHE DO ATENDIMENTO
        ======================================================================== -->
-  <div class="patient-modal-backdrop" id="patientDetailModal">
+  <div class="patient-modal-backdrop" id="patientDetailModal" role="dialog" aria-modal="true" aria-labelledby="viewPatientTitle">
     <div class="patient-modal-sheet">
       <div class="sheet-top-bar">
         <div class="sheet-title-wrap">
@@ -868,7 +868,7 @@
       </div>
 
       <!-- EDITOR DA EVOLUÇÃO -->
-      <textarea id="mainEvolutionEditor" class="evolution-editor" placeholder="A evolução estruturada aparecerá aqui"></textarea>
+      <textarea id="mainEvolutionEditor" class="evolution-editor" aria-label="Editor da evolução clínica SOAP" placeholder="A evolução estruturada aparecerá aqui"></textarea>
 
       <!-- REGISTRO BRUTO EM GAVETA DISCRETA -->
       <details id="rawTranscriptBox" class="transcript-details">
@@ -878,16 +878,16 @@
 
       <!-- ASSISTENTE CLÍNICO APS (DÚVIDAS SOBRE O CASO ATUAL) -->
       <div class="copilot-section" id="modalClinicalCopilotSection">
-        <div class="referral-header-toggle" id="btnToggleModalCopilotDrawer" title="Abrir ou minimizar assistente clínico para este atendimento">
-          <div class="referral-header-title">
+        <button type="button" class="referral-header-toggle" id="btnToggleModalCopilotDrawer" title="Abrir ou minimizar assistente clínico para este atendimento">
+          <span class="referral-header-title">
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             <span>Assistente clínico APS — Dúvidas sobre este caso</span>
             <span class="tab-badge">Anônimo</span>
-          </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="modalCopilotDrawerToggleBtn">
+          </span>
+          <span class="btn btn-secondary btn-sm drawer-toggle-indicator" id="modalCopilotDrawerToggleBtn">
             Abrir assistente
-          </button>
-        </div>
+          </span>
+        </button>
 
         <div id="modalCopilotDrawerBody" class="referral-drawer-body">
           <div class="referral-card-inner">
@@ -906,7 +906,7 @@
             <div id="modalCopilotMessages" class="copilot-messages"></div>
 
             <div class="copilot-input-row">
-              <input type="text" id="modalCopilotInput" class="input-text copilot-input-field" placeholder="Tire uma dúvida clínica sobre esta evolução ou peça uma revisão rápida..." autocomplete="off" />
+              <input type="text" id="modalCopilotInput" class="input-text copilot-input-field" aria-label="Pergunta ao assistente clínico sobre este atendimento" placeholder="Tire uma dúvida clínica sobre esta evolução ou peça uma revisão rápida..." autocomplete="off" />
               <button type="button" class="btn btn-primary" id="btnModalCopilotSend">Consultar</button>
             </div>
 
@@ -923,15 +923,15 @@
 
       <!-- ENCAMINHAMENTOS -->
       <div class="referral-section">
-        <div class="referral-header-toggle" id="btnToggleReferralDrawer" title="Abrir ou minimizar encaminhamentos">
-          <div class="referral-header-title">
+        <button type="button" class="referral-header-toggle" id="btnToggleReferralDrawer" title="Abrir ou minimizar encaminhamentos">
+          <span class="referral-header-title">
             <span>Encaminhamentos — Regulação estadual</span>
             <span class="tab-badge" id="savedReferralsCountBadge">0 salvos</span>
-          </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="referralDrawerToggleBtn">
+          </span>
+          <span class="btn btn-secondary btn-sm drawer-toggle-indicator" id="referralDrawerToggleBtn">
             Abrir encaminhamentos
-          </button>
-        </div>
+          </span>
+        </button>
 
         <div id="referralDrawerBody" class="referral-drawer-body">
           <div id="savedReferralsListContainer" class="saved-referrals-wrap" style="display: none;">
@@ -1014,12 +1014,12 @@
               </div>
             </div>
             <div class="ref-improve-row">
-              <input type="text" id="referralImproveInstruction" class="input-text ref-improve-input" placeholder="Ajuste opcional (ex: detalhar exame físico ou tempo de tratamento)" />
+              <input type="text" id="referralImproveInstruction" class="input-text ref-improve-input" aria-label="Instrução opcional para refinar o encaminhamento" placeholder="Ajuste opcional (ex: detalhar exame físico ou tempo de tratamento)" />
               <button type="button" class="btn btn-secondary btn-sm ref-improve-btn" id="btnImproveReferral">
                 Refinar texto
               </button>
             </div>
-            <textarea id="referralResultEditor" class="referral-editor"></textarea>
+            <textarea id="referralResultEditor" class="referral-editor" aria-label="Texto do encaminhamento selecionado"></textarea>
           </div>
         </div>
       </div>
@@ -1027,7 +1027,7 @@
   </div>
 
   <!-- MODAL: SINCRONIZAR ENTRE COMPUTADORES -->
-  <div class="modal-backdrop" id="cloudSyncModal">
+  <div class="modal-backdrop" id="cloudSyncModal" role="dialog" aria-modal="true" aria-label="Sincronizar entre computadores">
     <div class="modal-card">
       <div class="modal-header">
         <h3>Sincronizar entre computadores</h3>
@@ -1091,7 +1091,7 @@
   </div>
 
   <!-- MODAL: CREDENCIAIS API E MOTOR -->
-  <div class="modal-backdrop" id="apiKeyModal">
+  <div class="modal-backdrop" id="apiKeyModal" role="dialog" aria-modal="true" aria-label="Credenciais API e limites diários">
     <div class="modal-card modal-card-lg">
       <div class="modal-header">
         <h3>Credenciais API e limites diários</h3>
@@ -1138,7 +1138,7 @@
         </div>
 
         <div class="whisper-row">
-          <select id="whisperProfileSelect" class="select-box whisper-profile-select">
+          <select id="whisperProfileSelect" class="select-box whisper-profile-select" aria-label="Perfil do modelo Whisper local">
             <option value="auto">Automático — escolhe o mais indicado para este computador</option>
             <option value="base">Ultra-leve — Whisper Base (~75 MB • CPU UBS)</option>
             <option value="turbo_compact">Intermediário — Whisper Large V3 Turbo Compacto (~540 MB)</option>
@@ -1246,7 +1246,7 @@
   </div>
 
   <!-- MODAL: PERSONALIZAR MÁSCARAS -->
-  <div class="modal-backdrop" id="templatesModal">
+  <div class="modal-backdrop" id="templatesModal" role="dialog" aria-modal="true" aria-label="Personalizar máscaras de evolução">
     <div class="modal-card modal-card-lg">
       <div class="modal-header">
         <h3>Personalizar máscaras de evolução (9 modelos)</h3>
@@ -1255,9 +1255,9 @@
         </button>
       </div>
       <div class="field-group-lg">
-        <select id="tplEditorSelect" class="select-box"></select>
+        <select id="tplEditorSelect" class="select-box" aria-label="Selecionar máscara de evolução"></select>
       </div>
-      <textarea id="tplEditorTextarea" class="evolution-editor tpl-editor-textarea"></textarea>
+      <textarea id="tplEditorTextarea" class="evolution-editor tpl-editor-textarea" aria-label="Conteúdo da máscara de evolução"></textarea>
       <div class="modal-footer-between">
         <button type="button" class="btn btn-secondary" id="btnResetTemplatesDefault">
           Restaurar padrão original
@@ -1270,7 +1270,7 @@
   </div>
 
   <!-- MODAL: REPORTAR BUG (LGPD-SAFE) -->
-  <div class="modal-backdrop" id="bugReportModal">
+  <div class="modal-backdrop" id="bugReportModal" role="dialog" aria-modal="true" aria-label="Reportar problema técnico">
     <div class="modal-card modal-card-md">
       <div class="modal-header">
         <h3>Reportar problema técnico</h3>
@@ -1318,7 +1318,7 @@
   </div>
 
   <!-- TOAST -->
-  <div class="toast" id="toastNotification"></div>
+  <div class="toast" id="toastNotification" role="status" aria-live="polite"></div>
 
   <!-- SCRIPTS -->
   <script src="templates.js?v=20261202_103"></script>

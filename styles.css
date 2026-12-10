@@ -242,10 +242,21 @@ body {
 }
 
 .brand {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  text-align: left;
+}
+
+.brand:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-page), 0 0 0 4px var(--accent);
 }
 
 .brand-clickable {
@@ -558,6 +569,7 @@ body {
   margin-bottom: 14px;
 }
 
+.center-header h1,
 .center-header h2 {
   font-size: 18px;
   font-weight: 600;
@@ -629,6 +641,11 @@ body {
 .template-card:hover {
   background: var(--bg-subtle);
   border-color: var(--border-strong);
+}
+
+.template-card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-page), 0 0 0 4px var(--accent);
 }
 
 .template-card:active {
@@ -870,12 +887,6 @@ body {
   cursor: pointer;
 }
 
-.input-date-compact {
-  width: auto;
-  padding: 4px 8px;
-  font-size: 12px;
-}
-
 .disk-indicator {
   font-size: 12px;
   color: var(--text-muted);
@@ -885,26 +896,6 @@ body {
 .disk-indicator.is-saved {
   color: var(--success);
   font-weight: 600;
-}
-
-.patient-meta-row {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.input-patient-id {
-  flex: 1;
-  min-width: 200px;
-}
-
-.input-patient-age {
-  width: 124px;
-}
-
-.select-patient-sex {
-  width: 156px;
 }
 
 .input-text,
@@ -919,6 +910,33 @@ body {
   color: var(--text-main);
   background: var(--bg-card);
   transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease);
+}
+
+.input-date-compact {
+  width: auto;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.patient-meta-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.input-patient-id {
+  flex: 1;
+  width: auto;
+  min-width: 200px;
+}
+
+.input-patient-age {
+  width: 124px;
+}
+
+.select-patient-sex {
+  width: 156px;
 }
 
 .input-compact,
@@ -1497,6 +1515,11 @@ body {
 .exam-chip-del:hover {
   color: var(--danger);
   background: var(--danger-soft);
+}
+
+.exam-chip-del:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--accent);
 }
 
 .live-exam-box {
@@ -2153,6 +2176,12 @@ body {
   color: var(--text-main);
 }
 
+.transcript-details summary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--accent);
+  border-radius: var(--radius-xs);
+}
+
 .raw-transcript-body {
   margin-top: 8px;
   white-space: pre-wrap;
@@ -2177,12 +2206,28 @@ body {
 }
 
 .referral-header-toggle {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  text-align: left;
+  border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   cursor: pointer;
   user-select: none;
+}
+
+.referral-header-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--accent);
+}
+
+.drawer-toggle-indicator {
+  pointer-events: none;
 }
 
 .referral-header-title {
@@ -2411,6 +2456,11 @@ body {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--accent);
+}
+
+.copilot-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 4px var(--accent);
 }
 
 .copilot-messages {
@@ -2980,5 +3030,55 @@ code, pre {
   .live-proc-bar-fill,
   .q-card-progress-fill {
     transition: none;
+  }
+}
+
+/* --- RESPONSIVIDADE FINA PARA TELAS ESTREITAS --- */
+@media (max-width: 600px) {
+  .card {
+    padding: 16px;
+  }
+  .patient-modal-sheet {
+    padding: 0 16px 20px;
+  }
+  .sheet-top-bar {
+    padding: 12px 16px;
+    margin: 0 -16px 10px -16px;
+  }
+  .input-patient-id {
+    min-width: 100%;
+  }
+  .input-patient-age,
+  .select-patient-sex {
+    flex: 1;
+    min-width: 120px;
+    width: auto;
+  }
+  .copilot-input-field,
+  .ref-improve-input,
+  .whisper-profile-select {
+    min-width: 0;
+    width: 100%;
+  }
+  .evolution-editor {
+    padding: 14px 16px;
+    min-height: 340px;
+  }
+}
+
+@media (max-width: 540px) {
+  .pn-dum-grid,
+  .pn-usg-grid {
+    grid-template-columns: 1fr;
+  }
+  .topbar {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+  .btn-sm,
+  .btn-top,
+  .nav-tab,
+  .copilot-chip {
+    min-height: 34px;
   }
 }
