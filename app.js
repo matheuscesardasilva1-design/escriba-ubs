@@ -4074,27 +4074,31 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       || consultation.templateId === 'ditado_tecnico'
       || (consultation.templateId === 'interconsulta' && soapSubtypeHeader && /resumid/i.test(soapSubtypeHeader));
     const hitMaxTokens = stage2FinishReason === 'MAX_TOKENS';
+    const hasQuickNotesToAudit = (consultation.quickNotes || '').trim().length >= 15;
     const shouldAuditCompleteness = !isNonClinicalWarning && !isShortFormatTemplate && (
       (hasPreTranscribedDialogue && verbatimTranscript.length >= 900)
       || (!hasPreTranscribedDialogue && hitMaxTokens && transcriptCandidate.length >= 200)
+      || hasQuickNotesToAudit
     );
     if (shouldAuditCompleteness) {
       const auditTranscript = verbatimTranscript || transcriptCandidate;
+      const auditQuickNotes = consultation.quickNotes || '';
       const subjIdxInEvo = finalEvolution.search(/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i);
       let newClinicalBody = subjIdxInEvo >= 0 ? finalEvolution.slice(subjIdxInEvo) : finalEvolution;
       // Remove textos fixos de checklist (RASTREAMENTOS / CRITÉRIOS) que inflariam falsamente o tamanho do corpo clínico
       newClinicalBody = newClinicalBody.replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:AVALIA[ÇC][ÃA]O|CONDUTA)\b|$)/i, '');
       const clinicalBodyLen = newClinicalBody.trim().length;
 
-      const cov = evaluateTranscriptCoverage(auditTranscript, finalEvolution);
+      const cov = evaluateTranscriptCoverage(auditTranscript, finalEvolution, auditQuickNotes);
       const tooShortForTranscript = clinicalBodyLen < 350 && auditTranscript.length >= 1500;
       const missedNumericFacts = (cov.totalNumeric >= 2 && cov.numericCoverage < 0.80)
         || (cov.secondHalfNumeric >= 2 && cov.secondHalfCoverage < 0.75);
       const missedClinicalTopics = (cov.totalTopics >= 2 && cov.topicCoverage < 0.85)
         || cov.missingTopicsByThird.meio.length >= 2
         || cov.missingTopicsByThird.final.length >= 2;
+      const missedFromNotes = cov.missingFromNotesCount > 0;
 
-      if (hitMaxTokens || tooShortForTranscript || missedNumericFacts || missedClinicalTopics) {
+      if (hitMaxTokens || tooShortForTranscript || missedNumericFacts || missedClinicalTopics || missedFromNotes) {
         if (onProgressMilestone) {
           onProgressMilestone(82, '🩺 Auditando pontos clínicos e doses da consulta...');
         }
@@ -4107,22 +4111,33 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             : '',
           (cov.missingNumericByThird.final.length || cov.missingTopicsByThird.final.length)
             ? `FINAL: ${[...cov.missingTopicsByThird.final, ...cov.missingNumericByThird.final].slice(0, 10).join(', ')}`
+            : '',
+          missedFromNotes
+            ? `NOTAS RÁPIDAS DO MÉDICO: ${[...cov.missingTopicsFromNotes, ...cov.missingNumericFromNotes].slice(0, 12).join(', ')}`
             : ''
         ].filter(Boolean);
         const missingFactsHint = missingSectionsHint.length > 0
-          ? `\nATENÇÃO ESPECIAL — Estes itens/doses/exames/condutas da transcrição parecem ter ficado de fora do rascunho (inclua apenas o que realmente for fato clínico, dose ou conduta do paciente): ${missingSectionsHint.join(' || ')}.`
+          ? `\nATENÇÃO ESPECIAL — Estes itens/doses/exames/condutas da transcrição ou das Notas Rápidas parecem ter ficado de fora do rascunho (inclua apenas o que realmente for fato clínico, dose ou conduta do paciente): ${missingSectionsHint.join(' || ')}.`
           : '';
+        const expandParts = [];
+        if (auditTranscript.trim()) {
+          expandParts.push({ text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ATENDIMENTO ===\n${formatAnchoredTranscriptForPrompt(auditTranscript)}` });
+        }
+        if (auditQuickNotes.trim()) {
+          expandParts.push({ text: `=== ANOTAÇÕES RÁPIDAS DO MÉDICO HOJE (PRIORIDADE MÁXIMA — INCLUIR 100% DAS DOSES E MEDICAÇÕES!) ===\n${auditQuickNotes.trim()}` });
+        }
+        if (consultation.zScoreSummary && consultation.zScoreSummary.trim()) {
+          expandParts.push({ text: `=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===\n${consultation.zScoreSummary.trim()}` });
+        }
+        expandParts.push({ text: `=== RASCUNHO ATUAL (REVISAR PONTOS FALTANTES SEM INCHAR TEXTO) ===\n${finalEvolution}` });
+        expandParts.push({
+          text: `REVISÃO CLÍNICA TEMÁTICA: Compare o rascunho acima com a transcrição completa (INÍCIO, MEIO e FINAL) e as Notas Rápidas do médico.${missingFactsHint}\nREGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e TODO o cabeçalho "#" (# MUC:, # Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) antes de SUBJETIVO — NUNCA apague o cabeçalho!\n2) Transcreva TODAS as concentrações, doses e posologias exatas faladas no áudio ou digitadas nas Notas Rápidas (ex.: mg, mcg, mg/ml, ml, gotas, jatos, puffs, 12/12h, 2x/dia) em # MUC: e/ou CONDUTA.\n3) NUNCA invente nomes comerciais/medicações inexistentes.\n4) Encaixe cada informação faltante no parágrafo temático correto (SUBJETIVO por tema, OBJETIVO enxuto, CONDUTA em ações claras, PLANO se houver ação futura), mantendo concisão clínica.\nResponda em JSON válido com a chave "evolucao_completa".`
+        });
         const expandBody = {
           systemInstruction: medicalSystemInstruction,
           contents: [{
             role: 'user',
-            parts: [
-              { text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ATENDIMENTO ===\n${formatAnchoredTranscriptForPrompt(auditTranscript)}` },
-              { text: `=== RASCUNHO ATUAL (REVISAR PONTOS FALTANTES SEM INCHAR TEXTO) ===\n${finalEvolution}` },
-              {
-                text: `REVISÃO CLÍNICA TEMÁTICA: Compare o rascunho acima com a transcrição completa (INÍCIO, MEIO e FINAL).${missingFactsHint}\nIntegre de forma organizada e coesa APENAS os fatos clínicos, sintomas, exames, doses ou condutas reais que tenham sido omitidos, encaixando cada informação no seu parágrafo temático correto (SUBJETIVO por tema, OBJETIVO enxuto, CONDUTA em ações claras, PLANO se houver ação futura) — mantendo concisão clínica e sem despejar conversa fiada nem detalhes coloquiais.\nResponda em JSON válido com a chave "evolucao_completa".`
-              }
-            ]
+            parts: expandParts
           }],
           generationConfig: {
             temperature: 0.1,
@@ -4139,9 +4154,20 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const expandRaw = extractGeminiCandidateText(expandRes.responseJson);
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
           if (expandParsed.evolucao_completa && /(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(expandParsed.evolucao_completa)) {
-            const expandedCov = evaluateTranscriptCoverage(auditTranscript, expandParsed.evolucao_completa);
+            let candidateEvo = expandParsed.evolucao_completa;
+            // Se o rascunho tinha cabeçalho (## ou #) antes de SUBJETIVO e a revisão o apagou, restaura deterministicamente
+            const prevSubjSplit = finalEvolution.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
+            const candSubjSplit = candidateEvo.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
+            if (prevSubjSplit && candSubjSplit) {
+              const prevHeader = prevSubjSplit[1].trim();
+              const candHeader = candSubjSplit[1].trim();
+              if (/(?:^|\n)\s*#/.test(prevHeader) && !/(?:^|\n)\s*#/.test(candHeader)) {
+                candidateEvo = `${prevHeader}\n\n${candSubjSplit[2].trimStart()}`;
+              }
+            }
+            const expandedCov = evaluateTranscriptCoverage(auditTranscript, candidateEvo, auditQuickNotes);
             if (expandedCov.totalMissingCount < cov.totalMissingCount || hitMaxTokens || tooShortForTranscript) {
-              finalEvolution = expandParsed.evolucao_completa;
+              finalEvolution = candidateEvo;
             }
             totalTokensUsed += expandRes.responseJson?.usageMetadata?.totalTokenCount || 0;
             if (expandRes.modelUsed) {
@@ -4490,6 +4516,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }
 
+    if (/\[(?:marca\/medica[çc][ãa]o|medica[çc][ãa]o\/marca)\s+inaud[íi]vel\]/i.test(text)) {
+      alerts.push('⚠️ Há medicação/marca sinalizada como inaudível na transcrição — conferir nome exato antes de salvar no PEC');
+    }
+
     return alerts;
   }
 
@@ -4518,7 +4548,28 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/\bLozartana\b/g, 'Losartana')
       .replace(/\blozartana\b/g, 'losartana')
       .replace(/\bMaltodrexina\b/g, 'Maltodextrina')
-      .replace(/\bmaltodrexina\b/g, 'maltodextrina');
+      .replace(/\bmaltodrexina\b/g, 'maltodextrina')
+      .replace(/\bOptamil\b/g, 'Aptamil')
+      .replace(/\boptamil\b/g, 'aptamil')
+      .replace(/\bOPTAMIL\b/g, 'APTAMIL')
+      .replace(/\bRinossoro\b/g, 'Rinosoro')
+      .replace(/\brinossoro\b/g, 'rinosoro')
+      .replace(/\bRINOSSORO\b/g, 'RINOSORO')
+      .replace(/\brecra\s+alimentar\b/gi, 'recusa alimentar')
+      .replace(/\bBeclometazona\b/g, 'Beclometasona')
+      .replace(/\bbeclometazona\b/g, 'beclometasona')
+      .replace(/\bPredinisolona\b/g, 'Prednisolona')
+      .replace(/\bpredinisolona\b/g, 'prednisolona')
+      .replace(/\bPredinisona\b/g, 'Prednisona')
+      .replace(/\bpredinisona\b/g, 'prednisona')
+      .replace(/\bResperidona\b/g, 'Risperidona')
+      .replace(/\bresperidona\b/g, 'risperidona')
+      .replace(/\bSalbotamol\b/g, 'Salbutamol')
+      .replace(/\bsalbotamol\b/g, 'salbutamol')
+      .replace(/\bDesloratidina\b/g, 'Desloratadina')
+      .replace(/\bdesloratidina\b/g, 'desloratadina')
+      .replace(/\bNeutroferro\b/g, 'Neutrofer')
+      .replace(/\bneutroferro\b/g, 'neutrofer');
   }
 
   // Ancora a transcrição literal em 3 ou 5 trechos (Início / Primeira Metade / Meio / Segunda Metade / Fim) para evitar "lost-in-the-middle"
@@ -4553,15 +4604,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     return `[TRECHO 1/3 — INÍCIO DA CONSULTA]\n${txt.slice(0, cut1).trim()}\n\n[TRECHO 2/3 — MEIO DA CONSULTA — LEITURA OBRIGATÓRIA]\n${txt.slice(cut1, cut2).trim()}\n\n[TRECHO 3/3 — PARTE FINAL DA CONSULTA — LEITURA OBRIGATÓRIA]\n${txt.slice(cut2).trim()}`;
   }
 
-  // Auditoria determinística dos 3 terços (Início / Meio / Fim) para doses, exames e condutas-chave
-  function evaluateTranscriptCoverage(transcriptStr, evoStr) {
+  // Auditoria determinística dos 3 terços (Início / Meio / Fim) + Notas Rápidas para doses, exames e condutas-chave
+  function evaluateTranscriptCoverage(transcriptStr, evoStr, quickNotesStr = '') {
     const normalizeCoverageStr = (s) => String(s || '')
       .toLowerCase()
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/(\d),(\d)/g, '$1.$2')
       .replace(/\s+/g, ' ')
       .trim();
 
     const trRaw = String(transcriptStr || '').trim();
+    const notesRaw = String(quickNotesStr || '').trim();
     const evoNorm = normalizeCoverageStr(evoStr);
     const evoNoSpace = evoNorm.replace(/\s+/g, '');
 
@@ -4575,27 +4628,124 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     const extractNumericFacts = (str) => {
       const norm = normalizeCoverageStr(str);
-      const matches = norm.match(/\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|g\b|ml|gotas?|gts?|cp|comp|caps|ui|mmhg|bpm|kg|cm|°c|%|dias?|semanas?|meses|horas?)|\b\d{2,3}\s*(?:por|x|\/)\s*\d{2,3}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/gi) || [];
+      const matches = norm.match(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|ui|g)\s*\/\s*(?:ml|gota|dose|jato|puff)\b|\b\d+(?:\.\d+)?\s*(?:mg|mcg|g\b|ml|gotas?|gts?|gotinhas?|jatos?|puffs?|borrifadas?|cp|comp|comprimidos?|caps|capsulas?|ui|saches?|envelopes?|medidas?|colher(?:es)?|aplicacoes?|mmhg|bpm|kg|cm|°c|%|dias?|semanas?|meses|horas?)\b|\b\d{1,2}\s*\/\s*\d{1,2}\s*h\b|\b\d+\s*x\s*(?:ao\s+dia|\/dia|dia)\b|\b\d+\s*vez(?:es)?\s*(?:ao\s+dia|por\s+dia)\b|\b\d{2,3}\s*(?:por|x|\/)\s*\d{2,3}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/gi) || [];
       return [...new Set(matches.map(m => m.replace(/\s+/g, ' ').trim()))];
     };
 
+    const UNIT_SYNONYMS = {
+      gota: '(?:gotas?|gts?|gotinhas?)',
+      gotas: '(?:gotas?|gts?|gotinhas?)',
+      gt: '(?:gotas?|gts?|gotinhas?)',
+      gts: '(?:gotas?|gts?|gotinhas?)',
+      gotinha: '(?:gotas?|gts?|gotinhas?)',
+      gotinhas: '(?:gotas?|gts?|gotinhas?)',
+      jato: '(?:jatos?|puffs?|borrifadas?)',
+      jatos: '(?:jatos?|puffs?|borrifadas?)',
+      puff: '(?:jatos?|puffs?|borrifadas?)',
+      puffs: '(?:jatos?|puffs?|borrifadas?)',
+      borrifada: '(?:jatos?|puffs?|borrifadas?)',
+      borrifadas: '(?:jatos?|puffs?|borrifadas?)',
+      cp: '(?:cp|comp|comprimidos?)',
+      comp: '(?:cp|comp|comprimidos?)',
+      comprimido: '(?:cp|comp|comprimidos?)',
+      comprimidos: '(?:cp|comp|comprimidos?)',
+      caps: '(?:caps|capsulas?)',
+      capsula: '(?:caps|capsulas?)',
+      capsulas: '(?:caps|capsulas?)',
+      sache: '(?:saches?|envelopes?)',
+      saches: '(?:saches?|envelopes?)',
+      envelope: '(?:saches?|envelopes?)',
+      envelopes: '(?:saches?|envelopes?)'
+    };
+    const SMALL_NUM_WORDS = {
+      '1': '(?:1|um|uma)',
+      '2': '(?:2|dois|duas)',
+      '3': '(?:3|tres)',
+      '4': '(?:4|quatro)',
+      '5': '(?:5|cinco)',
+      '6': '(?:6|seis)'
+    };
+    const escapeRx = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
     const hasNumericFactInEvo = (fact) => {
-      const factNoSpace = fact.replace(/\s+/g, '');
-      const digitsOnly = fact.replace(/[^0-9.,\/]/g, '');
-      if (evoNorm.includes(fact)
-        || evoNoSpace.includes(factNoSpace)
-        || (digitsOnly.length >= 2 && evoNorm.includes(digitsOnly))) {
+      const factNorm = fact.replace(/(\d),(\d)/g, '$1.$2').trim();
+      const factNoSpace = factNorm.replace(/\s+/g, '');
+      if (evoNorm.includes(factNorm) || evoNoSpace.includes(factNoSpace)) {
         return true;
       }
-      const hrMatch = fact.match(/^(\d+)\s*horas?$/i);
+
+      // Concentração: ex. "1 mg/ml", "50 mcg/jato"
+      const concMatch = factNorm.match(/^(\d+(?:\.\d+)?)\s*(mg|mcg|ui|g)\s*\/\s*(ml|gota|dose|jato|puff)$/i);
+      if (concMatch) {
+        const numRx = escapeRx(concMatch[1]);
+        const rx = new RegExp(`\\b${numRx}\\s*${escapeRx(concMatch[2])}\\s*\\/\\s*${escapeRx(concMatch[3])}\\b`, 'i');
+        return rx.test(evoNorm);
+      }
+
+      // Frequência: "12/12h", "8/8h", "6/6h", "1x ao dia", "2x/dia", "3 vezes ao dia"
+      const intervalMatch = factNorm.match(/^(\d{1,2})\s*\/\s*(\d{1,2})\s*h$/i);
+      if (intervalMatch && intervalMatch[1] === intervalMatch[2]) {
+        const h = intervalMatch[1];
+        const eqByInterval = {
+          '24': '(?:24\\s*\\/\\s*24\\s*h|1\\s*x\\s*(?:ao\\s+dia|\\/dia)|(?:1|uma)\\s+vez\\s+ao\\s+dia)',
+          '12': '(?:12\\s*\\/\\s*12\\s*h|de\\s+12\\s+em\\s+12\\s+h(?:oras)?|2\\s*x\\s*(?:ao\\s+dia|\\/dia)|(?:2|duas)\\s+vezes\\s+ao\\s+dia)',
+          '8': '(?:8\\s*\\/\\s*8\\s*h|de\\s+8\\s+em\\s+8\\s+h(?:oras)?|3\\s*x\\s*(?:ao\\s+dia|\\/dia)|(?:3|tres)\\s+vezes\\s+ao\\s+dia)',
+          '6': '(?:6\\s*\\/\\s*6\\s*h|de\\s+6\\s+em\\s+6\\s+h(?:oras)?|4\\s*x\\s*(?:ao\\s+dia|\\/dia)|(?:4|quatro)\\s+vezes\\s+ao\\s+dia)'
+        };
+        if (eqByInterval[h]) {
+          return new RegExp(`\\b${eqByInterval[h]}\\b`, 'i').test(evoNorm);
+        }
+        return new RegExp(`\\b${escapeRx(h)}\\s*\\/\\s*${escapeRx(h)}\\s*h\\b`, 'i').test(evoNorm);
+      }
+      const timesMatch = factNorm.match(/^(\d+)\s*(?:x\s*(?:ao\s+dia|\/dia|dia)|vez(?:es)?\s*(?:ao\s+dia|por\s+dia))$/i);
+      if (timesMatch) {
+        const n = timesMatch[1];
+        const nWord = SMALL_NUM_WORDS[n] || escapeRx(n);
+        const eqByTimes = {
+          '1': '(?:1\\s*x\\s*(?:ao\\s+dia|\\/dia|dia)|(?:1|uma)\\s+vez\\s+(?:ao\\s+dia|por\\s+dia)|24\\s*\\/\\s*24\\s*h)',
+          '2': '(?:2\\s*x\\s*(?:ao\\s+dia|\\/dia|dia)|(?:2|duas)\\s+vezes\\s+(?:ao\\s+dia|por\\s+dia)|12\\s*\\/\\s*12\\s*h|12\\s+em\\s+12\\s+h)',
+          '3': '(?:3\\s*x\\s*(?:ao\\s+dia|\\/dia|dia)|(?:3|tres)\\s+vezes\\s+(?:ao\\s+dia|por\\s+dia)|8\\s*\\/\\s*8\\s*h|8\\s+em\\s+8\\s+h)',
+          '4': '(?:4\\s*x\\s*(?:ao\\s+dia|\\/dia|dia)|(?:4|quatro)\\s+vezes\\s+(?:ao\\s+dia|por\\s+dia)|6\\s*\\/\\s*6\\s*h|6\\s+em\\s+6\\s+h)'
+        };
+        if (eqByTimes[n]) {
+          return new RegExp(`\\b${eqByTimes[n]}\\b`, 'i').test(evoNorm);
+        }
+        return new RegExp(`\\b${nWord}\\s*(?:x\\s*(?:ao\\s+dia|\\/dia|dia)|vez(?:es)?\\s*(?:ao\\s+dia|por\\s+dia))\\b`, 'i').test(evoNorm);
+      }
+
+      // Dose ou medida com unidade (ex.: "50 mcg", "2 jatos", "1.5 ml", "5 gotas")
+      const unitMatch = factNorm.match(/^(\d+(?:\.\d+)?)\s*([a-z°]+)$/i);
+      if (unitMatch) {
+        const numStr = unitMatch[1];
+        const unitStr = unitMatch[2].toLowerCase();
+        const numRx = SMALL_NUM_WORDS[numStr] || escapeRx(numStr);
+        const unitRx = UNIT_SYNONYMS[unitStr] || escapeRx(unitStr);
+        if (new RegExp(`\\b${numRx}\\s*${unitRx}\\b`, 'i').test(evoNorm)) {
+          return true;
+        }
+      }
+
+      // Pressão / razão (ex.: "12 por 8" <-> "120/80")
+      const paRatioMatch = factNorm.match(/^(\d{2,3})\s*(?:por|x|\/)\s*(\d{2,3})$/i);
+      if (paRatioMatch) {
+        const s = paRatioMatch[1];
+        const d = paRatioMatch[2];
+        const sFull = s.length === 2 ? `${s}0` : s;
+        const dFull = d.length === 2 ? `${d}0` : d;
+        if (new RegExp(`\\b(?:${escapeRx(s)}|${escapeRx(sFull)})\\s*[\\/x×]\\s*(?:${escapeRx(d)}|${escapeRx(dFull)})\\b`).test(evoNorm)) {
+          return true;
+        }
+      }
+
+      const hrMatch = factNorm.match(/^(\d+)\s*horas?$/i);
       if (hrMatch) {
         const h = hrMatch[1];
-        if (new RegExp(`\\b${h}\\s*\\/\\s*${h}\\s*h?\\b|\\b${h}\\s*h\\b`).test(evoNorm)) return true;
+        if (new RegExp(`\\b${escapeRx(h)}\\s*\\/\\s*${escapeRx(h)}\\s*h?\\b|\\b${escapeRx(h)}\\s*h\\b`).test(evoNorm)) return true;
       }
       return false;
     };
 
-    const topicRe = /\b(?:endoscopia|eda\b|ultrassom|ultrassonografia|ecografia|tomografia|raio-?x|radiografia|ressonancia|hemograma|glicemia|hba1c|colesterol|trigliceride|tsh|t4l|tgp|tgo|creatinina|ureia|potassio|sodio|ferro|ferritina|urocultura|equ\b|eletrocardiograma|ecg\b|espirometria|mamografia|citopatologico|papanicolau|sorologia|vdrl|hiv|hepatite|colonoscopia|atestado|declaracao|laudo|gercon|encaminh[a-z]*|psiquiatr[a-z]*|cardiolog[a-z]*|cirurgia|pediatr[a-z]*|ginecolog[a-z]*|oftalmolog[a-z]*|dermatolog[a-z]*|nutric[a-z]*|fisioterap[a-z]*|psicolog[a-z]*|paracetamol|dipirona|ibuprofeno|amoxicilina|azitromicina|cefalexina|omeprazol|pantoprazol|losartana|enalapril|anlodipino|hidroclorotiazida|metformina|gliclazida|sinvastatina|rosuvastatina|levotiroxina|loratadina|hidrocortisona|ondansetrona|trazodona|donaren|escitalopram|sertralina|fluoxetina|aripiprazol|valproico|budesonida|salbutamol|prednisona|prednisolona|florax|soro\s+de\s+reidratacao|espironolactona|natifa|sulfato\s+ferroso|metoclopramida|bromoprida|simeticona|buscopan|nimesulida|dexametasona|ceftriaxona|ciprofloxacino|nitrofurantoina|ad-?til|endofer|vitamina\s+d|colecalciferol|vitamina\s+b12|mecobalamina|noripurum|insulina|nph\b|hgt\b|mrpa\b|colirio|lavagem\s+nasal|repelente|hidratante|musculacao|atividade\s+fisica|creche|vacina|aleitamento|formula|aptamil|nan\b|exame\s+fisico|febre|tosse|dispneia|falta\s+de\s+ar|dor\s+abdominal|dor\s+lombar|lombalgia|cefaleia|dor\s+de\s+cabeca|enxaqueca|tontura|vertigem|vomito|nausea|diarreia|constipacao|pirose|azia|disuria|polaciuria|prurido|coceira|lesao|lesoes|sangramento|edema|inchaco|insonia|ansiedade|depressao|luto|ideacao|queda|trauma|coriza|congestao\s+nasal|chiado|sopro|regurgitacao|gorfada|hipoglicemia|hiperglicemia|visao\s+turva|catarata|lacrimejamento|prolapso|incontinencia)\b/gi;
+    const topicRe = /\b(?:endoscopia|eda\b|ultrassom|ultrassonografia|ecografia|tomografia|raio-?x|radiografia|ressonancia|hemograma|glicemia|hba1c|colesterol|trigliceride|tsh|t4l|tgp|tgo|creatinina|ureia|potassio|sodio|ferro|ferritina|urocultura|equ\b|eletrocardiograma|ecg\b|espirometria|mamografia|citopatologico|papanicolau|sorologia|vdrl|hiv|hepatite|colonoscopia|atestado|declaracao|laudo|gercon|encaminh[a-z]*|psiquiatr[a-z]*|cardiolog[a-z]*|cirurgia|pediatr[a-z]*|ginecolog[a-z]*|oftalmolog[a-z]*|dermatolog[a-z]*|nutric[a-z]*|fisioterap[a-z]*|psicolog[a-z]*|paracetamol|dipirona|ibuprofeno|amoxicilina|azitromicina|cefalexina|omeprazol|pantoprazol|losartana|enalapril|anlodipino|hidroclorotiazida|metformina|gliclazida|sinvastatina|rosuvastatina|levotiroxina|loratadina|hidrocortisona|ondansetrona|trazodona|donaren|escitalopram|sertralina|fluoxetina|aripiprazol|valproico|budesonida|salbutamol|aerolin|clenil|beclometasona|prednisona|prednisolona|risperidona|rinosoro|rinossoro|desloratadina|cetirizina|florax|soro\s+de\s+reidratacao|espironolactona|natifa|sulfato\s+ferroso|metoclopramida|bromoprida|simeticona|buscopan|nimesulida|dexametasona|ceftriaxona|ciprofloxacino|nitrofurantoina|ad-?til|endofer|neutrofer|vitamina\s+d|colecalciferol|vitamina\s+b12|mecobalamina|noripurum|insulina|nph\b|hgt\b|mrpa\b|colirio|lavagem\s+nasal|repelente|hidratante|bepantol|hipoglos|nistatina|atoderm|cetaphil|fisiogel|lipikar|mordedor|fluor|meningococica|penta|vip\b|teacolhe|musculacao|atividade\s+fisica|creche|vacina|aleitamento|formula|aptamil|optamil|nan\b|nestogeno|pregomin|neocate|exame\s+fisico|febre|tosse|dispneia|falta\s+de\s+ar|dor\s+abdominal|dor\s+lombar|lombalgia|cefaleia|dor\s+de\s+cabeca|enxaqueca|tontura|vertigem|vomito|nausea|diarreia|constipacao|pirose|azia|disuria|polaciuria|prurido|coceira|lesao|lesoes|sangramento|edema|inchaco|insonia|ansiedade|depressao|luto|ideacao|queda|trauma|coriza|congestao\s+nasal|chiado|sopro|regurgitacao|gorfada|hipoglicemia|hiperglicemia|visao\s+turva|catarata|lacrimejamento|prolapso|incontinencia)\b/gi;
     const extractClinicalTopics = (str) => {
       const norm = normalizeCoverageStr(str);
       const matches = norm.match(topicRe) || [];
@@ -4610,6 +4760,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (topic === 'ecg' || topic === 'eletrocardiograma') return /\b(?:eletrocardiograma|ecg)\b/.test(evoNorm);
       if (topic === 'equ') return /\b(?:equ|urina)\b/.test(evoNorm);
       if (topic === 'donaren' || topic === 'trazodona') return /\b(?:donaren|trazodona)\b/.test(evoNorm);
+      if (topic === 'clenil' || topic === 'beclometasona') return /\b(?:clenil|beclometasona)\b/.test(evoNorm);
+      if (topic === 'aerolin' || topic === 'salbutamol') return /\b(?:aerolin|salbutamol)\b/.test(evoNorm);
+      if (topic === 'rinosoro' || topic === 'rinossoro') return /\b(?:rinosoro|rinossoro|cloreto\s+de\s+sodio)\b/.test(evoNorm);
       if (/^(?:falta\s+de\s+ar|dispneia)$/.test(topic)) return /\b(?:falta\s+de\s+ar|dispneia)\b/.test(evoNorm);
       if (/^(?:coceira|prurido)$/.test(topic)) return /\b(?:coceira|prurid|pruriginos)/.test(evoNorm);
       if (/^(?:dor\s+de\s+cabeca|cefaleia)$/.test(topic)) return /\b(?:dor\s+de\s+cabeca|cefaleia)\b/.test(evoNorm);
@@ -4622,7 +4775,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (/^(?:declaracao|laudo|atestado)$/.test(topic)) return /\b(?:declarac|laudo|atestado)/.test(evoNorm);
       if (/^(?:musculacao|atividade\s+fisica)$/.test(topic)) return /\b(?:musculac|atividade\s+fisica|exercicio)/.test(evoNorm);
       if (topic === 'visao turva') return /\b(?:visao\s+turva|acuidade\s+visual|turvacao)/.test(evoNorm);
-      if (/^(?:formula|aptamil|nan)$/.test(topic)) return /\b(?:formula|aptamil|nan)\b/.test(evoNorm);
+      if (/^(?:formula|aptamil|optamil|nan|nestogeno|pregomin|neocate)$/.test(topic)) return /\b(?:formula|aptamil|optamil|nan|nestogeno|pregomin|neocate)\b/.test(evoNorm);
       if (topic === 'aleitamento') return /\b(?:aleitamento|sme|am\s+complementado|leite\s+materno|formula)\b/.test(evoNorm);
       if (topic === 'vomito') return /\bvomit/.test(evoNorm);
       if (topic === 'nausea') return /\bnause/.test(evoNorm);
@@ -4638,6 +4791,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     const missingNumericByThird = { inicio: [], meio: [], final: [] };
     const missingTopicsByThird = { inicio: [], meio: [], final: [] };
+    const missingNumericFromNotes = [];
+    const missingTopicsFromNotes = [];
     const allNumeric = new Set();
     const allTopics = new Set();
 
@@ -4656,10 +4811,24 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }
 
+    if (notesRaw) {
+      for (const nf of extractNumericFacts(notesRaw)) {
+        if (!hasNumericFactInEvo(nf) && !missingNumericFromNotes.includes(nf)) {
+          missingNumericFromNotes.push(nf);
+        }
+      }
+      for (const tp of extractClinicalTopics(notesRaw)) {
+        if (!hasTopicInEvo(tp) && !missingTopicsFromNotes.includes(tp)) {
+          missingTopicsFromNotes.push(tp);
+        }
+      }
+    }
+
     const totalNumeric = allNumeric.size;
     const totalTopics = allTopics.size;
     const missingNumericUnique = new Set([...missingNumericByThird.inicio, ...missingNumericByThird.meio, ...missingNumericByThird.final]);
     const missingTopicsUnique = new Set([...missingTopicsByThird.inicio, ...missingTopicsByThird.meio, ...missingTopicsByThird.final]);
+    const missingFromNotesCount = missingNumericFromNotes.length + missingTopicsFromNotes.length;
 
     const secondHalfFacts = extractNumericFacts(trRaw.slice(Math.floor(trRaw.length * 0.48)));
     const secondHalfMissing = secondHalfFacts.filter(f => !hasNumericFactInEvo(f));
@@ -4673,7 +4842,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       secondHalfCoverage: secondHalfFacts.length > 0 ? (secondHalfFacts.length - secondHalfMissing.length) / secondHalfFacts.length : 1,
       missingNumericByThird,
       missingTopicsByThird,
-      totalMissingCount: missingNumericUnique.size + missingTopicsUnique.size
+      missingNumericFromNotes,
+      missingTopicsFromNotes,
+      missingFromNotesCount,
+      totalMissingCount: missingNumericUnique.size + missingTopicsUnique.size + missingFromNotesCount
     };
   }
 
@@ -5182,8 +5354,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
   // Extrai e padroniza deterministicamente Tabagismo (Ativo, Ex-tabagista, Tabagista passivo, Nega) e Alergias
   // a partir de linhas "#" desestruturadas, do SUBJETIVO, da transcrição literal do áudio e da evolução anterior
   function normalizeAndExtractSmokingAndAllergies(text, rawTranscript = '', previousConsultationText = '') {
-    if (!text || !/SUBJETIVO\b/i.test(text)) return text;
-    const subjSplit = text.match(/^([\s\S]*?)(\n\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
+    if (!text || !/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) return text;
+    const subjSplit = text.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
     if (!subjSplit) return text;
 
     let headerPart = subjSplit[1];
@@ -5346,6 +5518,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }
 
+    if (headerPart.trim() && !restPart.startsWith('\n')) {
+      return `${headerPart.trimEnd()}\n\n${restPart.trimStart()}`;
+    }
     return `${headerPart}${restPart}`;
   }
 
@@ -5561,6 +5736,45 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       return '# SOROLOGIAS:\n' + dateLines.map(dl => (dl.startsWith('-') ? dl : `- ${dl.replace(/^-\s*/, '')}`)).join('\n');
     });
 
+    // 5.5 Garantia determinística do cabeçalho na Puericultura (nunca começar direto em SUBJETIVO sem título "##" nem bloco "#")
+    if (templateId === 'puericultura' && /(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
+      let pueriHeaderAge = '';
+      let pueriIcSuffix = '';
+      if (zScoreSummary) {
+        const zAgeMatch = zScoreSummary.match(/^Idade da crian[çc]a:\s*([^\n(]+)/im);
+        const zIcMatch = zScoreSummary.match(/Idade Corrigida(?:\s+OMS)?(?:\s*\([^)]*\))?\s*:\s*([^|\n—]+)/im);
+        if (zAgeMatch) pueriHeaderAge = zAgeMatch[1].trim();
+        if (zIcMatch) pueriIcSuffix = ` - IDADE CORRIGIDA: ${zIcMatch[1].trim()}`;
+      }
+      if (!pueriHeaderAge && patientAge) {
+        pueriHeaderAge = String(patientAge).trim();
+      }
+      if (!pueriHeaderAge) {
+        const objAgeMatch = text.match(/^Idade\s+cronol[óo]gica\s*:\s*([^\n.;]+)/im);
+        if (objAgeMatch) pueriHeaderAge = objAgeMatch[1].trim();
+      }
+      const expectedPueriTitle = pueriHeaderAge
+        ? `## CONSULTA DE PUERICULTURA - ${pueriHeaderAge.toUpperCase()}${pueriIcSuffix.toUpperCase()} ##`
+        : '## CONSULTA DE PUERICULTURA ##';
+
+      if (!/^\s*##\s*CONSULTA DE PUERICULTURA\b[^\n]*##/im.test(text)) {
+        if (/^\s*##\s*[^\n#]+##/i.test(text)) {
+          text = text.replace(/^\s*##\s*[^\n#]+##/i, expectedPueriTitle);
+        } else {
+          text = `${expectedPueriTitle}\n\n${text.trimStart()}`;
+        }
+      }
+
+      const pueriSubjSplit = text.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
+      if (pueriSubjSplit) {
+        const hdrBeforeSubj = pueriSubjSplit[1];
+        const hasSingleHashLine = hdrBeforeSubj.split('\n').some(l => /^#\s*[^#]/.test(l.trim()));
+        if (!hasSingleHashLine) {
+          text = `${hdrBeforeSubj.trimEnd()}\n\n# MUC:\n# Alergias:\n# Vacinas:\n\n${pueriSubjSplit[2].trimStart()}`;
+        }
+      }
+    }
+
     // 6. Se houver Evolução Anterior colada, garante que NENHUMA "#" anterior, NENHUMA patologia crônica/importante da AVALIAÇÃO anterior,
     // NENHUMA sub-linha "- " e NENHUM exame anterior (no Pré-Natal) tenham sido omitidos
     const parsedPrev = (previousConsultationText && window.parsePreviousConsultationData)
@@ -5581,7 +5795,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
 
       // 6b. Verifica todas as condições "#" e sub-linhas ("- " ou ">> ") do cabeçalho anterior + patologias crônicas/importantes promovidas da AVALIAÇÃO anterior
-      const subjSplit = text.match(/^([\s\S]*?)(\n\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
+      const subjSplit = text.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
       if (subjSplit) {
         let headerPart = subjSplit[1];
         const restPart = subjSplit[2];
@@ -5726,7 +5940,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           headerPart = headerPart.replace(/^#\s*$\n?/gm, '');
         }
 
-        text = `${headerPart}${restPart}`;
+        text = (headerPart.trim() && !restPart.startsWith('\n'))
+          ? `${headerPart.trimEnd()}\n\n${restPart.trimStart()}`
+          : `${headerPart}${restPart}`;
       }
     }
 
@@ -5735,7 +5951,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     // - Promove condições crônicas confirmadas da AVALIAÇÃO de hoje que ainda não estejam nas "#"
     // - Remove sub-linhas soltas de medicamentos com traço ("- Omeprazol 20mg (1-0-0)") abaixo de diagnósticos "#"
     // - Consolida e desduplica "# VACINAS:" e ordena cronologicamente "# SOROLOGIAS:"
-    const headerSubjSplit = text.match(/^([\s\S]*?)(\n\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
+    const headerSubjSplit = text.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
     if (headerSubjSplit) {
       let cleanHeader = headerSubjSplit[1];
       const restBody = headerSubjSplit[2];
@@ -5878,7 +6094,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         // Na Puericultura, NUNCA roda o normalizador de vacinas do Pré-Natal (que criava "- atualizado: Pendente"!)
         cleanHeader = cleanHeader.replace(/^\s*-\s*atualizad[oa]s?\s*:\s*pendente\s*\n?/gim, '');
       }
-      text = `${cleanHeader}${restBody}`;
+      text = (cleanHeader.trim() && !restBody.startsWith('\n'))
+        ? `${cleanHeader.trimEnd()}\n\n${restBody.trimStart()}`
+        : `${cleanHeader}${restBody}`;
     }
 
     // Na PUERICULTURA: padroniza título por extenso em meses e dias (NUNCA "(IC: 6,8 MESES)"),
@@ -6536,6 +6754,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (!ln || isUnexaminedPlaceholder(ln)) return false;
         if (!hasEvidenceToAudit) return true;
         // Nunca remove achados positivos/alterados do exame físico! Só audita linhas genéricas normais ("boilerplate") sem lastro na consulta
+        // Na Puericultura, também bloqueia manobras extras inventadas como Ortolani/Barlow normais quando não citadas
+        if (isPueri && /\b(?:ortolani|barlow)\b/i.test(ln) && /\b(?:negativ|normal|ausente|sem\s+altera)/i.test(ln) && !/\b(?:positiv|alterad|estalido|click|lux[aá]vel|sublux[aá]vel|assimetr)\b/i.test(ln)) {
+          if (!/\b(?:ortolani|barlow|quadril|anca|displasia|manobra|perninha|coxa)\b/i.test(todayExamEvidence)) {
+            return false;
+          }
+        }
         if (!isGenericNormalExamLine(ln)) return true;
         // Remove sistemas extras que a IA costuma inventar como "normais" quando NÃO foram citados no áudio nem nas notas
         if (/^SN\s*:/i.test(ln) && !/\b(?:men[íi]ng|rigidez|nuca|neurol[óo]g|reflexo|pupila|for[çc]a\s+muscular|marcha|glasgow|sensibilidade|parestesia|kernig|brudzinski)\b/i.test(todayExamEvidence)) {
@@ -6544,19 +6768,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (/^Pele\s*:/i.test(ln) && !/\b(?:pele|exantema|mancha|les[ãa]o|les[õo]es|pet[ée]quia|eritema|prurido|coceira|co[çc]ando|bolinha|caro[çc]o|vermelh|alergia|picada|brotoeja|pereba|costas|dorso|pesco[çc]o|perna|bra[çc]o|cut[âa]ne|dermat|descama|ferida|cicatriz|n[óo]dulo|p[áa]pula|ves[íi]cula|bolha|urtic[áa]ria|pomada|hidrocortisona|placa)\b/i.test(todayExamEvidence)) {
           return false;
         }
+        if (/^Oroscopia\s*:/i.test(ln) && !/\b(?:garganta|oroscopia|orofaringe|am[íi]gdala|faringe|boca|abre\s+a\s+boca|olhar\s+a\s+garganta|vermelh|hiperemi|l[íi]ngua|abaixador|esp[áa]tula|exsudato|placa)\b/i.test(todayExamEvidence)) return false;
+        if (/^Otoscopia\s*:/i.test(ln) && !/\b(?:ouvido|ouvidinho|olhar\s+o\s+ouvido|otoscopia|otosc[óo]pio|orelha|t[íi]mpano|membrana\s+timp[âa]nica|conduto|cer[úu]men|cerume|otalgia)\b/i.test(todayExamEvidence)) return false;
+        if (/^(?:Olhos?|Exame\s+ocular|Ectoscopia\s+ocular|Oftalmoscopia)\s*:/i.test(ln) && !/\b(?:olho|olhos|ocular|vis[ãa]o|enxerg|acuidade|vista|c[óo]rnea|pupila|conjuntiva|catarata|arco\s+senil|oftalmo|l[áa]grima|lacrimej|col[íi]rio)\b/i.test(todayExamEvidence)) return false;
+        if (/^(?:Tireoide|Pesco[çc]o|Cabe[çc]a\s+e\s+pesco[çc]o|Linfonodos)\s*:/i.test(ln) && !/\b(?:tireoide|pesco[çc]o|cervical|linfonodo|g[âa]nglio|n[óo]dulo|b[óo]cio|palpa[çc][ãa]o)\b/i.test(todayExamEvidence)) return false;
+        if (/^Mamas?\s*:/i.test(ln) && !/\b(?:mama|mamas|seio|broto\s+mam[áa]rio|n[óo]dulo|mamilo|descarga\s+papilar|axila|ginecomastia)\b/i.test(todayExamEvidence)) return false;
+        if (/^(?:Genit[áa]lia|Exame\s+ginecol[óo]gico|Toque\s+(?:retal|vaginal)|Especular)\s*:/i.test(ln) && !/\b(?:genit|vagina|vulva|colo|especul|toque|pr[óo]stata|p[êe]nis|test[íi]culo|escroto|corrimento|les[ãa]o\s+genital|preventivo|coleta)\b/i.test(todayExamEvidence)) return false;
         // Em SOAP Geral, VD, Interconsulta e LGBTQIAP+ (e Pré-Natal exceto ABD padrão), bloqueia segmentos físicos genéricos normais não examinados!
         if (!isPueri) {
           if (/^AC\s*:/i.test(ln) && !/\b(?:cora[çc][ãa]o|card[íi]ac|ausculta|sopro|ritmo|bulha|rcr|bnf|2t|ac\b|batimento|escutar|ouvir|cora[çc][ãa]ozinho|peitinho|pulso)\b/i.test(todayExamEvidence)) return false;
           if (/^AP\s*:/i.test(ln) && !/\b(?:pulm[ãa]o|pulmonar|ausculta|respir|murm[úu]rio|sibilo|ronco|estertor|mv\+|mvud|sra|ap\b|tosse|falta\s+de\s+ar|dispneia|peito|respira|puxa\s+o\s+ar|solta\s+o\s+ar|chiado|catarro|peitinho|escutar)\b/i.test(todayExamEvidence)) return false;
           if (!isPrenatal && /^ABD\s*:/i.test(ln) && !/\b(?:abd[ôo]m|barriga|palpa[çc][ãa]o|epig[áa]str|fossa\s+il[íi]aca|hipoc[ôo]ndrio|rha|visceromegal|blumberg|murphy|giordano|abd\b|deita|maca)\b/i.test(todayExamEvidence)) return false;
           if (/^MMII\s*:/i.test(ln) && !/\b(?:mmii|membro[s]?\s+inferior|perna|tornozelo|p[ée]s?|edema|incha[çc]o|panturrilha|pulso[s]?\s+pedios|homans|cacifo)\b/i.test(todayExamEvidence)) return false;
-          if (/^Oroscopia\s*:/i.test(ln) && !/\b(?:garganta|oroscopia|orofaringe|am[íi]gdala|faringe|boca|abre\s+a\s+boca|olhar\s+a\s+garganta|vermelh|hiperemi|l[íi]ngua|abaixador|esp[áa]tula|exsudato|placa)\b/i.test(todayExamEvidence)) return false;
-          if (/^Otoscopia\s*:/i.test(ln) && !/\b(?:ouvido|ouvidinho|olhar\s+o\s+ouvido|otoscopia|otosc[óo]pio|orelha|t[íi]mpano|membrana\s+timp[âa]nica|conduto|cer[úu]men|cerume|otalgia)\b/i.test(todayExamEvidence)) return false;
-          if (/^(?:Tireoide|Pesco[çc]o|Cabe[çc]a\s+e\s+pesco[çc]o|Linfonodos)\s*:/i.test(ln) && !/\b(?:tireoide|pesco[çc]o|cervical|linfonodo|g[âa]nglio|n[óo]dulo|b[óo]cio|palpa[çc][ãa]o)\b/i.test(todayExamEvidence)) return false;
-          if (/^Mamas?\s*:/i.test(ln) && !/\b(?:mama|mamas|seio|broto\s+mam[áa]rio|n[óo]dulo|mamilo|descarga\s+papilar|axila|ginecomastia)\b/i.test(todayExamEvidence)) return false;
           if (/^(?:Osteomuscular|Aparelho\s+locomotor|Articula[çc][õo]es|Coluna)\s*:/i.test(ln) && !/\b(?:joelho|ombro|punho|m[ãa]o|tornozelo|p[ée]|quadril|coluna|lombar|cervical|articula|mobilidade|for[çc]a|marcha|lasegue|phalen|tinel|edema|crepit|dor\s+a\s+palpa)\b/i.test(todayExamEvidence)) return false;
-          if (/^(?:Genit[áa]lia|Exame\s+ginecol[óo]gico|Toque\s+(?:retal|vaginal)|Especular)\s*:/i.test(ln) && !/\b(?:genit|vagina|vulva|colo|especul|toque|pr[óo]stata|p[êe]nis|test[íi]culo|escroto|corrimento|les[ãa]o\s+genital|preventivo|coleta)\b/i.test(todayExamEvidence)) return false;
-          if (/^(?:Olhos?|Exame\s+ocular|Ectoscopia\s+ocular|Oftalmoscopia)\s*:/i.test(ln) && !/\b(?:olho|olhos|ocular|vis[ãa]o|enxerg|acuidade|vista|c[óo]rnea|pupila|conjuntiva|catarata|arco\s+senil|oftalmo|l[áa]grima|lacrimej|col[íi]rio)\b/i.test(todayExamEvidence)) return false;
         }
         return true;
       });
