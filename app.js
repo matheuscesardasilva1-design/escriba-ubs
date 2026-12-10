@@ -2784,7 +2784,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_101', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_102', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3926,7 +3926,7 @@
       ].filter(Boolean).join('\n\n');
       const anchoredTranscript = formatAnchoredTranscriptForPrompt(verbatimTranscript);
       parts.push({
-        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL OBRIGATÓRIO: Leia ATENTAMENTE do primeiro ao último trecho (INÍCIO, MEIO e PARTE FINAL — é PROIBIDO pular ou resumir assuntos discutidos no meio ou no final da consulta!). Inclua 100% das queixas, sintomas negados, história pregressa, Controle de HGT e Controle de PA (sempre no SUBJETIVO com TODOS os valores descritos!), exame físico (somente o que foi avaliado, respeitando alterações de estado geral como REG/MEG se houver), dados digitados acima, TODAS as condutas com as DOSES EXATAS faladas (ml, gotas, mg, posologia — proibido trocar por "conforme peso/orientação") e crie a seção PLANO ao final sempre que houver ação/seguimento/exame para próximas consultas!`
+        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL DE RACIOCÍNIO CLÍNICO: Leia a consulta do primeiro ao último trecho (INÍCIO, MEIO e FINAL), COMPREENDA o caso como um todo e conecte assuntos espalhados sobre o mesmo tema em uma narrativa médica coesa (NUNCA despeje frases soltas na ordem bruta em que foram ditas). Preserve 100% dos fatos clinicamente relevantes (queixas, sintomas negados pertinentes, Controle de HGT/PA, exame físico realmente avaliado, dados digitados acima, doses exatas prescritas, exames/atestados e plano futuro), descartando conversa fiada, repetições e detalhes coloquiais irrelevantes.`
       });
     } else if (hasAudioAttached && audioParts.length > 0) {
       parts.push(...audioParts);
@@ -3935,10 +3935,18 @@
     const medicalSystemInstruction = {
       parts: [{
         text: `Você é um Médico de Família e Comunidade experiente registrando a consulta no prontuário oficial (PEC / e-SUS).
-Você redige o prontuário como o PRÓPRIO MÉDICO ASSISTENTE (primeira pessoa profissional ou impessoal médico), NUNCA como uma IA ou observador externo de 3ª pessoa narrando o que aconteceu.
-É TERMINANTEMENTE PROIBIDO escrever frases como "Médico orientou", "Médico reforçou", "Médico explicou", "Após esclarecimento médico" no SUBJETIVO.
-O SUBJETIVO contém EXCLUSIVAMENTE a anamnese e o relato do paciente (queixas, sintomas, história da doença atual, tolerabilidade a remédios, hábitos de vida referidos, sintomas negados e demandas trazidas).
-Toda e qualquer conduta, conselho, orientação médica dada durante a consulta, prescrição de medicamentos, solicitação de exames e encaminhamento via GERCON pertencem OBRIGATORIAMENTE à CONDUTA.`
+Você redige o prontuário como o PRÓPRIO MÉDICO ASSISTENTE (primeira pessoa profissional ou impessoal médico), NUNCA como um estenógrafo transcrevendo conversa cronologicamente nem como observador externo narrando o que aconteceu.
+
+FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
+1. COMPREENDER O TODO: Leia a consulta do início ao fim identificando o motivo central do atendimento, linha do tempo dos sintomas, comorbidades prévias e o plano real traçado — agrupando menções espalhadas em pontos diferentes da conversa dentro do mesmo tópico clínico.
+2. ORGANIZAR POR EIXO TEMÁTICO:
+   - SUBJETIVO: Parágrafos curtos agrupados por tema clínico (HDA e queixas atuais -> revisão de sistemas/comorbidades/alimentação -> adesão e demandas), sem misturar condutas médicas e sem detalhes coloquiais irrelevantes.
+   - OBJETIVO: Enxuto e telegráfico, contendo apenas dados e sistemas realmente avaliados hoje (sem repetir etiquetas e sem copiar rasuras/rascunhos anteriores).
+   - AVALIAÇÃO: Direta e limpa (1 diagnóstico/hipótese real por linha, sem duplicar sinônimos).
+   - CONDUTA: Ações agrupadas logicamente em 1ª pessoa (prescrições com doses exatas -> solicitações de exames/encaminhamentos/atestados -> orientações e sinais de alarme -> retorno).
+   - PLANO: Apenas ações/metas para consultas futuras.
+3. NÃO OMISSÃO CLÍNICA x CONCISÃO: Preserve 100% dos fatos clínicos, doses, medidas e condutas reais; descarte conversa fiada, repetições do paciente e miudezas irrelevantes.
+4. É TERMINANTEMENTE PROIBIDO escrever "Médico orientou/reforçou/explicou" ou colocar condutas, orientações ou prescrições dentro do SUBJETIVO.`
       }]
     };
 
@@ -3963,8 +3971,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
     checkCancelled();
     const isFreeDictation = consultation.templateId === 'ditado_tecnico';
-    const stage2ThinkingBudget = (!isFreeDictation && hasPreTranscribedDialogue)
-      ? (verbatimTranscript.length >= 10000 ? 512 : (verbatimTranscript.length >= 3500 ? 256 : 0))
+    const stage2ThinkingBudget = !isFreeDictation
+      ? (verbatimTranscript.length >= 8000 ? 1536 : 1024)
       : 0;
     const stage2Res = await callGeminiWithFallbackAndRetry(requestBody, apiKey, (statusMsg) => {
       if (onProgressMilestone) {
@@ -3972,7 +3980,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
     }, {
       allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0),
-      disableThinking: stage2ThinkingBudget === 0,
+      disableThinking: isFreeDictation,
       thinkingBudget: stage2ThinkingBudget || undefined,
       signal: cancelSignal
     });
@@ -4076,18 +4084,14 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const clinicalBodyLen = newClinicalBody.trim().length;
 
       const cov = evaluateTranscriptCoverage(auditTranscript, finalEvolution);
-      const usedWeakerModel = /lite|gemma/i.test(String(modelUsed || ''));
-      const minExpectedBody = usedWeakerModel
-        ? Math.min(4500, auditTranscript.length * 0.28)
-        : Math.min(3800, auditTranscript.length * 0.22);
-      const tooShortForTranscript = clinicalBodyLen < minExpectedBody;
+      const tooShortForTranscript = clinicalBodyLen < 350 && auditTranscript.length >= 1500;
       const missedNumericFacts = (cov.totalNumeric >= 3 && cov.numericCoverage < 0.65)
         || (cov.secondHalfNumeric >= 2 && cov.secondHalfCoverage < 0.55);
       const missedClinicalTopics = cov.totalTopics >= 3 && cov.topicCoverage < 0.70;
 
       if (hitMaxTokens || tooShortForTranscript || missedNumericFacts || missedClinicalTopics) {
         if (onProgressMilestone) {
-          onProgressMilestone(82, '🩺 Auditando 100% da transcrição (início, meio e fim) para não omitir nada...');
+          onProgressMilestone(82, '🩺 Auditando pontos clínicos e doses da consulta...');
         }
         const missingSectionsHint = [
           (cov.missingNumericByThird.inicio.length || cov.missingTopicsByThird.inicio.length)
@@ -4101,7 +4105,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             : ''
         ].filter(Boolean);
         const missingFactsHint = missingSectionsHint.length > 0
-          ? `\nATENÇÃO ESPECIAL — Estes itens/doses/exames/condutas da transcrição NÃO apareceram no rascunho (verifique cada trecho e inclua TODOS que forem do paciente): ${missingSectionsHint.join(' || ')}.`
+          ? `\nATENÇÃO ESPECIAL — Estes itens/doses/exames/condutas da transcrição parecem ter ficado de fora do rascunho (inclua apenas o que realmente for fato clínico, dose ou conduta do paciente): ${missingSectionsHint.join(' || ')}.`
           : '';
         const expandBody = {
           systemInstruction: medicalSystemInstruction,
@@ -4109,9 +4113,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             role: 'user',
             parts: [
               { text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ATENDIMENTO ===\n${formatAnchoredTranscriptForPrompt(auditTranscript)}` },
-              { text: `=== RASCUNHO ATUAL (INCOMPLETO / OMITIU TRECHOS — COMPLETE 100%!) ===\n${finalEvolution}` },
+              { text: `=== RASCUNHO ATUAL (REVISAR PONTOS FALTANTES SEM INCHAR TEXTO) ===\n${finalEvolution}` },
               {
-                text: `AUDITORIA OBRIGATÓRIA DE COMPLETUDE: Compare o rascunho acima parágrafo por parágrafo com TODOS os trechos da transcrição literal completa (INÍCIO, MEIO e PARTE FINAL). O rascunho omitiu ou resumiu partes importantes do atendimento.${missingFactsHint}\nReescreva a "evolucao_completa" mantendo rigorosamente a mesma máscara clínica e o mesmo cabeçalho "#", garantindo que 100% das queixas, sintomas negados, história, exame físico avaliado, exames citados, doses/posologias exatas e TODAS as orientações/condutas do início ao fim da consulta constem de forma integral em terminologia médica técnica formal, sem resumir nada e sem inventar dados.\nResponda em JSON válido com a chave "evolucao_completa".`
+                text: `REVISÃO CLÍNICA TEMÁTICA: Compare o rascunho acima com a transcrição completa (INÍCIO, MEIO e FINAL).${missingFactsHint}\nIntegre de forma organizada e coesa APENAS os fatos clínicos, sintomas, exames, doses ou condutas reais que tenham sido omitidos, encaixando cada informação no seu parágrafo temático correto (SUBJETIVO por tema, OBJETIVO enxuto, CONDUTA em ações claras, PLANO se houver ação futura) — mantendo concisão clínica e sem despejar conversa fiada nem detalhes coloquiais.\nResponda em JSON válido com a chave "evolucao_completa".`
               }
             ]
           }],
@@ -4126,12 +4130,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { thinkingBudget: 512, signal: cancelSignal });
+          }, { thinkingBudget: 1024, signal: cancelSignal });
           const expandRaw = extractGeminiCandidateText(expandRes.responseJson);
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
           if (expandParsed.evolucao_completa && /(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(expandParsed.evolucao_completa)) {
             const expandedCov = evaluateTranscriptCoverage(auditTranscript, expandParsed.evolucao_completa);
-            if (expandedCov.totalMissingCount < cov.totalMissingCount || expandParsed.evolucao_completa.length >= finalEvolution.length * 0.92) {
+            if (expandedCov.totalMissingCount < cov.totalMissingCount || hitMaxTokens || tooShortForTranscript) {
               finalEvolution = expandParsed.evolucao_completa;
             }
             totalTokensUsed += expandRes.responseJson?.usageMetadata?.totalTokenCount || 0;
