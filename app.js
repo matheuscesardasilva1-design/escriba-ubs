@@ -2784,7 +2784,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_102', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_103', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3627,7 +3627,7 @@
               }
               continue;
             }
-            if (typeof segItem.rms === 'number' && segItem.rms < 0.0015) {
+            if (typeof segItem.rms === 'number' && segItem.rms < 0.0003) {
               savedSegments[sIdx] = '';
               consultation._stage1CompletedSegments = savedSegments;
               consultation._stage1AudioSignature = stage1AudioSignature;
@@ -3669,7 +3669,10 @@
             totalTokensUsed += segRes.responseJson?.usageMetadata?.totalTokenCount || 0;
             lastModelUsed = segRes.modelUsed || lastModelUsed;
 
-            const segLooksTruncated = segFinishReason === 'MAX_TOKENS' || (segItem.rms > 0.008 && segText.length < 60);
+            const expectedMinChars = (segItem.durationSec && segItem.durationSec >= 45)
+              ? Math.min(200, Math.round(segItem.durationSec * 3))
+              : 60;
+            const segLooksTruncated = segFinishReason === 'MAX_TOKENS' || (segItem.rms > 0.004 && segText.length < expectedMinChars);
             if (segLooksTruncated) {
               try {
                 const retrySegBody = {
@@ -3697,7 +3700,7 @@
             }
 
             if (segText.length < 5) {
-              if (segItem.rms <= 0.008) {
+              if (segItem.rms <= 0.002) {
                 // Trecho puramente silencioso: não aborta o restante da consulta
                 savedSegments[sIdx] = '';
               } else {
@@ -3926,7 +3929,7 @@
       ].filter(Boolean).join('\n\n');
       const anchoredTranscript = formatAnchoredTranscriptForPrompt(verbatimTranscript);
       parts.push({
-        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL DE RACIOCÍNIO CLÍNICO: Leia a consulta do primeiro ao último trecho (INÍCIO, MEIO e FINAL), COMPREENDA o caso como um todo e conecte assuntos espalhados sobre o mesmo tema em uma narrativa médica coesa (NUNCA despeje frases soltas na ordem bruta em que foram ditas). Preserve 100% dos fatos clinicamente relevantes (queixas, sintomas negados pertinentes, Controle de HGT/PA, exame físico realmente avaliado, dados digitados acima, doses exatas prescritas, exames/atestados e plano futuro), descartando conversa fiada, repetições e detalhes coloquiais irrelevantes.`
+        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL DE RACIOCÍNIO CLÍNICO (ZERO OMISSÃO): Leia a consulta do primeiro ao último trecho (INÍCIO, MEIO e FINAL), COMPREENDA o caso como um todo e conecte assuntos espalhados sobre o mesmo tema em uma narrativa médica coesa. REGRA DE OURO: Na dúvida se uma informação é clinicamente relevante, INCLUA-A no parágrafo temático correto; descarte APENAS ruído puramente social ou repetição literal. É proibido omitir qualquer queixa secundária, sintoma negado relevante, Controle de HGT/PA, exame físico realmente avaliado, dado digitado acima, dose exata, atestado/declaração, encaminhamento ou orientação do início ao fim da consulta.`
       });
     } else if (hasAudioAttached && audioParts.length > 0) {
       parts.push(...audioParts);
@@ -3938,14 +3941,14 @@
 Você redige o prontuário como o PRÓPRIO MÉDICO ASSISTENTE (primeira pessoa profissional ou impessoal médico), NUNCA como um estenógrafo transcrevendo conversa cronologicamente nem como observador externo narrando o que aconteceu.
 
 FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
-1. COMPREENDER O TODO: Leia a consulta do início ao fim identificando o motivo central do atendimento, linha do tempo dos sintomas, comorbidades prévias e o plano real traçado — agrupando menções espalhadas em pontos diferentes da conversa dentro do mesmo tópico clínico.
+1. COMPREENDER O TODO: Leia a consulta do início ao fim identificando o motivo central do atendimento, TODAS as queixas/demandas secundárias, linha do tempo dos sintomas, comorbidades prévias e o plano real traçado — agrupando menções espalhadas em pontos diferentes da conversa dentro do mesmo tópico clínico.
 2. ORGANIZAR POR EIXO TEMÁTICO:
-   - SUBJETIVO: Parágrafos curtos agrupados por tema clínico (HDA e queixas atuais -> revisão de sistemas/comorbidades/alimentação -> adesão e demandas), sem misturar condutas médicas e sem detalhes coloquiais irrelevantes.
+   - SUBJETIVO: Parágrafos curtos agrupados por tema clínico (HDA e queixas principais/secundárias -> revisão de sistemas/comorbidades/alimentação -> adesão e demandas), sem misturar condutas médicas e sem ruído puramente coloquial.
    - OBJETIVO: Enxuto e telegráfico, contendo apenas dados e sistemas realmente avaliados hoje (sem repetir etiquetas e sem copiar rasuras/rascunhos anteriores).
    - AVALIAÇÃO: Direta e limpa (1 diagnóstico/hipótese real por linha, sem duplicar sinônimos).
-   - CONDUTA: Ações agrupadas logicamente em 1ª pessoa (prescrições com doses exatas -> solicitações de exames/encaminhamentos/atestados -> orientações e sinais de alarme -> retorno).
+   - CONDUTA: Todas as ações agrupadas logicamente em 1ª pessoa (prescrições com doses exatas -> solicitações de exames/encaminhamentos/atestados/declarações -> orientações e sinais de alarme -> retorno).
    - PLANO: Apenas ações/metas para consultas futuras.
-3. NÃO OMISSÃO CLÍNICA x CONCISÃO: Preserve 100% dos fatos clínicos, doses, medidas e condutas reais; descarte conversa fiada, repetições do paciente e miudezas irrelevantes.
+3. REGRA DE OURO (ZERO OMISSÃO CLÍNICA + ORGANIZAÇÃO LIMPA): Na dúvida se uma informação é clinicamente relevante, INCLUA-A (organizada no parágrafo temático correto). Descarte APENAS conversa social fora do contexto médico ou repetição literal da mesma frase. É erro grave omitir qualquer queixa secundária, sintoma negado relevante, medicamento, dose, exame, encaminhamento, atestado/declaração ou orientação falados no início, meio ou final da consulta.
 4. É TERMINANTEMENTE PROIBIDO escrever "Médico orientou/reforçou/explicou" ou colocar condutas, orientações ou prescrições dentro do SUBJETIVO.`
       }]
     };
@@ -4085,9 +4088,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
       const cov = evaluateTranscriptCoverage(auditTranscript, finalEvolution);
       const tooShortForTranscript = clinicalBodyLen < 350 && auditTranscript.length >= 1500;
-      const missedNumericFacts = (cov.totalNumeric >= 3 && cov.numericCoverage < 0.65)
-        || (cov.secondHalfNumeric >= 2 && cov.secondHalfCoverage < 0.55);
-      const missedClinicalTopics = cov.totalTopics >= 3 && cov.topicCoverage < 0.70;
+      const missedNumericFacts = (cov.totalNumeric >= 2 && cov.numericCoverage < 0.80)
+        || (cov.secondHalfNumeric >= 2 && cov.secondHalfCoverage < 0.75);
+      const missedClinicalTopics = (cov.totalTopics >= 2 && cov.topicCoverage < 0.85)
+        || cov.missingTopicsByThird.meio.length >= 2
+        || cov.missingTopicsByThird.final.length >= 2;
 
       if (hitMaxTokens || tooShortForTranscript || missedNumericFacts || missedClinicalTopics) {
         if (onProgressMilestone) {
@@ -4590,7 +4595,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       return false;
     };
 
-    const topicRe = /\b(?:endoscopia|eda\b|ultrassom|ultrassonografia|ecografia|tomografia|raio-?x|radiografia|ressonancia|hemograma|glicemia|hba1c|colesterol|trigliceride|tsh|t4l|tgp|tgo|creatinina|ureia|potassio|sodio|ferro|ferritina|urocultura|equ\b|eletrocardiograma|ecg\b|espirometria|mamografia|citopatologico|papanicolau|sorologia|vdrl|hiv|hepatite|atestado|gercon|encaminh[a-z]*|psiquiatr[a-z]*|cardiolog[a-z]*|cirurgia|pediatr[a-z]*|ginecolog[a-z]*|oftalmolog[a-z]*|dermatolog[a-z]*|nutric[a-z]*|fisioterap[a-z]*|psicolog[a-z]*|paracetamol|dipirona|ibuprofeno|amoxicilina|azitromicina|cefalexina|omeprazol|pantoprazol|losartana|enalapril|anlodipino|hidroclorotiazida|metformina|gliclazida|sinvastatina|rosuvastatina|levotiroxina|loratadina|hidrocortisona|ondansetrona|trazodona|donaren|escitalopram|sertralina|fluoxetina|aripiprazol|valproico|budesonida|salbutamol|prednisona|prednisolona|florax|soro\s+de\s+reidratacao|espironolactona|natifa|sulfato\s+ferroso|metoclopramida|bromoprida|simeticona|buscopan|nimesulida|dexametasona|ceftriaxona|ciprofloxacino|nitrofurantoina)\b/gi;
+    const topicRe = /\b(?:endoscopia|eda\b|ultrassom|ultrassonografia|ecografia|tomografia|raio-?x|radiografia|ressonancia|hemograma|glicemia|hba1c|colesterol|trigliceride|tsh|t4l|tgp|tgo|creatinina|ureia|potassio|sodio|ferro|ferritina|urocultura|equ\b|eletrocardiograma|ecg\b|espirometria|mamografia|citopatologico|papanicolau|sorologia|vdrl|hiv|hepatite|colonoscopia|atestado|declaracao|laudo|gercon|encaminh[a-z]*|psiquiatr[a-z]*|cardiolog[a-z]*|cirurgia|pediatr[a-z]*|ginecolog[a-z]*|oftalmolog[a-z]*|dermatolog[a-z]*|nutric[a-z]*|fisioterap[a-z]*|psicolog[a-z]*|paracetamol|dipirona|ibuprofeno|amoxicilina|azitromicina|cefalexina|omeprazol|pantoprazol|losartana|enalapril|anlodipino|hidroclorotiazida|metformina|gliclazida|sinvastatina|rosuvastatina|levotiroxina|loratadina|hidrocortisona|ondansetrona|trazodona|donaren|escitalopram|sertralina|fluoxetina|aripiprazol|valproico|budesonida|salbutamol|prednisona|prednisolona|florax|soro\s+de\s+reidratacao|espironolactona|natifa|sulfato\s+ferroso|metoclopramida|bromoprida|simeticona|buscopan|nimesulida|dexametasona|ceftriaxona|ciprofloxacino|nitrofurantoina|ad-?til|endofer|vitamina\s+d|colecalciferol|vitamina\s+b12|mecobalamina|noripurum|insulina|nph\b|hgt\b|mrpa\b|colirio|lavagem\s+nasal|repelente|hidratante|musculacao|atividade\s+fisica|creche|vacina|aleitamento|formula|aptamil|nan\b|exame\s+fisico|febre|tosse|dispneia|falta\s+de\s+ar|dor\s+abdominal|dor\s+lombar|lombalgia|cefaleia|dor\s+de\s+cabeca|enxaqueca|tontura|vertigem|vomito|nausea|diarreia|constipacao|pirose|azia|disuria|polaciuria|prurido|coceira|lesao|lesoes|sangramento|edema|inchaco|insonia|ansiedade|depressao|luto|ideacao|queda|trauma|coriza|congestao\s+nasal|chiado|sopro|regurgitacao|gorfada|hipoglicemia|hiperglicemia|visao\s+turva|catarata|lacrimejamento|prolapso|incontinencia)\b/gi;
     const extractClinicalTopics = (str) => {
       const norm = normalizeCoverageStr(str);
       const matches = norm.match(topicRe) || [];
@@ -4605,6 +4610,25 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (topic === 'ecg' || topic === 'eletrocardiograma') return /\b(?:eletrocardiograma|ecg)\b/.test(evoNorm);
       if (topic === 'equ') return /\b(?:equ|urina)\b/.test(evoNorm);
       if (topic === 'donaren' || topic === 'trazodona') return /\b(?:donaren|trazodona)\b/.test(evoNorm);
+      if (/^(?:falta\s+de\s+ar|dispneia)$/.test(topic)) return /\b(?:falta\s+de\s+ar|dispneia)\b/.test(evoNorm);
+      if (/^(?:coceira|prurido)$/.test(topic)) return /\b(?:coceira|prurid|pruriginos)/.test(evoNorm);
+      if (/^(?:dor\s+de\s+cabeca|cefaleia)$/.test(topic)) return /\b(?:dor\s+de\s+cabeca|cefaleia)\b/.test(evoNorm);
+      if (/^(?:azia|pirose)$/.test(topic)) return /\b(?:azia|pirose)\b/.test(evoNorm);
+      if (/^(?:inchaco|edema)$/.test(topic)) return /\b(?:inchac|edema)/.test(evoNorm);
+      if (/^(?:gorfada|regurgitacao)$/.test(topic)) return /\b(?:gorfad|regurgitac)/.test(evoNorm);
+      if (/^ad-?til$/.test(topic)) return /\b(?:ad-?til|vitamina\s+ad)\b/.test(evoNorm);
+      if (/^(?:vitamina\s+d|colecalciferol)$/.test(topic)) return /\b(?:vitamina\s+d|colecalciferol)\b/.test(evoNorm);
+      if (/^(?:vitamina\s+b12|mecobalamina)$/.test(topic)) return /\b(?:vitamina\s+b12|b12|mecobalamina|cianocobalamina)\b/.test(evoNorm);
+      if (/^(?:declaracao|laudo|atestado)$/.test(topic)) return /\b(?:declarac|laudo|atestado)/.test(evoNorm);
+      if (/^(?:musculacao|atividade\s+fisica)$/.test(topic)) return /\b(?:musculac|atividade\s+fisica|exercicio)/.test(evoNorm);
+      if (topic === 'visao turva') return /\b(?:visao\s+turva|acuidade\s+visual|turvacao)/.test(evoNorm);
+      if (/^(?:formula|aptamil|nan)$/.test(topic)) return /\b(?:formula|aptamil|nan)\b/.test(evoNorm);
+      if (topic === 'aleitamento') return /\b(?:aleitamento|sme|am\s+complementado|leite\s+materno|formula)\b/.test(evoNorm);
+      if (topic === 'vomito') return /\bvomit/.test(evoNorm);
+      if (topic === 'nausea') return /\bnause/.test(evoNorm);
+      if (topic === 'lesao' || topic === 'lesoes') return /\bles(?:ao|oes)\b/.test(evoNorm);
+      if (topic === 'insulina' || topic === 'nph') return /\b(?:insulina|nph)\b/.test(evoNorm);
+      if (topic === 'exame fisico') return /\b(?:beg|loc|muc|mvud|bnf|pa:|ac:|ap:|abd:)\b/.test(evoNorm);
       if (/^(?:psiquiatr|cardiolog|pediatr|ginecolog|oftalmolog|dermatolog|nutric|fisioterap|psicolog)/.test(topic)) {
         const stem = topic.slice(0, 7);
         return evoNorm.includes(stem);
