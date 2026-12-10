@@ -458,7 +458,7 @@ window.CHRONIC_OR_IMPORTANT_CONDITION_RE = /\b(?:hipertens[ãa]o|has\b|diabet|dm
 window.isStructuralHashLine = function(line) {
   const tr = String(line || '').trim();
   if (/^##/.test(tr)) return true;
-  return /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(tr);
+  return /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(tr);
 };
 
 window.isAcuteHeaderCondition = function(line) {
@@ -605,8 +605,9 @@ window.parsePreviousConsultationData = function(prevRawText) {
   const isDashMedicationLine = (str) => {
     const clean = String(str || '').replace(/^[-*•>]+\s*/, '').trim();
     if (!clean) return false;
-    // Não confundir vacinas ou sorologias com medicações
+    // Não confundir vacinas, sorologias ou medidas/dados do parto (ex.: "PN: 3250 g") com medicações
     if (/^(?:DT|DTPA|VSR|VVSR|COVID|INFLUENZA|HEPATITE|ANTITET[ÂA]NICA|TR\s+HIV|\d{2}\/\d{2}\/\d{2,4})/i.test(clean)) return false;
+    if (/\b(?:comprimento|peso\s+ao\s+nascer|pn\s*:|pc\s*:|capurro|apgar|intercorr[êe]ncias|orelhinha|olhinho|cora[çc][ãa]ozinho|pezinho|linguinha|via\s+de\s+parto|tipo\s+de\s+parto|idade\s+gestacional)\b/i.test(clean)) return false;
     return /\b(?:\d+\s*(?:mg|mcg|g|ui|ml|cp|comp|c[áa]ps|gt|gotas|jatos)\b|\(\s*\d+\s*-\s*\d+\s*-\s*\d+\s*\)|\b(?:nph|regular|glargina|detemir|degludeca|losartana|enalapril|captopril|ramipril|anlodipino|nifedipino|hidroclorotiazida|hctz|furosemida|espironolactona|indapamida|atenolol|metoprolol|propranolol|carvedilol|sinvastatina|atorvastatina|rosuvastatina|ciprofibrato|metformina|gliclazida|glibenclamida|dapagliflozina|empagliflozina|omeprazol|pantoprazol|esomeprazol|aas|clopidogrel|varfarina|rivaroxabana|apixabana|levotiroxina|puran|sertralina|fluoxetina|escitalopram|citalopram|paroxetina|venlafaxina|duloxetina|amitriptilina|nortriptilina|bupropiona|trazodona|mirtazapina|clonazepam|diazepam|alprazolam|zolpidem|quetiapina|risperidona|haloperidol|olanzapina|carbonato\s+de\s+l[íi]tio|[áa]cido\s+valproico|valproato|carbamazepina|lamotrigina|topiramato|fenito[íi]na|fenobarbital|gabapentina|pregabalina|levodopa|pramipexol|donepezila|memantina|[áa]cido\s+f[óo]lico|sulfato\s+ferroso|carbonato\s+de\s+c[áa]lcio|colecalciferol|vitamina\s+d|alendronato|salbutamol|beclometasona|budesonida|formoterol|tiotr[óo]pio|prednisona|tansulosina|doxazosina|finasterida|dutasterida)\b)/i.test(clean);
   };
 
@@ -681,6 +682,23 @@ window.parsePreviousConsultationData = function(prevRawText) {
     if (currentSection === 'header') {
       if (!trimmed) continue;
       let processedLine = trimmed;
+      if (currentGroup && /^[•*]\s+/.test(processedLine)) {
+        processedLine = processedLine.replace(/^[•*]\s+/, '- ');
+      }
+
+      const isPerinatalGroup = Boolean(
+        currentGroup && /^#\s*(?:HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL)\b/i.test(currentGroup.hashLine)
+      );
+      if (
+        isPerinatalGroup
+        && !processedLine.startsWith('#')
+        && !processedLine.startsWith('-')
+        && !processedLine.startsWith('>')
+        && /^(?:Idade|Capurro|IG\b|Comprimento|Estatura|Est\b|PC\b|PN\b|Peso|PT\b|APGAR|TS\b|Tipo\s+sangu|CD\b|Coombs|Parto|Via\s+de\s+parto|Tipo\s+de\s+parto|Intercorr|Orelhinha|Olhinho|Cora[çc][ãa]ozinho|Pezinho|Linguinha)(?:\s*:|\s+\d)/i.test(processedLine)
+      ) {
+        const isScreeningGroup = /^#\s*TRIAGEM\s+NEONATAL\b/i.test(currentGroup.hashLine);
+        processedLine = isScreeningGroup ? `>> ${processedLine}` : `- ${processedLine}`;
+      }
 
       // Se a linha NÃO começa com '#' e NÃO é sub-linha vinculada a um grupo '#', não pertence ao cabeçalho '#'
       // e encerra o grupo '#' anterior para que sub-linhas soltas seguintes (ex.: após "Etilismo:") não vazem para a patologia acima!
@@ -703,13 +721,13 @@ window.parsePreviousConsultationData = function(prevRawText) {
       // Também bloqueia vazamento de sub-linha de etilismo (ex.: "- consome cerveja...") abaixo de condição não relacionada!
       if ((processedLine.startsWith('-') || processedLine.startsWith('>')) && !processedLine.startsWith('>>')) {
         const parentHash = currentGroup ? currentGroup.hashLine.toUpperCase() : '';
-        const isUnderVaccinesOrSorologias = /^#\s*(?:VACINAS|SOROLOGIAS)\b/i.test(parentHash);
+        const isProtectedHeaderSubgroup = /^#\s*(?:VACINAS|SOROLOGIAS|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL)\b/i.test(parentHash);
         const isUnderAlcoholGroup = /^#\s*(?:ETILISM|[ÁA]LCOOL|USO\s+DE\s+SUBST|DEPEND[ÊE]NCIA|H[ÁA]BITOS)/i.test(parentHash);
         if (!isUnderAlcoholGroup && /^[-*•>]+\s*(?:(?:eventualmente\s+)?consome\s+(?:cerveja|vinho|[áa]lcool|destilado|bebida\s+alco[óo]lica)|etilismo\b)/i.test(processedLine)) {
           unstructuredHeaderLines.push(processedLine);
           continue;
         }
-        if (!isUnderVaccinesOrSorologias && isDashMedicationLine(processedLine)) {
+        if (!isProtectedHeaderSubgroup && isDashMedicationLine(processedLine)) {
           extractedMucFromDashLines.push(processedLine.replace(/^[-*•>]+\s*/, '').trim());
           continue;
         }
@@ -1296,6 +1314,7 @@ ${hasAnyExamsToFormat ? `     * Use OBRIGATORIAMENTE este formato de siglas (sub
      * Na CONDUTA: transcreva e estruture toda a discussão da Teleconsultoria, contextualização do caso, considerações do teleconsultor, parecer especializado, orientações diagnósticas e plano terapêutico alinhado em TEXTO CORRIDO DETALHADO (em 1ª pessoa do médico: "Discuto caso com a teleconsultoria do Telessaúde...", "Alinho conduta...", "Oriento...", "Prescrevo..."), sem tópicos e sem listas numeradas, preservando todas as orientações especializadas, justificativas clínicas, doses e condutas pactuadas!
    - Na PUERICULTURA — CABEÇALHO OBRIGATÓRIO (NUNCA OMITIR "## CONSULTA DE PUERICULTURA ... ##" NEM O BLOCO "#" INICIAL!):
      * É TERMINANTEMENTE PROIBIDO começar a Puericultura direto em "SUBJETIVO"! Comece SEMPRE com o título "## CONSULTA DE PUERICULTURA - [IDADE EM MESES E DIAS] ##" na primeira linha, seguido imediatamente pelo cabeçalho "#" (# Previamente hígido ou # Nega comorbidades ou condições crônicas prévias, # MUC:, # Alergias:, # Histórico do parto / # Triagem neonatal: quando informados no áudio/notas/anexos/evolução anterior, e # Vacinas:).
+     * QUANDO HOUVER EVOLUÇÃO ANTERIOR COM "# Histórico do parto" (Capurro/IG, Comprimento, PC, PN/Peso ao nascer, TS, CD, APGAR, tipo de parto, intercorrências) E "# Triagem neonatal:", É ESTRITAMENTE OBRIGATÓRIO preservar 100% dessas medidas do nascimento e resultados literalmente (JAMAIS omitir a linha "- Comprimento: ... | PC: ... | PN: ... | TS: ... | CD: ...")!
      * JAMAIS invente ou preencha por suposição dados numéricos de "# Histórico do parto" (Capurro, APGAR, PN, comprimento, PC, TS), "# Triagem neonatal:" ou manobras extras de exame físico (Ortolani, Barlow, Otoscopia, Oroscopia) que NÃO tenham sido citados no áudio, nas Notas Rápidas, nos anexos ou na evolução anterior!
    - Na PUERICULTURA — ANTROPOMETRIA SEMPRE EM Z-SCORE (OMS), NUNCA EM PERCENTIL:
      * É TERMINANTEMENTE PROIBIDO escrever "percentil", "P3", "P15", "P50", "P85", "P97" ou qualquer classificação em percentil. O padrão deste serviço é EXCLUSIVAMENTE Z-score (desvios-padrão da OMS), ex.: "Peso/Idade: Z +0,4 | Comprimento/Idade: Z -1,2".
@@ -1328,7 +1347,7 @@ ${parsedPrev && !isTelessaudeTemplate ? `
    - Abaixo estão extraídos da evolução anterior do paciente: (A) o Cabeçalho "#" anterior completo + Patologias Crônicas da Avaliação anterior, ${isPrenatalTemplate ? '(B) os Exames Laboratoriais e Ultrassonografias anteriores do Pré-Natal, e (C)' : 'e (B)'} a Avaliação e Conduta da última consulta.
    - ATENÇÃO: O SUBJETIVO e o OBJETIVO antigos foram removidos propositalmente para que você construa o SUBJETIVO e o OBJETIVO de hoje 100% a partir da consulta de HOJE!
    - Siga obrigatoriamente:
-     1) Copie FIELMENTE as linhas "#" e as sub-linhas clínicas com "-" do "CABEÇALHO # DA EVOLUÇÃO ANTERIOR" abaixo (sem copiar medicações soltas em linhas "-", pois medicações vão todas em "# MUC:"). Além disso, inclua no cabeçalho "#" as PATOLOGIAS CRÔNICAS ou CONDIÇÕES IMPORTANTES diagnosticadas na AVALIAÇÃO anterior (sem adjetivos de status como "controle irregular" e sem duplicar sinônimos). SE UMA CONDIÇÃO JÁ ESTIVER NAS "#" COM MAIOR DETALHAMENTO OU ESTADIAMENTO ATUAL (ex.: "# DRC estágio 3a (TFG 48)", "# DM2 insulino-dependente", "# Anemia ferropriva de etiologia à esclarecer (...)"), NUNCA adicione duplicata nem estágio antigo contraditório (ex.: NUNCA adicione "# DRC estágio 2", "# Diabetes mellitus tipo 2" ou "# Doença renal crônica estágio 3a"!). JAMAIS puxe queixas agudas (IVAS, amigdalite, gastroenterite, ITU, etc.) para as "#"!
+     1) Copie FIELMENTE todas as linhas "#" e TODAS as sub-linhas clínicas com "-" ou ">>" do "CABEÇALHO # DA EVOLUÇÃO ANTERIOR" abaixo (incluindo medidas do nascimento como Comprimento, PC, PN, TS, CD em "# Histórico do parto" e todos os testes de "# Triagem neonatal:"; sem copiar medicações soltas em linhas "-", pois medicações vão todas em "# MUC:"). Além disso, inclua no cabeçalho "#" as PATOLOGIAS CRÔNICAS ou CONDIÇÕES IMPORTANTES diagnosticadas na AVALIAÇÃO anterior (sem adjetivos de status como "controle irregular" e sem duplicar sinônimos). SE UMA CONDIÇÃO JÁ ESTIVER NAS "#" COM MAIOR DETALHAMENTO OU ESTADIAMENTO ATUAL (ex.: "# DRC estágio 3a (TFG 48)", "# DM2 insulino-dependente", "# Anemia ferropriva de etiologia à esclarecer (...)"), NUNCA adicione duplicata nem estágio antigo contraditório (ex.: NUNCA adicione "# DRC estágio 2", "# Diabetes mellitus tipo 2" ou "# Doença renal crônica estágio 3a"!). JAMAIS puxe queixas agudas (IVAS, amigdalite, gastroenterite, ITU, etc.) para as "#"!
      2) Atualize a linha "# MUC:" com as medicações de uso contínuo que estavam em uso + as medicações contínuas prescritas na "CONDUTA DA ÚLTIMA CONSULTA" (separando cada medicamento claramente com sua própria dose e posologia, sem misturar doses!), excluindo medicações suspensas.
      ${isPrenatalTemplate ? '3) No Pré-Natal, mantenha TODOS os "EXAMES LABORATORIAIS ANTERIORES" em EXAMES COMPLEMENTARES e TODAS as "ULTRASSONOGRAFIAS ANTERIORES" em ULTRASSONOGRAFIA, adicionando os exames novos de hoje e ordenando tudo em ordem cronológica (da data mais antiga para a mais recente), sem repetir títulos e sem duplicar a mesma data!' : '3) NÃO copie os exames da evolução anterior! Inclua em EXAMES COMPLEMENTARES apenas os exames novos avaliados hoje.'}
 

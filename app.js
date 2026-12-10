@@ -5840,7 +5840,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           // Campos estruturais fixos dos modelos (G/P, IG, TS, TOXO, SOROLOGIAS, VACINAS, MUC, TABAGISTA, ALERGIAS, ODONTO, HISTÓRICO DO PARTO, TRIAGEM NEONATAL, EQUIPE VD, FAMILIAR VD)
           const isStructuralKey = window.isStructuralHashLine
             ? window.isStructuralHashLine(block.main)
-            : /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(mainUpper);
+            : /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(mainUpper);
 
           if (isStructuralKey) {
             // 1) Se um campo estrutural de linha única (ex.: # Tabagista: nega, # Alergias: dipirona, # TS: O positivo) ficou em branco na evolução nova, restaura o valor anterior!
@@ -5858,22 +5858,38 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               headerPart = headerPart.replace(/^#\s*G\s+PV\s+PC\s+A\s*$/im, block.main);
             }
 
-            // 3) Se o campo estrutural tem sub-linhas na evolução anterior (ex.: "# G01PV0PC0A0" -> "- Gestação atual não planejada", ou "# Histórico do parto" -> "- Idade por capurro...", ou "# Triagem neonatal:" -> ">> Orelhinha..."), garante que todas as sub-linhas preenchidas sejam mantidas na ordem original!
-            if (block.subs.length > 0 && /^#\s*(?:G\d|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL|VACINAS|SOROLOGIAS)/i.test(mainUpper)) {
-              const keyPrefixMatch = block.main.match(/^#\s*(G\d\S*|HIST[ÓO]RICO\s+DO\s+PARTO[^\n]*|TRIAGEM\s+NEONATAL[^\n]*|VACINAS\s*:|SOROLOGIAS\s*:)/i);
+            // 3) Se o campo estrutural tem sub-linhas na evolução anterior (ex.: "# G01PV0PC0A0" -> "- Gestação atual não planejada", ou "# Histórico do parto" -> "- Idade por capurro..." e "- Comprimento: ... | PC: ... | PN: ..."), garante que todas as sub-linhas preenchidas sejam mantidas na ordem original!
+            if (block.subs.length > 0 && /^#\s*(?:G\d|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL|VACINAS|SOROLOGIAS)/i.test(mainUpper)) {
+              const keyPrefixMatch = block.main.match(/^#\s*(G\d\S*|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL|VACINAS|SOROLOGIAS)/i);
               if (keyPrefixMatch) {
                 const missingSubs = block.subs.filter(sub => {
                   const subNorm = normalizeCompare(sub);
                   return subNorm && !normalizeCompare(headerPart).includes(subNorm);
                 });
-                if (missingSubs.length > 0) {
-                  const anchorRe = new RegExp(`^(#\\s*${keyPrefixMatch[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^\\n]*)$`, 'im');
-                  if (anchorRe.test(headerPart)) {
-                    headerPart = headerPart.replace(anchorRe, `$1\n${missingSubs.join('\n')}`);
-                  } else if (/^#\s*MUC:/im.test(headerPart)) {
-                    headerPart = headerPart.replace(/^(#\s*MUC:)/im, `${block.main}\n${missingSubs.join('\n')}\n$1`);
+                const remainingMissingSubs = [];
+                for (const sub of missingSubs) {
+                  const emptyBirthMeasuresRe = /^-\s*Comprimento\s*:\s*(?:cm)?\s*\|\s*PC\s*:\s*(?:cm)?\s*\|\s*PN\s*:\s*(?:g)?(?:\s*\|\s*TS\s*:\s*)?(?:\s*\|\s*CD\s*:\s*)?\s*$/im;
+                  const emptyCapurroRe = /^-\s*Idade\s+por\s+capurro\s*:\s*$/im;
+                  const emptyApgarRe = /^-\s*APGAR\s*:\s*$/im;
+                  if (/\b(?:comprimento|pn\s*:|pc\s*:|peso\s+ao\s+nascer)\b/i.test(sub) && /\d/.test(sub) && emptyBirthMeasuresRe.test(headerPart)) {
+                    headerPart = headerPart.replace(emptyBirthMeasuresRe, sub);
+                  } else if (/^-\s*Idade\s+por\s+capurro\s*:\s*\S+/i.test(sub) && emptyCapurroRe.test(headerPart)) {
+                    headerPart = headerPart.replace(emptyCapurroRe, sub);
+                  } else if (/^-\s*APGAR\s*:\s*\S+/i.test(sub) && emptyApgarRe.test(headerPart)) {
+                    headerPart = headerPart.replace(emptyApgarRe, sub);
                   } else {
-                    headerPart = `${headerPart.trimEnd()}\n${block.main}\n${missingSubs.join('\n')}\n`;
+                    remainingMissingSubs.push(sub);
+                  }
+                }
+                if (remainingMissingSubs.length > 0) {
+                  const anchorBase = keyPrefixMatch[1].replace(/:\s*$/, '').trim();
+                  const anchorRe = new RegExp(`^(#\\s*${anchorBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:?[^\\n]*)$`, 'im');
+                  if (anchorRe.test(headerPart)) {
+                    headerPart = headerPart.replace(anchorRe, `$1\n${remainingMissingSubs.join('\n')}`);
+                  } else if (/^#\s*MUC:/im.test(headerPart)) {
+                    headerPart = headerPart.replace(/^(#\s*MUC:)/im, `${block.main}\n${remainingMissingSubs.join('\n')}\n$1`);
+                  } else {
+                    headerPart = `${headerPart.trimEnd()}\n${block.main}\n${remainingMissingSubs.join('\n')}\n`;
                   }
                 }
               }
@@ -6029,7 +6045,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             continue;
           }
         }
-        if (tr.startsWith('-') && !/^#\s*(?:VACINAS|SOROLOGIAS|HIST[ÓO]RICO\s+DO\s+PARTO|TRIAGEM\s+NEONATAL)/i.test(currentHSection)) {
+        if (tr.startsWith('-') && !/^#\s*(?:VACINAS|SOROLOGIAS|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL)/i.test(currentHSection)) {
           const isLooseMedicationSubline = /^-\s*[A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+){0,2}\s+\d+(?:[.,]\d+)?\s*(?:mg|mcg|g|ui|ml|%)\b/i.test(tr)
             || /\b\([0-9]+\s*-\s*[0-9]+\s*-\s*[0-9]+\)/.test(tr);
           if (isLooseMedicationSubline) {
