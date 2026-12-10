@@ -57,7 +57,7 @@
 
   <!-- BARRA SUPERIOR -->
   <header class="topbar">
-    <div class="brand" id="brandHomeBtn" style="cursor: pointer;" title="Ir para a página inicial">
+    <div class="brand brand-clickable" id="brandHomeBtn" title="Ir para a página inicial">
       <div class="brand-icon" aria-hidden="true">
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </div>
@@ -135,7 +135,7 @@
 
     <!-- BARRA COMPACTA DO MODELO SELECIONADO -->
     <div id="selectedTemplateCompactBar" class="compact-tpl-bar">
-      <div style="display: flex; align-items: center; gap: 12px;">
+      <div class="compact-tpl-left">
         <span id="compactTplIcon" class="tpl-icon-box"></span>
         <div>
           <div id="compactTplName" class="compact-tpl-name">Consulta Geral (SOAP)</div>
@@ -199,7 +199,7 @@
             <input type="checkbox" id="chkPosteriorRecord" />
             <span>Registro posterior</span>
           </label>
-          <input type="date" id="posteriorDateInput" class="input-text" style="display: none; width: auto; padding: 4px 8px; font-size: 12px;" title="Data real do atendimento (opcional)" />
+          <input type="date" id="posteriorDateInput" class="input-text input-date-compact" style="display: none;" title="Data real do atendimento (opcional)" />
         </div>
         <div class="sheet-header-right">
           <span id="diskSaveIndicator" class="disk-indicator">Salvo localmente</span>
@@ -210,9 +210,9 @@
       </div>
 
       <div class="patient-meta-row">
-        <input type="search" id="patientIdentifier" name="ubs_patient_clinical_identifier" class="input-text" style="flex: 1; min-width: 190px;" placeholder="Iniciais, nome ou número do prontuário" autocomplete="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
-        <input type="number" id="patientAgeInput" min="0" max="130" class="input-text" style="width: 120px;" placeholder="Idade (opc.)" title="Idade opcional do paciente (para cálculos automáticos como TFG CKD-EPI)" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
-        <select id="patientSexSelect" class="select-box" style="width: 152px;" title="Sexo opcional (ou lido do PDF do exame)">
+        <input type="search" id="patientIdentifier" name="ubs_patient_clinical_identifier" class="input-text input-patient-id" placeholder="Iniciais, nome ou número do prontuário" autocomplete="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+        <input type="number" id="patientAgeInput" min="0" max="130" class="input-text input-patient-age" placeholder="Idade (opc.)" title="Idade opcional do paciente (para cálculos automáticos como TFG CKD-EPI)" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+        <select id="patientSexSelect" class="select-box select-patient-sex" title="Sexo opcional (ou lido do PDF do exame)">
           <option value="">Sexo (Auto/PDF)</option>
           <option value="F">Feminino (F)</option>
           <option value="M">Masculino (M)</option>
@@ -254,8 +254,8 @@
       <!-- PAINEL ESPECÍFICO 1: PUERICULTURA -->
       <div class="zscore-box" id="puericulturaZScoreBox">
         <div class="zscore-box-header">
-          <strong style="font-size: 13px;">Antropometria e alimentação (Z-Score OMS)</strong>
-          <label class="subtype-radio-label" style="font-size: 12px;">
+          <strong class="panel-heading-sm">Antropometria e alimentação (Z-Score OMS)</strong>
+          <label class="subtype-radio-label zscore-toggle-label">
             <input type="checkbox" id="chkIncludeZScoreInEvolution" checked />
             <span>Incluir Z-Score no Objetivo</span>
           </label>
@@ -263,45 +263,45 @@
         <div class="zscore-grid">
           <div>
             <label for="zSex">Sexo</label>
-            <select id="zSex" class="select-box" style="padding: 6px;">
+            <select id="zSex" class="select-box select-compact">
               <option value="M">Masc</option>
               <option value="F">Fem</option>
             </select>
           </div>
           <div>
             <label for="zYears">Idade (anos)</label>
-            <input type="number" id="zYears" class="input-text" style="padding: 6px;" placeholder="Ex: 2" min="0" max="18" step="1" autocomplete="off" />
+            <input type="number" id="zYears" class="input-text input-compact" placeholder="Ex: 2" min="0" max="18" step="1" autocomplete="off" />
           </div>
           <div>
             <label for="zMonths">Idade (meses)</label>
-            <input type="number" id="zMonths" class="input-text" style="padding: 6px;" placeholder="Ex: 6" min="0" step="1" autocomplete="off" />
+            <input type="number" id="zMonths" class="input-text input-compact" placeholder="Ex: 6" min="0" step="1" autocomplete="off" />
           </div>
           <div>
             <label for="zDays">Idade (dias)</label>
-            <input type="number" id="zDays" class="input-text" style="padding: 6px;" placeholder="Ex: 2" min="0" max="30" step="1" autocomplete="off" />
+            <input type="number" id="zDays" class="input-text input-compact" placeholder="Ex: 2" min="0" max="30" step="1" autocomplete="off" />
           </div>
           <div>
             <label for="zBirthGA" title="Se menor que 37 semanas e até 24 meses, calcula idade corrigida OMS">IG parto (sem+d)</label>
-            <input type="text" id="zBirthGA" class="input-text" style="padding: 6px;" placeholder="34+2 ou 39" autocomplete="off" />
+            <input type="text" id="zBirthGA" class="input-text input-compact" placeholder="34+2 ou 39" autocomplete="off" />
           </div>
           <div>
             <label for="zWeight">Peso (kg ou g)</label>
-            <input type="number" id="zWeight" class="input-text" style="padding: 6px;" placeholder="7.8 ou 7800" step="0.01" autocomplete="off" />
+            <input type="number" id="zWeight" class="input-text input-compact" placeholder="7.8 ou 7800" step="0.01" autocomplete="off" />
           </div>
           <div>
             <label for="zHeight">Estatura (cm)</label>
-            <input type="number" id="zHeight" class="input-text" style="padding: 6px;" placeholder="67.5" step="0.1" autocomplete="off" />
+            <input type="number" id="zHeight" class="input-text input-compact" placeholder="67.5" step="0.1" autocomplete="off" />
           </div>
           <div>
             <label for="zHC">PC (cm)</label>
-            <input type="number" id="zHC" class="input-text" style="padding: 6px;" placeholder="43.2" step="0.1" autocomplete="off" />
+            <input type="number" id="zHC" class="input-text input-compact" placeholder="43.2" step="0.1" autocomplete="off" />
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 1.3fr; gap: 8px; margin-top: 8px;">
+        <div class="pueri-feeding-grid">
           <div>
             <label class="panel-sub-label" for="pueriFeedingType">Tipo de aleitamento / dieta</label>
-            <select id="pueriFeedingType" class="select-box" style="padding: 6px; font-size: 12.5px;">
+            <select id="pueriFeedingType" class="select-box select-compact">
               <option value="">Selecionar</option>
               <option value="Aleitamento Materno Exclusivo (SME) em livre demanda">SME (Materno Exclusivo - livre demanda)</option>
               <option value="Aleitamento Materno Complementado">AM Complementado (LM + Introdução Alimentar)</option>
@@ -312,7 +312,7 @@
           </div>
           <div>
             <label class="panel-sub-label" for="pueriFormulaDetails">Fórmula, quantidade e intervalo</label>
-            <input type="text" id="pueriFormulaDetails" class="input-text" style="padding: 6px; font-size: 12.5px;" placeholder="Ex: NAN 1, 120ml de 3/3h" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <input type="text" id="pueriFormulaDetails" class="input-text input-compact" placeholder="Ex: NAN 1, 120ml de 3/3h" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
         </div>
 
@@ -322,7 +322,7 @@
       <!-- PAINEL ESPECÍFICO 2: PRÉ-NATAL -->
       <div class="prenatal-box" id="prenatalObjectiveBox">
         <div class="prenatal-box-header">
-          <strong style="font-size: 13px;">Calculadora de idade gestacional (IG) e DPP</strong>
+          <strong class="panel-heading-sm">Calculadora de idade gestacional (IG) e DPP</strong>
           <button type="button" class="btn btn-secondary btn-sm" id="btnCopyPrenatalCalc">
             Copiar cálculo IG/DPP
           </button>
@@ -330,67 +330,67 @@
 
         <div class="pn-calc-cards">
           <div class="pn-calc-card">
-            <div style="font-size: 12px; font-weight: 600; margin-bottom: 8px;">1. Cálculo pela DUM</div>
-            <div style="display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px;">
+            <div class="pn-card-title">1. Cálculo pela DUM</div>
+            <div class="pn-dum-grid">
               <div>
                 <label class="panel-sub-label" for="pnDUM">Data da DUM</label>
-                <input type="date" id="pnDUM" class="input-text" style="padding: 6px 8px; font-size: 12.5px;" autocomplete="off" />
+                <input type="date" id="pnDUM" class="input-text input-compact" autocomplete="off" />
               </div>
               <div>
                 <label class="panel-sub-label" for="pnCycleDays">Ciclo (dias)</label>
-                <input type="number" id="pnCycleDays" class="input-text" style="padding: 6px 8px; font-size: 12.5px;" value="28" min="20" max="45" step="1" placeholder="28" autocomplete="off" />
+                <input type="number" id="pnCycleDays" class="input-text input-compact" value="28" min="20" max="45" step="1" placeholder="28" autocomplete="off" />
               </div>
             </div>
           </div>
 
           <div class="pn-calc-card">
-            <div style="font-size: 12px; font-weight: 600; margin-bottom: 8px;">2. Cálculo pela ecografia anterior (USG)</div>
-            <div style="display: grid; grid-template-columns: 1.3fr 0.85fr 0.85fr; gap: 6px;">
+            <div class="pn-card-title">2. Cálculo pela ecografia anterior (USG)</div>
+            <div class="pn-usg-grid">
               <div>
                 <label class="panel-sub-label" for="pnUsgDate">Data da eco</label>
-                <input type="date" id="pnUsgDate" class="input-text" style="padding: 6px; font-size: 12.5px;" autocomplete="off" />
+                <input type="date" id="pnUsgDate" class="input-text input-compact" autocomplete="off" />
               </div>
               <div>
                 <label class="panel-sub-label" for="pnUsgWeeks">Semanas</label>
-                <input type="number" id="pnUsgWeeks" class="input-text" style="padding: 6px; font-size: 12.5px;" min="4" max="42" step="1" placeholder="8" autocomplete="off" />
+                <input type="number" id="pnUsgWeeks" class="input-text input-compact" min="4" max="42" step="1" placeholder="8" autocomplete="off" />
               </div>
               <div>
                 <label class="panel-sub-label" for="pnUsgDays">Dias (0–6)</label>
-                <input type="number" id="pnUsgDays" class="input-text" style="padding: 6px; font-size: 12.5px;" min="0" max="6" step="1" placeholder="3" autocomplete="off" />
+                <input type="number" id="pnUsgDays" class="input-text input-compact" min="0" max="6" step="1" placeholder="3" autocomplete="off" />
               </div>
             </div>
           </div>
         </div>
 
-        <div id="pnCalcPreviewResult" class="pn-calc-preview" style="margin-bottom: 10px;">Preencha a DUM ou a ecografia acima para calcular a IG e a DPP.</div>
+        <div id="pnCalcPreviewResult" class="pn-calc-preview">Preencha a DUM ou a ecografia acima para calcular a IG e a DPP.</div>
 
-        <div style="font-weight: 600; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px;">
+        <div class="pn-exam-heading">
           Exame físico obstétrico
         </div>
         <div class="prenatal-grid">
           <div>
             <label for="pnIG">IG considerada</label>
-            <input type="text" id="pnIG" class="input-text" style="padding: 6px; font-weight: 600;" placeholder="28s 4d" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <input type="text" id="pnIG" class="input-text input-compact-bold" placeholder="28s 4d" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
             <label for="pnPA">PA (mmHg)</label>
-            <input type="text" id="pnPA" class="input-text" style="padding: 6px;" placeholder="110x70" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <input type="text" id="pnPA" class="input-text input-compact" placeholder="110x70" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
             <label for="pnWeight">Peso (kg)</label>
-            <input type="text" id="pnWeight" class="input-text" style="padding: 6px;" placeholder="68.5" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <input type="text" id="pnWeight" class="input-text input-compact" placeholder="68.5" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
             <label for="pnAU">AU (cm)</label>
-            <input type="text" id="pnAU" class="input-text" style="padding: 6px;" placeholder="27" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <input type="text" id="pnAU" class="input-text input-compact" placeholder="27" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
             <label for="pnBCF">BCF (bpm)</label>
-            <input type="text" id="pnBCF" class="input-text" style="padding: 6px;" placeholder="144" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
+            <input type="text" id="pnBCF" class="input-text input-compact" placeholder="144" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other" />
           </div>
           <div>
             <label for="pnMF">Mov. fetais (MF)</label>
-            <select id="pnMF" class="select-box" style="padding: 6px;">
+            <select id="pnMF" class="select-box select-compact">
               <option value="Presente">Presente</option>
               <option value="Ausente">Ausente</option>
               <option value="Não percebidos (IG precoce)">IG precoce</option>
@@ -398,7 +398,7 @@
           </div>
           <div>
             <label for="pnEdema">Edema MMII</label>
-            <select id="pnEdema" class="select-box" style="padding: 6px;">
+            <select id="pnEdema" class="select-box select-compact">
               <option value="Ausente">Ausente</option>
               <option value="+/4+">+/4+</option>
               <option value="++/4+">++/4+</option>
@@ -413,21 +413,21 @@
       <div id="vdSpecificBox" class="vd-box">
         <div class="vd-box-header">
           <div>
-            <div style="font-weight: 600; font-size: 13px; color: var(--text-main);">
+            <div class="vd-title">
               Data da visita domiciliar (opcional)
             </div>
-            <div style="font-size: 12px; color: var(--text-muted);">
+            <div class="vd-sub">
               Se vazia e não informada no relato, registra como <strong>REGISTRO POSTERIOR</strong> sem assumir a data de hoje.
             </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <label for="audioFileInput" class="btn btn-secondary btn-sm" style="cursor: pointer;" title="Anexar arquivo(s) da visita domiciliar">
+          <div class="vd-actions">
+            <label for="audioFileInput" class="btn btn-secondary btn-sm label-pointer" title="Anexar arquivo(s) da visita domiciliar">
               Enviar arquivo(s) da VD
             </label>
             <button type="button" class="btn btn-primary btn-sm" id="btnQuickRecordVdUbsReport" title="Registrar agora na UBS o resumo pós-VD">
               Relato pós-VD na UBS
             </button>
-            <input type="date" id="vdVisitDateInput" class="input-text" style="padding: 5px 8px; font-size: 12px; width: auto;" title="Data real em que a visita foi realizada" autocomplete="off" />
+            <input type="date" id="vdVisitDateInput" class="input-text input-date-compact" title="Data real em que a visita foi realizada" autocomplete="off" />
             <button type="button" class="btn btn-secondary btn-sm" id="btnClearVdDate" title="Limpar data da VD">Limpar</button>
           </div>
         </div>
@@ -436,16 +436,16 @@
       <!-- ANEXOS DE EXAMES COMPLEMENTARES -->
       <div id="examDropZone" class="exam-attach-box">
         <div class="exam-attach-header">
-          <div style="display: flex; align-items: center; gap: 6px;">
+          <div class="exam-title-wrap">
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-            <span style="font-weight: 500;">Exames complementares (PDF / imagem)</span>
+            <span class="exam-title-label">Exames complementares (PDF / imagem)</span>
             <span class="exam-count-tag" id="examCountBadge">0</span>
           </div>
-          <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+          <div class="exam-actions-wrap">
             <button type="button" class="btn btn-primary btn-sm" id="btnTranscribeExamsNow" style="display: none;" title="Extrair exames anexados imediatamente">
               Transcrever anexo agora
             </button>
-            <label class="btn btn-secondary btn-sm" style="cursor: pointer;">
+            <label class="btn btn-secondary btn-sm label-pointer">
               + Anexar PDF / foto
               <input type="file" id="examFilesInput" accept="application/pdf,image/*,.pdf,.png,.jpg,.jpeg" multiple style="display: none;" />
             </label>
@@ -455,9 +455,9 @@
 
         <!-- CAIXA COM OS EXAMES EXTRAÍDOS NA HORA -->
         <div id="liveExamTranscriptionBox" class="live-exam-box">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;">
-            <span style="font-size: 12px; font-weight: 600; color: var(--text-main);">Exames extraídos</span>
-            <div style="display: flex; gap: 6px;">
+          <div class="live-exam-header">
+            <span class="live-exam-title">Exames extraídos</span>
+            <div class="live-exam-actions">
               <button type="button" class="btn btn-primary btn-sm" id="btnCopyLiveExams">
                 Copiar exames
               </button>
@@ -467,7 +467,7 @@
             </div>
           </div>
           <div id="liveExamCalculatedSummary" class="live-exam-summary"></div>
-          <textarea id="liveExamTranscriptionEditor" class="textarea-box" rows="3" style="font-family: var(--font-mono); font-size: 12px;" autocomplete="off"></textarea>
+          <textarea id="liveExamTranscriptionEditor" class="textarea-box input-mono-sm" rows="3" autocomplete="off"></textarea>
         </div>
       </div>
 
@@ -484,7 +484,7 @@
         <div>
           <div class="field-header-row">
             <label class="field-header-label" for="quickNotesInput">Anotações rápidas e exames</label>
-            <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+            <div class="notes-exam-actions">
               <span id="quickNotesExamBadge" class="q-status" style="display: none;"></span>
               <button type="button" class="btn btn-primary btn-sm" id="btnFormatNotesExamNow" style="display: none;" title="Formatar exames das notas imediatamente">
                 Formatar exame das notas
@@ -496,7 +496,7 @@
       </div>
 
       <!-- ENCAMINHAMENTO DURANTE O ATENDIMENTO -->
-      <div class="referral-section" id="liveReferralSection" style="margin-top: 0; margin-bottom: 16px;">
+      <div class="referral-section" id="liveReferralSection">
         <div class="referral-header-toggle" id="btnToggleLiveReferralDrawer" title="Abrir encaminhamento durante a consulta">
           <div class="referral-header-title">
             <span>Encaminhamentos — Regulação estadual</span>
@@ -543,18 +543,18 @@
               </div>
             </div>
 
-            <div style="margin-bottom: 8px;">
+            <div class="field-group-sm">
               <label class="panel-sub-label" for="liveReferralConditionInput">Motivo do encaminhamento / condição específica (TelessaúdeRS)</label>
               <input type="text" id="liveReferralConditionInput" class="input-text" placeholder="Ex: Insuficiência Cardíaca, Túnel do Carpo, Gonartrose" autocomplete="off" />
             </div>
 
-            <div style="margin-bottom: 10px;">
+            <div class="field-group-md">
               <label class="panel-sub-label" for="liveReferralExtraDataInput">Tratamentos prévios na APS e dados adicionais (opcional)</label>
               <input type="text" id="liveReferralExtraDataInput" class="input-text" placeholder="Ex: Tratamento otimizado na APS há 6 meses sem controle" autocomplete="off" />
             </div>
 
-            <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
-              <button type="button" class="btn btn-primary" id="btnGenerateLiveReferralNow" style="flex: 1;">
+            <div class="ref-actions-row">
+              <button type="button" class="btn btn-primary flex-1" id="btnGenerateLiveReferralNow">
                 Gerar encaminhamento agora
               </button>
               <button type="button" class="btn btn-secondary" id="btnCopyLiveJustificationOnly">
@@ -571,7 +571,7 @@
       </div>
 
       <!-- ASSISTENTE CLÍNICO APS DURANTE O ATENDIMENTO -->
-      <div class="copilot-section" id="liveClinicalCopilotSection" style="margin-top: 0; margin-bottom: 16px;">
+      <div class="copilot-section" id="liveClinicalCopilotSection">
         <div class="referral-header-toggle" id="btnToggleLiveCopilotDrawer" title="Abrir ou minimizar apoio clínico durante a consulta">
           <div class="referral-header-title">
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -600,12 +600,12 @@
             <div id="liveCopilotMessages" class="copilot-messages"></div>
 
             <div class="copilot-input-row">
-              <input type="text" id="liveCopilotInput" class="input-text" style="flex: 1; min-width: 220px;" placeholder="Pergunte sobre conduta, interação, critério GERCON ou posologia..." autocomplete="off" />
+              <input type="text" id="liveCopilotInput" class="input-text copilot-input-field" placeholder="Pergunte sobre conduta, interação, critério GERCON ou posologia..." autocomplete="off" />
               <button type="button" class="btn btn-primary" id="btnLiveCopilotSend">Consultar</button>
             </div>
 
             <div class="copilot-controls-footer">
-              <label class="subtype-radio-label" style="padding-left: 4px; padding-right: 6px;">
+              <label class="subtype-radio-label copilot-web-label">
                 <input type="checkbox" id="chkLiveCopilotWebSearch" checked />
                 <span>Buscar fontes oficiais (Web)</span>
               </label>
@@ -616,7 +616,7 @@
       </div>
 
       <div class="sheet-utility-actions">
-        <label id="btnImportExternalAudioLabel" class="btn btn-secondary" style="cursor: pointer; flex: 1;">
+        <label id="btnImportExternalAudioLabel" class="btn btn-secondary label-pointer flex-1">
           <span id="btnImportExternalAudioText">Importar arquivo externo</span>
           <input type="file" id="audioFileInput" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm" multiple style="display: none;" />
         </label>
@@ -630,18 +630,18 @@
 
       <!-- CAIXA DE ARQUIVO EXTERNO PREPARADO -->
       <div id="pendingExternalAudioBox" class="pending-external-box">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+        <div class="pending-ext-row">
           <div>
-            <div style="font-weight: 600; font-size: 13px; color: var(--text-main);">
+            <div class="pending-ext-title">
               Arquivo(s) pronto(s) para processar
             </div>
-            <div id="pendingExternalAudioList" style="font-size: 12px; color: var(--accent); margin-top: 4px; font-weight: 500;"></div>
-            <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">
+            <div id="pendingExternalAudioList" class="pending-ext-list"></div>
+            <div class="pending-ext-sub">
               Confira a Evolução Anterior, Anotações Rápidas ou Exames antes de iniciar.
             </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <label for="audioFileInput" class="btn btn-secondary btn-sm" style="cursor: pointer;" title="Anexar outro arquivo neste mesmo atendimento">
+          <div class="pending-ext-actions">
+            <label for="audioFileInput" class="btn btn-secondary btn-sm label-pointer" title="Anexar outro arquivo neste mesmo atendimento">
               + Adicionar arquivo
             </label>
             <button type="button" class="btn btn-primary btn-sm" id="btnStartExternalAudioTranscription">
@@ -666,14 +666,14 @@
   <main class="page-container" id="pageHistory" style="display: none;">
     <div class="history-header-bar">
       <h2>Histórico</h2>
-      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+      <div class="history-actions-wrap">
         <button type="button" class="btn btn-primary btn-sm" id="btnRetryAllPending" style="display: none;">
           Enviar pendentes
         </button>
         <button type="button" class="btn btn-secondary btn-sm" id="btnHistoryCloudSync">
           Sincronizar outro PC
         </button>
-        <span class="tabular" style="font-size: 12px; color: var(--text-muted);" id="diskUsageBadge">0.0 MB</span>
+        <span class="tabular disk-usage-text" id="diskUsageBadge">0.0 MB</span>
         <button type="button" class="btn btn-secondary btn-sm" id="btnSelectDiskFolder">
           Pasta backup
         </button>
@@ -739,7 +739,7 @@
           <h2 id="viewPatientTitle">Paciente</h2>
           <span class="h-tpl-tag" id="viewTemplateBadge">Modelo</span>
           <span id="viewTranscriptionSourceBadge" class="q-status" style="display: none;"></span>
-          <span id="viewDateLabel" class="tabular" style="font-size: 12px; color: var(--text-muted);"></span>
+          <span id="viewDateLabel" class="tabular modal-date-label"></span>
         </div>
 
         <button type="button" class="btn-close-x" id="btnClosePatientModal" title="Fechar e voltar para a lista (ESC)" aria-label="Fechar atendimento">
@@ -751,7 +751,7 @@
         <button type="button" class="btn btn-primary btn-sm" id="btnContinueRecordingPatient" title="Abrir novamente a folha deste paciente para continuar atendimento">
           Continuar atendimento
         </button>
-        <label id="btnUploadPostVdAudioLabel" class="btn btn-secondary btn-sm" style="cursor: pointer;" title="Anexar arquivo adicional para juntar nesta evolução">
+        <label id="btnUploadPostVdAudioLabel" class="btn btn-secondary btn-sm label-pointer" title="Anexar arquivo adicional para juntar nesta evolução">
           <span id="btnUploadPostVdAudioText">+ Enviar arquivo extra</span>
           <input type="file" id="continuationAudioFileInput" accept="audio/*,.ogg,.opus,.m4a,.mp3,.wav,.webm" multiple style="display: none;" />
         </label>
@@ -781,11 +781,11 @@
 
       <!-- BARRA DE ALTERAÇÃO DE MODELO -->
       <div id="modalTemplateControlBar" class="modal-template-bar">
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-          <label for="modalChangeConsultationTemplate" style="font-size: 12.5px; font-weight: 500; color: var(--text-secondary);">
+        <div class="modal-tpl-left">
+          <label for="modalChangeConsultationTemplate" class="modal-tpl-label">
             Formato deste atendimento
           </label>
-          <select id="modalChangeConsultationTemplate" class="select-box" style="width: auto; padding: 6px 10px; font-size: 12.5px; font-weight: 500;">
+          <select id="modalChangeConsultationTemplate" class="select-box modal-select-compact">
             <option value="geral">Consulta Geral (SOAP)</option>
             <option value="prenatal">Consulta de Pré-Natal</option>
             <option value="puericultura">Puericultura (c/ Z-Score)</option>
@@ -797,9 +797,9 @@
             <option value="ditado_tecnico">Ditado Livre (Termos Técnicos)</option>
           </select>
 
-          <div id="modalSoapSubtypeWrapper" style="display: inline-flex; align-items: center; gap: 6px;">
-            <label for="modalChangeSoapSubtype" style="font-size: 12px; color: var(--text-muted);">Modalidade</label>
-            <select id="modalChangeSoapSubtype" class="select-box" style="width: auto; padding: 6px 10px; font-size: 12.5px;">
+          <div id="modalSoapSubtypeWrapper" class="modal-subtype-wrap" style="display: inline-flex;">
+            <label for="modalChangeSoapSubtype" class="modal-tpl-sub-label">Modalidade</label>
+            <select id="modalChangeSoapSubtype" class="select-box modal-select-compact">
               <option value="## DEMANDA ESPONTÂNEA ##">## DEMANDA ESPONTÂNEA ##</option>
               <option value="## CONSULTA AGENDADA - 0800 ##">## CONSULTA AGENDADA - 0800 ##</option>
               <option value="## RETORNO MÉDICO ##">## RETORNO MÉDICO ##</option>
@@ -807,9 +807,9 @@
             </select>
           </div>
 
-          <div id="modalInterconsultaSubtypeWrapper" style="display: none; align-items: center; gap: 6px;">
-            <label for="modalChangeInterconsultaSubtype" style="font-size: 12px; color: var(--text-muted);">Formato</label>
-            <select id="modalChangeInterconsultaSubtype" class="select-box" style="width: auto; padding: 6px 10px; font-size: 12.5px;">
+          <div id="modalInterconsultaSubtypeWrapper" class="modal-subtype-wrap" style="display: none;">
+            <label for="modalChangeInterconsultaSubtype" class="modal-tpl-sub-label">Formato</label>
+            <select id="modalChangeInterconsultaSubtype" class="select-box modal-select-compact">
               <option value="completa">Versão completa (SOAP com MUC)</option>
               <option value="resumida">Versão resumida (texto corrido)</option>
             </select>
@@ -834,20 +834,20 @@
 
       <!-- PROGRESSO NO MODAL -->
       <div id="modalLiveProgressBox" class="modal-live-progress-box">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap;">
-          <div style="display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 13px; color: var(--text-main);">
+        <div class="modal-prog-header">
+          <div class="modal-prog-title">
             <span class="spinner-ring"></span>
             <span id="modalProgressStageText">Organizando evolução clínica...</span>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px;">
+          <div class="modal-prog-right">
             <span id="modalProgressPercentText" class="live-proc-pct">0%</span>
             <button type="button" id="btnCancelModalProcessing" class="btn btn-sm btn-danger-quiet" title="Cancelar processamento atual">Cancelar</button>
           </div>
         </div>
-        <div class="live-proc-bar-wrap" style="max-width: none;">
+        <div class="live-proc-bar-wrap live-proc-bar-full">
           <div id="modalProgressBarFill" class="live-proc-bar-fill"></div>
         </div>
-        <div id="modalProgressStepsRow" class="live-proc-steps" style="justify-content: flex-start; margin-top: 8px;"></div>
+        <div id="modalProgressStepsRow" class="live-proc-steps modal-prog-steps"></div>
       </div>
 
       <!-- BARRA DE CÓPIA RÁPIDA PARA O PEC -->
@@ -873,7 +873,7 @@
       <!-- REGISTRO BRUTO EM GAVETA DISCRETA -->
       <details id="rawTranscriptBox" class="transcript-details">
         <summary>Conferir registro literal completo</summary>
-        <div id="rawTranscriptText" style="margin-top: 8px; white-space: pre-wrap;"></div>
+        <div id="rawTranscriptText" class="raw-transcript-body"></div>
       </details>
 
       <!-- ASSISTENTE CLÍNICO APS (DÚVIDAS SOBRE O CASO ATUAL) -->
@@ -906,12 +906,12 @@
             <div id="modalCopilotMessages" class="copilot-messages"></div>
 
             <div class="copilot-input-row">
-              <input type="text" id="modalCopilotInput" class="input-text" style="flex: 1; min-width: 220px;" placeholder="Tire uma dúvida clínica sobre esta evolução ou peça uma revisão rápida..." autocomplete="off" />
+              <input type="text" id="modalCopilotInput" class="input-text copilot-input-field" placeholder="Tire uma dúvida clínica sobre esta evolução ou peça uma revisão rápida..." autocomplete="off" />
               <button type="button" class="btn btn-primary" id="btnModalCopilotSend">Consultar</button>
             </div>
 
             <div class="copilot-controls-footer">
-              <label class="subtype-radio-label" style="padding-left: 4px; padding-right: 6px;">
+              <label class="subtype-radio-label copilot-web-label">
                 <input type="checkbox" id="chkModalCopilotWebSearch" checked />
                 <span>Buscar fontes oficiais (Web)</span>
               </label>
@@ -934,18 +934,18 @@
         </div>
 
         <div id="referralDrawerBody" class="referral-drawer-body">
-          <div id="savedReferralsListContainer" style="margin-bottom: 12px; display: none;">
-            <div style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 6px;">
+          <div id="savedReferralsListContainer" class="saved-referrals-wrap" style="display: none;">
+            <div class="saved-ref-heading">
               Especialidades geradas para este paciente
             </div>
-            <div id="savedReferralsList" style="display: flex; flex-direction: column; gap: 8px;"></div>
+            <div id="savedReferralsList" class="saved-ref-list"></div>
           </div>
 
           <div class="referral-card-inner">
-            <div style="font-size: 13px; font-weight: 600; color: var(--text-main); margin-bottom: 4px;">
+            <div class="ref-card-title">
               Adicionar encaminhamento
             </div>
-            <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
+            <div class="ref-card-sub">
               Integrado aos protocolos do TelessaúdeRS (RegulaSUS) para enquadramento clínico e pendências.
             </div>
             <div class="referral-grid">
@@ -983,25 +983,25 @@
               </div>
             </div>
 
-            <div style="margin-bottom: 8px;">
+            <div class="field-group-sm">
               <label class="panel-sub-label" for="referralConditionInput">Motivo do encaminhamento / condição específica (TelessaúdeRS)</label>
               <input type="text" id="referralConditionInput" class="input-text" placeholder="Ex: Insuficiência Cardíaca, Túnel do Carpo, Gonartrose" autocomplete="off" />
             </div>
 
-            <div style="margin-bottom: 12px;">
+            <div class="field-group-lg">
               <label class="panel-sub-label" for="referralExtraDataInput">Tratamentos prévios na APS e dados adicionais (opcional)</label>
               <input type="text" id="referralExtraDataInput" class="input-text" placeholder="Ex: Tratamento otimizado na APS há 6 meses sem controle" autocomplete="off" />
             </div>
 
-            <button type="button" class="btn btn-primary" id="btnGenerateReferral" style="width: 100%;">
+            <button type="button" class="btn btn-primary ref-generate-full" id="btnGenerateReferral">
               Gerar encaminhamento (TelessaúdeRS)
             </button>
           </div>
 
-          <div id="referralOutputContainer" class="referral-card-inner" style="display: none; margin-top: 12px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
-              <strong style="font-size: 13px; color: var(--text-main);" id="activeReferralTitleLabel">Encaminhamento selecionado</strong>
-              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <div id="referralOutputContainer" class="referral-card-inner referral-output-panel" style="display: none;">
+            <div class="ref-out-header">
+              <strong class="ref-out-title" id="activeReferralTitleLabel">Encaminhamento selecionado</strong>
+              <div class="ref-out-actions">
                 <button type="button" class="btn btn-primary btn-sm" id="btnCopyJustificationOnly">
                   Copiar justificativa GERCON
                 </button>
@@ -1013,9 +1013,9 @@
                 </button>
               </div>
             </div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px;">
-              <input type="text" id="referralImproveInstruction" class="input-text" placeholder="Ajuste opcional (ex: detalhar exame físico ou tempo de tratamento)" style="flex: 1; min-width: 220px;" />
-              <button type="button" class="btn btn-secondary btn-sm" id="btnImproveReferral" style="white-space: nowrap;">
+            <div class="ref-improve-row">
+              <input type="text" id="referralImproveInstruction" class="input-text ref-improve-input" placeholder="Ajuste opcional (ex: detalhar exame físico ou tempo de tratamento)" />
+              <button type="button" class="btn btn-secondary btn-sm ref-improve-btn" id="btnImproveReferral">
                 Refinar texto
               </button>
             </div>
@@ -1037,51 +1037,51 @@
       </div>
 
       <div class="step-box">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <div class="step-header-row">
           <strong>Opção 1 — Nuvem criptografada com PIN pessoal</strong>
           <span class="q-status st-done">Recomendada</span>
         </div>
-        <p style="margin-top: 6px; font-size: 12.5px; color: var(--text-secondary); line-height: 1.45;">
+        <p class="step-sub-text">
           Defina um PIN pessoal uma única vez. Na UBS, salve o plantão na nuvem; em casa, puxe com o mesmo PIN.
         </p>
 
-        <div style="margin-top: 10px; background: var(--bg-card); padding: 12px; border-radius: var(--radius-md); border: 1px solid var(--border);">
+        <div class="pin-config-inner">
           <label class="panel-sub-label" for="syncFixedPinInput">PIN fixo pessoal (AES-256)</label>
-          <div style="display: flex; gap: 8px;">
-            <input type="text" id="syncFixedPinInput" class="input-text" placeholder="Digite seu PIN ou senha pessoal" style="font-family: var(--font-mono); letter-spacing: 0.06em; flex: 1;" autocomplete="off" />
+          <div class="pin-input-row">
+            <input type="text" id="syncFixedPinInput" class="input-text pin-input-mono" placeholder="Digite seu PIN ou senha pessoal" autocomplete="off" />
             <button type="button" class="btn btn-secondary" id="btnSaveSyncFixedPin">Salvar PIN</button>
           </div>
-          <span style="font-size: 12px; color: var(--text-muted); margin-top: 4px; display: block;">
+          <span class="pin-hint">
             Criptografia ponta a ponta antes do envio.
           </span>
         </div>
 
-        <label class="subtype-radio-label" style="margin-top: 10px;">
+        <label class="subtype-radio-label sync-auto-label">
           <input type="checkbox" id="chkAutoCloudSync" checked />
           <span>Enviar automaticamente após finalizar cada atendimento</span>
         </label>
 
-        <div style="display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-primary" id="btnPushCloudSync" style="flex: 1;">
+        <div class="sync-btn-row">
+          <button type="button" class="btn btn-primary flex-1" id="btnPushCloudSync">
             Salvar plantão na nuvem
           </button>
-          <button type="button" class="btn btn-secondary" id="btnPullCloudSync" style="flex: 1;">
+          <button type="button" class="btn btn-secondary flex-1" id="btnPullCloudSync">
             Puxar plantão neste PC
           </button>
         </div>
-        <div id="cloudSyncStatusText" style="margin-top: 10px; font-size: 12.5px; font-weight: 500; color: var(--accent); min-height: 18px;"></div>
+        <div id="cloudSyncStatusText" class="sync-status-text"></div>
       </div>
 
-      <div class="step-box" style="margin-bottom: 0;">
+      <div class="step-box step-box-last">
         <strong>Opção 2 — Arquivo portátil offline (.ubs)</strong>
-        <p style="margin-top: 4px; font-size: 12.5px; color: var(--text-secondary);">
+        <p class="sync-offline-desc">
           Exporte os atendimentos para transferir por arquivo sem depender de nuvem.
         </p>
-        <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
-          <button type="button" class="btn btn-secondary" id="btnExportPlantaoFile" style="flex: 1;">
+        <div class="sync-btn-row">
+          <button type="button" class="btn btn-secondary flex-1" id="btnExportPlantaoFile">
             Baixar arquivo (.ubs)
           </button>
-          <label class="btn btn-secondary" style="flex: 1; cursor: pointer;">
+          <label class="btn btn-secondary flex-1 label-pointer">
             Abrir arquivo (.ubs)
             <input type="file" id="importPlantaoFileInput" accept=".json,.ubs" style="display: none;" />
           </label>
@@ -1092,7 +1092,7 @@
 
   <!-- MODAL: CREDENCIAIS API E MOTOR -->
   <div class="modal-backdrop" id="apiKeyModal">
-    <div class="modal-card" style="max-width: 720px;">
+    <div class="modal-card modal-card-lg">
       <div class="modal-header">
         <h3>Credenciais API e limites diários</h3>
         <button type="button" class="btn-close-x" id="btnCloseApiKeyModal" aria-label="Fechar">
@@ -1101,12 +1101,12 @@
       </div>
 
       <div id="apiKeysQuotaSection" class="step-box">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+        <div class="quota-header">
           <div>
             <strong>Uso e cota disponível hoje</strong>
-            <div style="font-size: 12px; color: var(--text-muted);">Consumo por chave e modelo configurado</div>
+            <div class="quota-sub">Consumo por chave e modelo configurado</div>
           </div>
-          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <div class="quota-btn-group">
             <button type="button" class="btn btn-secondary btn-sm" id="btnProbeKeysQuota" title="Testar comunicação real com o Google para cada chave">
               Verificar saldo real
             </button>
@@ -1120,15 +1120,15 @@
 
       <!-- CONFIGURAÇÃO DO MOTOR LOCAL (WHISPER) -->
       <div id="whisperLocalConfigSection" class="step-box">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+        <div class="whisper-header">
           <div>
             <strong>Processamento local no navegador (Whisper)</strong>
-            <div style="font-size: 12px; color: var(--text-muted);">Configuração por computador • O Gemini organiza o SOAP</div>
+            <div class="quota-sub">Configuração por computador • O Gemini organiza o SOAP</div>
           </div>
           <span id="whisperHardwareBadge" class="q-status">Verificando GPU...</span>
         </div>
 
-        <div style="margin-bottom: 8px;">
+        <div class="field-group-sm">
           <label class="panel-sub-label" for="audioEngineModeSelect">Modo de processamento neste computador</label>
           <select id="audioEngineModeSelect" class="select-box">
             <option value="cloud">Somente Gemini (Nuvem) — melhor separação de vozes e ruídos</option>
@@ -1137,8 +1137,8 @@
           </select>
         </div>
 
-        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px;">
-          <select id="whisperProfileSelect" class="select-box" style="flex: 1; min-width: 240px;">
+        <div class="whisper-row">
+          <select id="whisperProfileSelect" class="select-box whisper-profile-select">
             <option value="auto">Automático — escolhe o mais indicado para este computador</option>
             <option value="base">Ultra-leve — Whisper Base (~75 MB • CPU UBS)</option>
             <option value="turbo_compact">Intermediário — Whisper Large V3 Turbo Compacto (~540 MB)</option>
@@ -1156,57 +1156,57 @@
           </button>
         </div>
 
-        <div id="whisperDownloadProgressWrap" style="display: none; margin-top: 8px;">
-          <div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 500; color: var(--text-secondary); margin-bottom: 4px;">
+        <div id="whisperDownloadProgressWrap" class="whisper-progress-wrap" style="display: none;">
+          <div class="whisper-progress-header">
             <span id="whisperProgressLabel">Preparando Whisper...</span>
             <span id="whisperProgressPct" class="tabular">0%</span>
           </div>
-          <div class="live-proc-bar-wrap" style="max-width: none;">
+          <div class="live-proc-bar-wrap live-proc-bar-full">
             <div id="whisperProgressBarFill" class="live-proc-bar-fill"></div>
           </div>
         </div>
 
-        <div id="whisperConfigStatusText" style="margin-top: 6px; font-size: 12px; color: var(--text-muted); line-height: 1.45;">
+        <div id="whisperConfigStatusText" class="whisper-status-text">
           Quando ativo, a etapa inicial roda no próprio navegador; dentro de qualquer atendimento é possível usar <strong>Reprocessar na nuvem</strong>.
         </div>
       </div>
 
-      <div style="margin-bottom: 12px;">
-        <label class="field-label" for="micSelect" style="display: block; margin-bottom: 4px;">Dispositivo de entrada</label>
+      <div class="mic-section">
+        <label class="field-label mic-label" for="micSelect">Dispositivo de entrada</label>
         <select id="micSelect" class="select-box">
           <option value="">Padrão do sistema</option>
         </select>
       </div>
 
       <form id="apiKeyForm" action="#apikey-saved" method="post" autocomplete="on">
-        <div style="margin-bottom: 10px;">
+        <div class="field-group-md">
           <label class="panel-sub-label" for="apiKeyChromeUsername">Identificador</label>
-          <input type="text" name="username" id="apiKeyChromeUsername" class="input-text" value="Chave API Gemini - Prontuário APS" autocomplete="username" readonly style="background: var(--bg-subtle); color: var(--text-secondary); cursor: default;" />
+          <input type="text" name="username" id="apiKeyChromeUsername" class="input-text input-readonly" value="Chave API Gemini - Prontuário APS" autocomplete="username" readonly />
         </div>
 
-        <div style="margin-bottom: 10px;">
+        <div class="field-group-md">
           <label class="panel-sub-label" for="apiKeyInput">Chave API #1 — Principal (AIza...)</label>
           <input type="password" name="password" id="apiKeyInput" class="input-text" placeholder="AIzaSy..." autocomplete="current-password" />
         </div>
 
-        <div style="margin-bottom: 10px;">
+        <div class="field-group-md">
           <label class="panel-sub-label" for="secondApiKeyInput">Chave API #2 — Reserva automática (AIza...)</label>
-          <input type="text" id="secondApiKeyInput" class="input-text" placeholder="Cole aqui a 2ª chave AIzaSy..." style="font-family: var(--font-mono); font-size: 12.5px;" autocomplete="off" />
+          <input type="text" id="secondApiKeyInput" class="input-text input-mono-key" placeholder="Cole aqui a 2ª chave AIzaSy..." autocomplete="off" />
         </div>
 
-        <div style="margin-bottom: 12px;">
+        <div class="field-group-lg">
           <label class="panel-sub-label" for="extraApiKeysInput">Outras chaves extras (#3, #4 — opcional, 1 por linha)</label>
-          <textarea id="extraApiKeysInput" class="input-text" rows="2" placeholder="AIzaSy..." style="font-family: var(--font-mono); font-size: 12px; resize: vertical;"></textarea>
+          <textarea id="extraApiKeysInput" class="input-text textarea-mono-keys" rows="2" placeholder="AIzaSy..."></textarea>
         </div>
 
-        <div style="margin-bottom: 12px;">
+        <div class="field-group-lg">
           <button type="button" class="btn btn-secondary btn-sm" id="btnTestApiKeysValidity">
             Testar chaves salvas
           </button>
           <div id="apiKeysTestResult" class="api-test-output"></div>
         </div>
 
-        <div style="margin-bottom: 12px;">
+        <div class="field-group-lg">
           <label class="panel-sub-label" for="preferredModelSelect">Modelo de IA</label>
           <select id="preferredModelSelect" class="select-box">
             <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash Lite (500 req/dia por chave • Recomendado)</option>
@@ -1219,24 +1219,24 @@
             <option value="gemini-3.6-flash">Gemini 3.6 Flash (20 req/dia por chave)</option>
             <option value="gemma-4-31b" disabled>Gemma 4 31B (14.400/dia — apenas texto/imagem)</option>
           </select>
-          <small style="color: var(--text-muted); display: block; margin-top: 4px; font-size: 12px;">
+          <small class="model-hint">
             Em caso de limite diário (429), o sistema alterna automaticamente para a próxima chave ou para o Flash Lite.
           </small>
         </div>
 
-        <div style="margin-bottom: 14px; font-size: 13px;">
+        <div class="storage-group">
           <span class="panel-sub-label">Armazenamento</span>
-          <label class="subtype-radio-label" style="display: flex; margin-bottom: 4px;">
+          <label class="subtype-radio-label storage-radio">
             <input type="radio" name="keyStorageMode" value="permanent" checked />
             <span>Salvar permanentemente neste navegador</span>
           </label>
-          <label class="subtype-radio-label" style="display: flex;">
+          <label class="subtype-radio-label storage-radio-last">
             <input type="radio" name="keyStorageMode" value="session" />
             <span>Usar apenas nesta sessão</span>
           </label>
         </div>
 
-        <div style="display: flex; justify-content: flex-end; gap: 8px;">
+        <div class="modal-footer-end">
           <button type="submit" class="btn btn-primary" id="btnSaveApiKey">
             Salvar credenciais
           </button>
@@ -1247,18 +1247,18 @@
 
   <!-- MODAL: PERSONALIZAR MÁSCARAS -->
   <div class="modal-backdrop" id="templatesModal">
-    <div class="modal-card" style="max-width: 720px;">
+    <div class="modal-card modal-card-lg">
       <div class="modal-header">
         <h3>Personalizar máscaras de evolução (9 modelos)</h3>
         <button type="button" class="btn-close-x" id="btnCloseTemplatesModal" aria-label="Fechar">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
-      <div style="margin-bottom: 12px;">
+      <div class="field-group-lg">
         <select id="tplEditorSelect" class="select-box"></select>
       </div>
-      <textarea id="tplEditorTextarea" class="evolution-editor" style="min-height: 320px; margin-bottom: 12px;"></textarea>
-      <div style="display: flex; justify-content: space-between; align-items: center;">
+      <textarea id="tplEditorTextarea" class="evolution-editor tpl-editor-textarea"></textarea>
+      <div class="modal-footer-between">
         <button type="button" class="btn btn-secondary" id="btnResetTemplatesDefault">
           Restaurar padrão original
         </button>
@@ -1271,7 +1271,7 @@
 
   <!-- MODAL: REPORTAR BUG (LGPD-SAFE) -->
   <div class="modal-backdrop" id="bugReportModal">
-    <div class="modal-card" style="max-width: 680px;">
+    <div class="modal-card modal-card-md">
       <div class="modal-header">
         <h3>Reportar problema técnico</h3>
         <button type="button" class="btn-close-x" id="btnCloseBugReportModal" aria-label="Fechar">
@@ -1283,7 +1283,7 @@
         <strong>100% compatível com LGPD:</strong> nenhum nome de paciente, áudio, evolução ou chave API é incluído automaticamente no relatório.
       </div>
 
-      <div style="margin-bottom: 10px;">
+      <div class="field-group-md">
         <label class="panel-sub-label" for="bugReportCategorySelect">Tipo de problema</label>
         <select id="bugReportCategorySelect" class="select-box">
           <option value="Invenção de dado (exame físico / exame)">Invenção de dado (exame físico / exame)</option>
@@ -1296,17 +1296,17 @@
         </select>
       </div>
 
-      <div style="margin-bottom: 12px;">
+      <div class="field-group-lg">
         <label class="panel-sub-label" for="bugReportDescriptionInput">O que aconteceu? (evite citar dados do paciente)</label>
-        <textarea id="bugReportDescriptionInput" class="input-text" rows="3" placeholder="Ex: no modelo SOAP inseriu PA não informada, ou pausou em 45%" style="resize: vertical;"></textarea>
+        <textarea id="bugReportDescriptionInput" class="input-text bug-textarea" rows="3" placeholder="Ex: no modelo SOAP inseriu PA não informada, ou pausou em 45%"></textarea>
       </div>
 
-      <div style="margin-bottom: 12px;">
+      <div class="field-group-lg">
         <span class="panel-sub-label">Diagnóstico técnico anônimo anexado</span>
         <pre id="bugReportDiagPreview" class="diag-pre"></pre>
       </div>
 
-      <div style="display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+      <div class="bug-footer-actions">
         <button type="button" class="btn btn-secondary" id="btnCopyBugReport">
           Copiar relatório
         </button>
