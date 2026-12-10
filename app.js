@@ -2784,7 +2784,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_100', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_101', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -5809,61 +5809,11 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         });
       }
 
-      // Promove condições crônicas confirmadas presentes na AVALIAÇÃO da consulta atual que ainda não estejam nas "#"
+      // Remove promoção automática de diagnósticos da consulta ATUAL para as "#" (evita poluir com hipovitaminoses e problemas novos do dia)
       const usesHashHeaderTemplate = templateId !== 'telessaude'
         && templateId !== 'ditado_tecnico'
         && !(templateId === 'interconsulta' && soapSubtypeHeader && /resumid/i.test(soapSubtypeHeader));
       if (usesHashHeaderTemplate) {
-        const todayEvalMatch = restBody.match(/\n\s*(?:\d+\.\s*)?AVALIA[ÇC][ÃA]O(?:\s+E\s+CRIT[ÉE]RIOS)?\s*\n([\s\S]*?)(?=\n\s*(?:\d+\.\s*)?(?:CONDUTA|PLANO)\b|$)/i);
-        if (todayEvalMatch && todayEvalMatch[1]) {
-          const chronicToInsert = [];
-          for (const rawEvalLine of todayEvalMatch[1].split('\n')) {
-            const evalTrim = rawEvalLine.trim();
-            if (!evalTrim) continue;
-            if (/^\s*(?:\([ xX]?\)|Hip[óo]tese\s+Diagn[óo]stica|Crit[ée]rios\s+Cl[íi]nicos)/i.test(evalTrim)) continue;
-            for (const part of evalTrim.split(/\s+\/\s+/)) {
-              if (/\b(?:suspeit[ao]|a\s+esclarecer|investigar|em\s+investiga[çc][ãa]o|descartar|poss[íi]vel|prov[áa]vel|hip[óo]tese\s+de|rastreamento|rastreio|d[úu]vida)\b|\?/i.test(part)) {
-                continue;
-              }
-              const cleaned = part
-                .replace(/^[\s\-\*#•\d\.\)]+/, '')
-                .replace(/^(?:Hip[óo]tese(?:s)?(?:\s+diagn[óo]stica[s]?)?|Diagn[óo]stico(?:s)?)\s*:\s*/i, '')
-                .replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '')
-                .replace(/(?:\s*(?:,|—|-|\()|\s+)(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:abandono\s+terap[êe]utico|tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+(?:de|irregular)|ajuste|seguimento)[^\n,)]*|sem\s+tratamento|com\s+m[áa]\s+ades[ãa]o|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida|sem\s+controle|de\s+longa\s+data)\)?\s*$/i, '')
-                .trim();
-
-              if (!cleaned || cleaned.length < 2 || cleaned.length > 95) continue;
-              if (!(window.isChronicOrImportantCondition && window.isChronicOrImportantCondition(cleaned))) continue;
-
-              const candidateHash = `# ${cleaned.replace(/^#\s*/, '')}`;
-              const alreadyExists = seenConditionHashes.some(ex =>
-                (window.areMedicalConditionsEquivalent && window.areMedicalConditionsEquivalent(ex, candidateHash))
-                || normalizeHeaderCond(ex) === normalizeHeaderCond(candidateHash)
-              );
-              if (!alreadyExists) {
-                seenConditionHashes.push(candidateHash);
-                chronicToInsert.push(candidateHash);
-              }
-            }
-          }
-          if (chronicToInsert.length > 0) {
-            const insertText = chronicToInsert.join('\n');
-            if (/^Medica[çc][õo]es em uso:/im.test(cleanHeader)) {
-              cleanHeader = cleanHeader.replace(/^(Medica[çc][õo]es em uso:)/im, `${insertText}\n$1`);
-            } else if (/^#\s*TS:/im.test(cleanHeader)) {
-              cleanHeader = cleanHeader.replace(/^(#\s*TS:)/im, `${insertText}\n$1`);
-            } else if (/^#\s*MUC:/im.test(cleanHeader)) {
-              cleanHeader = cleanHeader.replace(/^(#\s*MUC:)/im, `${insertText}\n$1`);
-            } else if (/^#\s*Tabagis/im.test(cleanHeader)) {
-              cleanHeader = cleanHeader.replace(/^(#\s*Tabagis)/im, `${insertText}\n$1`);
-            } else if (/^#\s*Alergia/im.test(cleanHeader)) {
-              cleanHeader = cleanHeader.replace(/^(#\s*Alergia)/im, `${insertText}\n$1`);
-            } else {
-              cleanHeader = `${cleanHeader.trimEnd()}\n${insertText}\n`;
-            }
-          }
-        }
-
         // Garante "# Nega comorbidades" e "# MUC: Nega" quando explicitamente ditos na consulta e nenhuma doença crônica foi listada
         const combinedNormEvidence = `${rawTranscript || ''}\n${quickNotes || ''}`
           .toLowerCase()
@@ -5903,34 +5853,106 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       text = `${cleanHeader}${restBody}`;
     }
 
-    // Na PUERICULTURA: garante deterministicamente a idade da criança no cabeçalho "## CONSULTA DE PUERICULTURA - ... ##"
-    // e garante que Peso, Altura, PC, IMC e Z-Score preenchidos na calculadora SEMPRE apareçam no OBJETIVO!
-    if ((templateId === 'puericultura' || /CONSULTA DE PUERICULTURA/i.test(text)) && zScoreSummary) {
-      const ageLabelMatch = zScoreSummary.match(/^Idade da crian[çc]a:\s*([^\n(]+)/im);
-      const icMatch = zScoreSummary.match(/Idade Corrigida OMS[^:]*:\s*([^\n]+)/im);
-      const headerAgeText = ageLabelMatch ? ageLabelMatch[1].trim() : (patientAge ? String(patientAge).trim() : '');
-      if (headerAgeText && /^\s*##\s*CONSULTA DE PUERICULTURA(?:\s*-\s*X\s*MESES)?\s*##/im.test(text)) {
-        const icSuffix = icMatch ? ` (IC: ${icMatch[1].trim()})` : '';
+    // Na PUERICULTURA: padroniza título por extenso em meses e dias (NUNCA "(IC: 6,8 MESES)"),
+    // remove repetições "[Z-Score OMS pela Idade Corrigida...]" e evita duplicação de altura/comprimento no OBJETIVO!
+    if (templateId === 'puericultura' || /CONSULTA DE PUERICULTURA/i.test(text)) {
+      if (zScoreSummary) {
+        const ageLabelMatch = zScoreSummary.match(/^Idade da crian[çc]a:\s*([^\n(]+)/im);
+        const icMatch = zScoreSummary.match(/Idade Corrigida(?:\s+OMS)?(?:\s*\([^)]*\))?\s*:\s*([^|\n—]+)/im);
+        const headerAgeText = ageLabelMatch ? ageLabelMatch[1].trim() : (patientAge ? String(patientAge).trim() : '');
+        const icCleanText = icMatch ? icMatch[1].trim() : '';
+        if (headerAgeText && /^\s*##\s*CONSULTA DE PUERICULTURA\b[^\n]*##/im.test(text)) {
+          const icSuffix = icCleanText ? ` - IDADE CORRIGIDA: ${icCleanText}` : '';
+          text = text.replace(
+            /^\s*##\s*CONSULTA DE PUERICULTURA\b[^\n]*##/im,
+            `## CONSULTA DE PUERICULTURA - ${headerAgeText.toUpperCase()}${icSuffix.toUpperCase()} ##`
+          );
+        }
+      } else {
+        // Fallback determinístico caso zScoreSummary não tenha sido preenchido: converte "(IC: 6,8 MESES)" ou "IC: 6,8 meses" para meses e dias
         text = text.replace(
-          /^\s*##\s*CONSULTA DE PUERICULTURA(?:\s*-\s*X\s*MESES)?\s*##/im,
-          `## CONSULTA DE PUERICULTURA - ${headerAgeText.toUpperCase()}${icSuffix.toUpperCase()} ##`
+          /^(\s*##\s*CONSULTA DE PUERICULTURA[^\n#]*?)\s*(?:\(|-\s*)(?:IC|IDADE\s+CORRIGIDA)\s*:\s*(\d+(?:[.,]\d+)?)\s*MES(?:ES)?\s*\)?\s*(##\s*)$/im,
+          (m, prefix, decMonthsStr, suffix) => {
+            const decM = parseFloat(decMonthsStr.replace(',', '.'));
+            const icFmt = (window.ZScoreCalculator && window.ZScoreCalculator.formatAgeDaysPT && !isNaN(decM))
+              ? window.ZScoreCalculator.formatAgeDaysPT(Math.round(decM * 30))
+              : `${decMonthsStr} MESES`;
+            return `${prefix.replace(/\s+-\s*$/, '').trimEnd()} - IDADE CORRIGIDA: ${icFmt.toUpperCase()} ${suffix}`;
+          }
         );
       }
-      const anthroLines = zScoreSummary
-        .split('\n')
-        .map(l => l.trim())
-        .filter(l => /^(?:Idade Cronol[óo]gica|Peso|Altura\/Comprimento|PC|IMC)\s*:/i.test(l));
-      if (anthroLines.length > 0 && /\nOBJETIVO\b/i.test(text)) {
+
+      if (/\nOBJETIVO\b/i.test(text)) {
         const objMatch = text.match(/(\nOBJETIVO\s*\n[^\n]*\n)([\s\S]*?)(\n\s*(?:EXAMES|AVALIAÇÃO|CONDUTA)\b|$)/i);
         if (objMatch) {
-          const existingObjBody = objMatch[2] || '';
-          const missingAnthro = anthroLines.filter(al => {
-            const prefix = al.split(':')[0].trim().replace(/\/.*/, '');
-            return !(new RegExp(`\\b${prefix}\\s*:`, 'i').test(existingObjBody));
-          });
-          if (missingAnthro.length > 0) {
-            text = text.replace(objMatch[0], `${objMatch[1]}${missingAnthro.join('\n')}\n${existingObjBody}${objMatch[3]}`);
+          const classifyObjFamily = (lineStr) => {
+            const tr = String(lineStr || '').trim();
+            if (/^(?:Idade\s+Cronol[óo]gica|Idade\s+Corrigida)\b/i.test(tr)) return 'age';
+            if (/^Peso\s*:/i.test(tr)) return 'weight';
+            if (/^(?:Altura|Estatura|Comprimento)(?:\/(?:Altura|Estatura|Comprimento))?\s*:/i.test(tr)) return 'height';
+            if (/^(?:PC|Per[íi]metro\s+cef[áa]lico)\s*:/i.test(tr)) return 'hc';
+            if (/^IMC\s*:/i.test(tr)) return 'bmi';
+            return null;
+          };
+
+          // Limpa repetição "[ Z-Score OMS pela Idade Corrigida ... ]" e parênteses sobre rascunho em linhas do OBJETIVO
+          let cleanedObjLines = (objMatch[2] || '').split('\n').map(l => l
+            .replace(/\s*\[\s*Z-?Score\s+OMS\s+pela\s+Idade\s+Corrigida[^\]]*\]/gi, '')
+            .replace(/\s*\((?:registrado\s+anteriormente|no\s+rascunho|na\s+consulta\s+anterior)[^)]*\)/gi, '')
+            .replace(/\s{2,}/g, ' ')
+            .trimEnd()
+          ).filter(l => l.trim() !== '');
+
+          const deterministicFamilies = new Map();
+          if (zScoreSummary) {
+            const anthroLines = zScoreSummary
+              .split('\n')
+              .map(l => l.trim())
+              .filter(l => /^(?:Idade\s+cronol[óo]gica|Peso|Comprimento|Estatura|Altura\/Comprimento|PC|IMC)\b/i.test(l));
+            for (const al of anthroLines) {
+              const fam = classifyObjFamily(al);
+              if (fam) deterministicFamilies.set(fam, al);
+            }
           }
+
+          // Substitui linhas da mesma família pelos valores determinísticos (e evita duplicação Altura vs Estatura/Comprimento!)
+          const todayPueriEvidence = `${rawTranscript || ''}\n${quickNotes || ''}`.replace(/,/g, '.');
+          const hasFamilyDigitsInEvidence = (lnStr) => {
+            const head = String(lnStr || '').replace(/—[\s\S]*$/, '').replace(/,/g, '.');
+            const nums = head.match(/\b\d+(?:\.\d+)?\b/g) || [];
+            return nums.length > 0 && nums.some(n => todayPueriEvidence.includes(n));
+          };
+          const seenFamIdx = new Map();
+          const mergedObjLines = [];
+          for (const line of cleanedObjLines) {
+            const fam = classifyObjFamily(line);
+            if (fam) {
+              if (seenFamIdx.has(fam)) {
+                if (!deterministicFamilies.has(fam)) {
+                  const prevIdx = seenFamIdx.get(fam);
+                  if (!hasFamilyDigitsInEvidence(mergedObjLines[prevIdx]) && hasFamilyDigitsInEvidence(line)) {
+                    mergedObjLines[prevIdx] = line;
+                  }
+                }
+                continue;
+              }
+              seenFamIdx.set(fam, mergedObjLines.length);
+              if (deterministicFamilies.has(fam)) {
+                mergedObjLines.push(deterministicFamilies.get(fam));
+              } else {
+                mergedObjLines.push(line);
+              }
+            } else {
+              mergedObjLines.push(line);
+            }
+          }
+          // Prepend qualquer linha determinística que não existia ainda no OBJETIVO
+          const missingDeterministic = [];
+          for (const [fam, val] of deterministicFamilies.entries()) {
+            if (!seenFamIdx.has(fam)) missingDeterministic.push(val);
+          }
+          const finalObjBody = [...missingDeterministic, ...mergedObjLines].join('\n');
+          text = text.replace(objMatch[0], `${objMatch[1]}${finalObjBody}${objMatch[3]}`);
         }
       }
     }
@@ -6358,9 +6380,13 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         35: ['trinta e cinco'], 36: ['trinta e seis'], 37: ['trinta e sete'], 38: ['trinta e oito'], 39: ['trinta e nove']
       };
       const hasVitalNumberInEvidence = (vitalChunk) => {
-        const cleanChunk = String(vitalChunk || '').replace(/,/g, '.');
+        const primaryChunk = String(vitalChunk || '')
+          .replace(/—[\s\S]*$/, '')
+          .replace(/\([^)]*\)/g, ' ')
+          .replace(/\[[^\]]*\]/g, ' ')
+          .replace(/,/g, '.');
         // PA: ex. 120/80 ou 120x80 -> aceita 120, 80, ou fala reduzida 12 & 8 (ou palavras "doze" / "oito")
-        const paMatch = cleanChunk.match(/\b(\d{2,3})\s*[\/x×]\s*(\d{2,3})\b/i);
+        const paMatch = primaryChunk.match(/\b(\d{2,3})\s*[\/x×]\s*(\d{2,3})\b/i);
         if (paMatch) {
           const sys = parseInt(paMatch[1], 10);
           const dia = parseInt(paMatch[2], 10);
@@ -6374,7 +6400,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           };
           return matchNumOrWord(sys, sysShort) && matchNumOrWord(dia, diaShort);
         }
-        const nums = cleanChunk.match(/\b\d+(?:\.\d+)?\b/g) || [];
+        const nums = primaryChunk.match(/\b\d+(?:\.\d+)?\b/g) || [];
         if (nums.length === 0) return true;
         return nums.some(n => {
           if (normObjEvidence.includes(n)) return true;
@@ -6385,7 +6411,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         });
       };
 
-      const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso(?:\s+referid[oa])?|Altura|IMC|PC|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
+      const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso(?:\s+referid[oa])?|Altura(?:\/Comprimento)?|Estatura(?:\/Comprimento)?|Comprimento|IMC|PC|Per[íi]metro\s+cef[áa]lico|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
       const isUnexaminedPlaceholder = (str) => {
         const s = String(str || '').trim();
         if (!s) return false;
@@ -6455,8 +6481,15 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
               keptChunks.push(cTrim);
               continue;
             }
+            // PC (Perímetro cefálico) exige menção explícita de PC/cabeça/perímetro cefálico + número no áudio/notas/Z-score
+            const isPcLine = /^(?:PC|Per[íi]metro\s+cef[áa]lico)\s*:/i.test(cTrim);
+            const hasPcKeywordInEvidence = /\b(?:pc|perimetro\s+cefalico|perimetro\s+craniano|circunferencia\s+cefalica|cabeca|cabecinha)\b/i.test(normObjEvidence);
+            if (isPcLine && !hasPcKeywordInEvidence) {
+              console.warn('[Anti-Alucinação Objetivo] Removido PC sem menção no áudio/notas:', cTrim);
+              continue;
+            }
             // IMC pode ser calculado pela IA quando Peso e Altura foram citados — permite se Peso+Altura existirem ou o número existir
-            const isImcComputed = /^IMC\s*:/i.test(cTrim) && /\bpeso\b|\bkg\b|\bquilo/i.test(normObjEvidence) && /\baltura\b|\bestatura\b|\b1[.,]\d{2}\b|\b\d{3}\s*cm\b/i.test(normObjEvidence);
+            const isImcComputed = /^IMC\s*:/i.test(cTrim) && /\bpeso\b|\bkg\b|\bquilo/i.test(normObjEvidence) && /\baltura\b|\bestatura\b|\bcomprimento\b|\b1[.,]\d{2}\b|\b\d{3}\s*cm\b|\b\d{2}[.,]\d\s*cm\b/i.test(normObjEvidence);
             if (isImcComputed || hasVitalNumberInEvidence(cTrim)) {
               keptChunks.push(cTrim);
             } else {
@@ -9084,6 +9117,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const sex = document.getElementById('zSex')?.value || 'M';
       const years = document.getElementById('zYears')?.value;
       const months = document.getElementById('zMonths')?.value;
+      const days = document.getElementById('zDays')?.value;
       const birthGA = document.getElementById('zBirthGA')?.value;
       const weight = document.getElementById('zWeight')?.value;
       const height = document.getElementById('zHeight')?.value;
@@ -9093,7 +9127,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       const formulaDetails = document.getElementById('pueriFormulaDetails')?.value.trim() || '';
 
       const ageInfo = window.ZScoreCalculator?.computeAgeInfo
-        ? window.ZScoreCalculator.computeAgeInfo({ years, months, birthGAWeeks: birthGA })
+        ? window.ZScoreCalculator.computeAgeInfo({ years, months, days, birthGAWeeks: birthGA })
         : null;
 
       const lines = [];
@@ -9114,6 +9148,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           sex,
           years,
           months,
+          days,
           birthGAWeeks: birthGA,
           weightKg: weight,
           heightCm: height,
@@ -9373,7 +9408,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
   }
 
   function clearZScoreInputs() {
-    ['zYears', 'zMonths', 'zBirthGA', 'zWeight', 'zHeight', 'zHC', 'pueriFeedingType', 'pueriFormulaDetails', 'pnDUM', 'pnUsgDate', 'pnUsgWeeks', 'pnUsgDays', 'pnIG', 'pnPA', 'pnWeight', 'pnAU', 'pnBCF'].forEach(id => {
+    ['zYears', 'zMonths', 'zDays', 'zBirthGA', 'zWeight', 'zHeight', 'zHC', 'pueriFeedingType', 'pueriFormulaDetails', 'pnDUM', 'pnUsgDate', 'pnUsgWeeks', 'pnUsgDays', 'pnIG', 'pnPA', 'pnWeight', 'pnAU', 'pnBCF'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
@@ -10679,7 +10714,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       if (prevInput) prevInput.value = '';
     });
 
-    ['zSex', 'zYears', 'zMonths', 'zBirthGA', 'zWeight', 'zHeight', 'zHC', 'chkIncludeZScoreInEvolution', 'pueriFeedingType', 'pueriFormulaDetails'].forEach(id => {
+    ['zSex', 'zYears', 'zMonths', 'zDays', 'zBirthGA', 'zWeight', 'zHeight', 'zHC', 'chkIncludeZScoreInEvolution', 'pueriFeedingType', 'pueriFormulaDetails'].forEach(id => {
       document.getElementById(id)?.addEventListener('input', updateZScoreLivePreview);
       document.getElementById(id)?.addEventListener('change', updateZScoreLivePreview);
     });

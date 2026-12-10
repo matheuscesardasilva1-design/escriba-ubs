@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=20261202_100" />
+  <link rel="stylesheet" href="styles.css?v=20261202_101" />
   <script>
     (function() {
       try {
@@ -62,7 +62,7 @@
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </div>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-100</span>
+      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-101</span>
     </div>
 
     <nav class="nav-tabs">
@@ -274,7 +274,11 @@
           </div>
           <div>
             <label for="zMonths">Idade (meses)</label>
-            <input type="number" id="zMonths" class="input-text" style="padding: 6px;" placeholder="Ex: 6" min="0" step="0.5" autocomplete="off" />
+            <input type="number" id="zMonths" class="input-text" style="padding: 6px;" placeholder="Ex: 6" min="0" step="1" autocomplete="off" />
+          </div>
+          <div>
+            <label for="zDays">Idade (dias)</label>
+            <input type="number" id="zDays" class="input-text" style="padding: 6px;" placeholder="Ex: 2" min="0" max="30" step="1" autocomplete="off" />
           </div>
           <div>
             <label for="zBirthGA" title="Se menor que 37 semanas e até 24 meses, calcula idade corrigida OMS">IG parto (sem+d)</label>
@@ -1317,9 +1321,9 @@
   <div class="toast" id="toastNotification"></div>
 
   <!-- SCRIPTS -->
-  <script src="templates.js?v=20261202_100"></script>
-  <script src="zscore.js?v=20261202_100"></script>
-  <script src="db.js?v=20261202_100"></script>
-  <script src="app.js?v=20261202_100"></script>
+  <script src="templates.js?v=20261202_101"></script>
+  <script src="zscore.js?v=20261202_101"></script>
+  <script src="db.js?v=20261202_101"></script>
+  <script src="app.js?v=20261202_101"></script>
 </body>
 </html>

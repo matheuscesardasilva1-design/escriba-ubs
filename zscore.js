@@ -124,67 +124,76 @@ window.ZScoreCalculator = (function() {
     return parseFloat(s);
   }
 
-  function formatAgePT(totalMonths) {
-    const m = Math.max(0, Number(totalMonths) || 0);
-    const rounded = Math.round(m * 10) / 10;
-    const yrs = Math.floor(rounded / 12);
-    const remM = Math.round((rounded - yrs * 12) * 10) / 10;
-    const remStr = Number.isInteger(remM) ? String(remM) : remM.toFixed(1).replace('.', ',');
-    if (yrs > 0 && remM > 0) {
-      return `${yrs} ${yrs === 1 ? 'ano' : 'anos'} e ${remStr} ${remM === 1 ? 'mês' : 'meses'}`;
-    }
-    if (yrs > 0) {
-      return `${yrs} ${yrs === 1 ? 'ano' : 'anos'}`;
-    }
-    return `${remStr} ${rounded === 1 ? 'mês' : 'meses'}`;
+  function formatAgeDaysPT(totalDays) {
+    const safeDays = Math.max(0, Math.round(Number(totalDays) || 0));
+    const yrs = Math.floor(safeDays / 365);
+    const remAfterYrs = safeDays - (yrs * 365);
+    const mos = Math.floor(remAfterYrs / 30);
+    const days = remAfterYrs % 30;
+    const parts = [];
+    if (yrs > 0) parts.push(`${yrs} ${yrs === 1 ? 'ano' : 'anos'}`);
+    if (mos > 0) parts.push(`${mos} ${mos === 1 ? 'mês' : 'meses'}`);
+    if (days > 0 || parts.length === 0) parts.push(`${days} ${days === 1 ? 'dia' : 'dias'}`);
+    return parts.join(' e ');
   }
 
-  function computeAgeInfo({ years = null, months = null, birthGAWeeks = null }) {
+  function formatAgePT(totalMonths) {
+    const m = Math.max(0, Number(totalMonths) || 0);
+    return formatAgeDaysPT(Math.round(m * 30));
+  }
+
+  function computeAgeInfo({ years = null, months = null, days = null, birthGAWeeks = null }) {
     const hasY = years !== null && years !== undefined && String(years).trim() !== '';
     const hasM = months !== null && months !== undefined && String(months).trim() !== '';
-    if (!hasY && !hasM) return null;
+    const hasD = days !== null && days !== undefined && String(days).trim() !== '';
+    if (!hasY && !hasM && !hasD) return null;
     const yNum = hasY ? parseFloat(String(years).replace(',', '.').trim()) : 0;
     const mNum = hasM ? parseFloat(String(months).replace(',', '.').trim()) : 0;
-    if (isNaN(yNum) || isNaN(mNum) || yNum < 0 || mNum < 0) return null;
-    const chronologicalMonths = (yNum * 12) + mNum;
+    const dNum = hasD ? parseFloat(String(days).replace(',', '.').trim()) : 0;
+    if (isNaN(yNum) || isNaN(mNum) || isNaN(dNum) || yNum < 0 || mNum < 0 || dNum < 0) return null;
+    const chronologicalDays = Math.round((yNum * 365) + (mNum * 30) + dNum);
+    const chronologicalMonths = (yNum * 12) + mNum + (dNum / 30.4375);
     const ga = parseBirthGAWeeks(birthGAWeeks);
     const gaRaw = birthGAWeeks !== null && birthGAWeeks !== undefined ? String(birthGAWeeks).trim() : '';
     const isPremature = !isNaN(ga) && ga > 20 && ga < 37;
     let correctedMonths = chronologicalMonths;
+    let correctedDays = chronologicalDays;
     let needsCorrection = false;
     let isPretermIntergrowth = false;
     if (isPremature && chronologicalMonths <= 24) {
       needsCorrection = true;
       const weeksPremature = 40 - ga;
-      const monthsDiscount = (weeksPremature * 7) / 30.4375;
+      const prematureDays = Math.round(weeksPremature * 7);
+      const monthsDiscount = prematureDays / 30.4375;
+      correctedDays = chronologicalDays - prematureDays;
       correctedMonths = chronologicalMonths - monthsDiscount;
-      if (correctedMonths < 0) {
+      if (correctedDays < 0 || correctedMonths < 0) {
         isPretermIntergrowth = true;
       }
     }
     return {
+      chronologicalDays,
       chronologicalMonths,
-      chronologicalLabel: formatAgePT(chronologicalMonths),
+      chronologicalLabel: formatAgeDaysPT(chronologicalDays),
       gaWeeks: ga,
       gaRaw: gaRaw || (!isNaN(ga) ? String(ga) : ''),
       isPremature,
       needsCorrection,
       isPretermIntergrowth,
+      correctedDays: Math.max(0, correctedDays),
       correctedMonths: Math.max(0, correctedMonths),
       rawCorrectedMonths: correctedMonths,
-      correctedLabel: isPretermIntergrowth ? 'Abaixo de 40 sem (Intergrowth-21st)' : formatAgePT(correctedMonths)
+      correctedLabel: isPretermIntergrowth ? 'Abaixo de 40 sem (Intergrowth-21st)' : formatAgeDaysPT(correctedDays)
     };
   }
 
-  function calculate({ sex = 'M', years = null, months = null, birthGAWeeks = null, weightKg = null, heightCm = null, hcCm = null }) {
-    const ageInfo = computeAgeInfo({ years, months, birthGAWeeks });
+  function calculate({ sex = 'M', years = null, months = null, days = null, birthGAWeeks = null, weightKg = null, heightCm = null, hcCm = null }) {
+    const ageInfo = computeAgeInfo({ years, months, days, birthGAWeeks });
     if (!ageInfo) return null;
 
     const toNum = (v) => (v === null || v === undefined || String(v).trim() === '') ? NaN : parseFloat(String(v).replace(',', '.').trim());
     const mChronological = ageInfo.chronologicalMonths;
-    const ga = ageInfo.gaWeeks;
     let mEffective = mChronological;
-    let prematurityNote = '';
 
     // Se nasceu prematuro (IG < 37 semanas) e tem até 24 meses, corrige a idade para 40 semanas (padrão OMS)!
     if (ageInfo.needsCorrection) {
@@ -198,7 +207,6 @@ window.ZScoreCalculator = (function() {
         };
       }
       mEffective = ageInfo.correctedMonths;
-      prematurityNote = ` [ Z-Score OMS pela Idade Corrigida: ${ageInfo.correctedLabel} (Prematuro de ${ageInfo.gaRaw} sem) ]`;
     }
 
     const ref = WHO_DATA[sex === 'F' ? 'F' : 'M'];
@@ -224,7 +232,7 @@ window.ZScoreCalculator = (function() {
 
     const lines = [];
     if (ageInfo.needsCorrection) {
-      lines.push(`Idade Cronológica: ${ageInfo.chronologicalLabel} | Idade Corrigida OMS (Prematuro ${ageInfo.gaRaw} sem): ${ageInfo.correctedLabel}`);
+      lines.push(`Idade cronológica: ${ageInfo.chronologicalLabel} | Idade corrigida (IG ${ageInfo.gaRaw}): ${ageInfo.correctedLabel} (Z-Score OMS)`);
     }
 
     if (!isNaN(w) && w > 0) {
@@ -237,19 +245,20 @@ window.ZScoreCalculator = (function() {
         zFormatted: formatZ(z),
         classification: classifyWeightForAge(z)
       };
-      lines.push(`Peso: ${w.toFixed(3).replace(/\.?0+$/, '')} kg (${Math.round(w * 1000)} g) — Z-Score Peso/Idade: ${formatZ(z)} (${result.weight.classification})${prematurityNote}`);
+      lines.push(`Peso: ${w.toFixed(3).replace(/\.?0+$/, '')} kg — Z-Score Peso/Idade: ${formatZ(z)} (${result.weight.classification})`);
     }
 
     if (!isNaN(h) && h > 0) {
       const { med, sd } = interpolate(mEffective, ref.height);
       const z = (h - med) / sd;
+      const heightLabel = mEffective < 24 ? 'Comprimento' : 'Estatura';
       result.height = {
         valueCm: h,
         z,
         zFormatted: formatZ(z),
         classification: classifyHeightForAge(z)
       };
-      lines.push(`Altura/Comprimento: ${h} cm — Z-Score Estatura/Idade: ${formatZ(z)} (${result.height.classification})${prematurityNote}`);
+      lines.push(`${heightLabel}: ${h} cm — Z-Score Estatura/Idade: ${formatZ(z)} (${result.height.classification})`);
     }
 
     if (!isNaN(hc) && hc > 0) {
@@ -261,7 +270,7 @@ window.ZScoreCalculator = (function() {
         zFormatted: formatZ(z),
         classification: classifyHCForAge(z)
       };
-      lines.push(`PC: ${hc} cm — Z-Score PC/Idade: ${formatZ(z)} (${result.hc.classification})${prematurityNote}`);
+      lines.push(`PC: ${hc} cm — Z-Score PC/Idade: ${formatZ(z)} (${result.hc.classification})`);
     }
 
     if (!isNaN(w) && w > 0 && !isNaN(h) && h > 0) {
@@ -275,12 +284,12 @@ window.ZScoreCalculator = (function() {
         zFormatted: formatZ(z),
         classification: classifyBMIForAge(z, mEffective)
       };
-      lines.push(`IMC: ${bmiVal.toFixed(1)} kg/m² — Z-Score IMC/Idade: ${formatZ(z)} (${result.bmi.classification})${prematurityNote}`);
+      lines.push(`IMC: ${bmiVal.toFixed(1)} kg/m² — Z-Score IMC/Idade: ${formatZ(z)} (${result.bmi.classification})`);
     }
 
     result.summaryText = lines.join('\n');
     return result;
   }
 
-  return { calculate, computeAgeInfo, formatAgePT, parseBirthGAWeeks };
+  return { calculate, computeAgeInfo, formatAgePT, formatAgeDaysPT, parseBirthGAWeeks };
 })();
