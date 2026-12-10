@@ -2561,10 +2561,16 @@
           await window.ScribeDB.saveConsultation(nextItem);
 
           addDailyTokenUsage(result.tokensUsed || 0);
+          const qBadge = document.getElementById('queueTotalBadge');
+          if (qBadge) {
+            qBadge.classList.add('badge-just-done');
+            clearTimeout(qBadge._doneTimer);
+            qBadge._doneTimer = setTimeout(() => qBadge.classList.remove('badge-just-done'), 4500);
+          }
           if (nextItem.auditAlerts && nextItem.auditAlerts.length > 0) {
-            showToast(`⚠️ ${nextItem.patientLabel} concluído com aviso: ${nextItem.auditAlerts.join(' • ')}`);
+            showToast(`⚠️ ${nextItem.patientLabel} concluído com aviso: ${nextItem.auditAlerts.join(' • ')}`, 'warn');
           } else {
-            showToast(`✅ 100% — Evolução pronta: ${nextItem.patientLabel}`);
+            showToast(`✅ 100% — Evolução pronta: ${nextItem.patientLabel}`, 'success');
           }
 
           if (state.autoCloudSync || getSavedSyncPin()) {
@@ -2778,7 +2784,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_97', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_98', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -7213,7 +7219,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
         const isLastInPlan = (pIdx === attemptPlan.length - 1);
         const maxAttempts = isLastInPlan ? 2 : 1;
+        const hasToolsInBody = Array.isArray(requestBody?.tools) && requestBody.tools.length > 0;
         let disableThinkingForThisModel = false;
+        let disableToolsForThisModel = false;
         let fallbackMaxTokens = null;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -7225,7 +7233,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
             // Se for modelo da Live API (WebSocket)
             const isLiveModel = model.includes('live') || model.includes('native-audio-dialog');
-            if (isLiveModel) {
+            if (isLiveModel && !hasToolsInBody) {
               try {
                 const liveResult = await callGeminiLiveWebSocket(requestBody, currentKey, model, onStatusUpdate);
                 if (liveResult && liveResult.responseJson) {
@@ -7250,6 +7258,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
                 maxOutputTokens: Math.min(requestBody.generationConfig?.maxOutputTokens || 65536, maxSupported)
               }
             };
+            if (disableToolsForThisModel) {
+              delete bodyForModel.tools;
+            }
             if (!options.disableThinking && !disableThinkingForThisModel && !model.includes('lite') && !model.includes('live') && !model.includes('transcribe') && !model.includes('gemma') && (model.startsWith('gemini-2.5') || model.startsWith('gemini-3') || model.includes('hydrogen')) && !bodyForModel.generationConfig.thinkingConfig) {
               bodyForModel.generationConfig.thinkingConfig = { thinkingBudget: options.thinkingBudget || 512 };
             }
@@ -7326,6 +7337,13 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
             // Caso um modelo específico não aceite thinkingConfig, reenvia imediatamente sem thinkingConfig
             if (res.status === 400 && !disableThinkingForThisModel && /thinking/i.test(errMsg)) {
               disableThinkingForThisModel = true;
+              attempt--;
+              continue;
+            }
+
+            // Caso um modelo não aceite tools/google_search, reenvia imediatamente sem grounding Web
+            if (res.status === 400 && hasToolsInBody && !disableToolsForThisModel && /tool|search|grounding|supported/i.test(errMsg)) {
+              disableToolsForThisModel = true;
               attempt--;
               continue;
             }
@@ -8159,8 +8177,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         }
       });
 
-      row.querySelector('.btn-ref-copy').addEventListener('click', () => {
-        copyToClipboard(refItem.text, `🏛️ Encaminhamento #${idx + 1} (${refItem.specialty}) copiado!`);
+      row.querySelector('.btn-ref-copy').addEventListener('click', (ev) => {
+        copyToClipboard(refItem.text, `🏛️ Encaminhamento #${idx + 1} (${refItem.specialty}) copiado!`, ev.currentTarget);
       });
 
       row.querySelector('.btn-ref-del').addEventListener('click', async () => {
@@ -8631,8 +8649,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       }
 
       const pecBadge = item.evolvedInPEC
-        ? `<span class="q-status st-done">Evoluído no PEC</span>`
-        : `<span class="q-status">Falta evoluir</span>`;
+        ? `<span class="q-status st-done">✓ No PEC</span>`
+        : `<span class="q-status st-pending-pec">Falta evoluir</span>`;
 
       const auditBadge = (item.auditAlerts && item.auditAlerts.length > 0)
         ? `<span class="q-status st-err" title="${escapeHtml(item.auditAlerts.join(' • '))}">${item.auditAlerts.length} aviso(s)</span>`
@@ -8648,7 +8666,7 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
 
       const showProgressBar = (item.status === 'uploading' || item.status === 'queued');
       const card = document.createElement('div');
-      card.className = 'history-card';
+      card.className = 'history-card' + (item.evolvedInPEC ? ' is-evolved' : (item.status === 'done' ? ' is-pending-pec' : ''));
       card.innerHTML = `
         <div class="h-card-left">
           <div class="h-doc-icon">${getClinicalIconSvg(item.templateId)}</div>
@@ -8804,6 +8822,15 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     }
 
     if (modal) modal.style.display = 'flex';
+    if (consult.id !== state._lastOpenedModalConsultId) {
+      state._lastOpenedModalConsultId = consult.id;
+      document.querySelectorAll('.btn-copy-section').forEach(b => b.classList.remove('btn-was-copied'));
+      if (typeof copilotState !== 'undefined' && copilotState.modal) {
+        copilotState.modal.history = [];
+        renderCopilotMessages('modal');
+      }
+    }
+    refreshCopilotContextSummaries('modal', consult);
 
     const dt = new Date(consult.createdAt);
     const fullDateStr = dt.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' }) +
@@ -8881,7 +8908,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     const btnPec = document.getElementById('btnToggleEvolvedPEC');
     if (btnPec) {
       btnPec.classList.toggle('btn-is-evolved', Boolean(consult.evolvedInPEC));
-      btnPec.textContent = consult.evolvedInPEC ? 'Evoluído no PEC' : 'Marcar evoluído no PEC';
+      btnPec.innerHTML = consult.evolvedInPEC
+        ? '<svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>Evoluído no PEC</span>'
+        : 'Marcar evoluído no PEC';
       btnPec.style.background = '';
       btnPec.style.color = '';
     }
@@ -8955,8 +8984,8 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
           btn.className = 'btn btn-secondary';
           btn.style.cssText = 'padding: 4px 10px; font-size: 12px; background: #ffffff; border-color: #86efac; color: #14532d; font-weight: 700;';
           btn.textContent = `📋 ${codeStr}`;
-          btn.addEventListener('click', () => {
-            copyToClipboard(codeStr, `🏷️ Código copiado: ${codeStr}`);
+          btn.addEventListener('click', (ev) => {
+            copyToClipboard(codeStr, `🏷️ Código copiado: ${codeStr}`, ev.currentTarget);
           });
           cidList.appendChild(btn);
         });
@@ -10635,9 +10664,9 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     document.getElementById('quickNotesInput')?.addEventListener('paste', () => {
       setTimeout(updateQuickNotesExamBadge, 20);
     });
-    document.getElementById('btnCopyLiveExams')?.addEventListener('click', () => {
+    document.getElementById('btnCopyLiveExams')?.addEventListener('click', (ev) => {
       const txt = document.getElementById('liveExamTranscriptionEditor')?.value || '';
-      copyToClipboard(txt, '📋 Resultado dos exames copiado!');
+      copyToClipboard(txt, '📋 Resultado dos exames copiado!', ev.currentTarget);
     });
     document.getElementById('btnClearLiveExams')?.addEventListener('click', () => {
       const liveBox = document.getElementById('liveExamTranscriptionBox');
@@ -10662,13 +10691,13 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       document.getElementById(id)?.addEventListener('change', updatePrenatalLivePreview);
     });
 
-    document.getElementById('btnCopyPrenatalCalc')?.addEventListener('click', () => {
+    document.getElementById('btnCopyPrenatalCalc')?.addEventListener('click', (ev) => {
       const calc = calculatePrenatalGestationalAge();
       if (!calc) {
-        showToast('ℹ️ Preencha a DUM e/ou a Ecografia primeiro para copiar o cálculo.');
+        showToast('ℹ️ Preencha a DUM e/ou a Ecografia primeiro para copiar o cálculo.', 'warn');
         return;
       }
-      copyToClipboard(calc.previewText, '🤰 Cálculo de IG e DPP copiado!');
+      copyToClipboard(calc.previewText, '🤰 Cálculo de IG e DPP copiado!', ev.currentTarget);
     });
 
     // Busca e Filtros dos Últimos 30 Dias (Nome, Tipo de Atendimento, Data e Status PEC)
@@ -10746,14 +10775,17 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       if (c) {
         c.evolutionText = e.target.value;
         await window.ScribeDB.saveConsultation(c);
+        flashDiskSaveIndicator('✓ Salvo localmente');
+        refreshCopilotContextSummaries('modal', c);
       }
     });
 
     document.getElementById('btnConvertVdPendenciesToConduct')?.addEventListener('click', convertVdPendenciesToConduct);
 
-    document.getElementById('btnCopyFullEvolution')?.addEventListener('click', async () => {
+    document.getElementById('btnCopyFullEvolution')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
       const text = document.getElementById('mainEvolutionEditor')?.value || '';
-      copyToClipboard(text, '📋 Evolução completa copiada e marcada como Evoluída no PEC!');
+      copyToClipboard(text, '📋 Evolução completa copiada e marcada como Evoluída no PEC!', btn);
       if (state.activeConsultationId) {
         const c = await window.ScribeDB.getConsultation(state.activeConsultationId);
         if (c && !c.evolvedInPEC) {
@@ -10773,10 +10805,11 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
         const fullText = document.getElementById('mainEvolutionEditor')?.value || '';
         const extracted = extractSectionFromText(fullText, sec);
         if (!extracted) {
-          showToast(`ℹ️ Nenhum bloco de ${sec.toUpperCase()} presente nesta evolução.`);
+          showToast(`ℹ️ Nenhum bloco de ${sec.toUpperCase()} presente nesta evolução.`, 'warn');
           return;
         }
-        copyToClipboard(extracted, `📋 Bloco ${sec.toUpperCase()} copiado!`);
+        btn.classList.add('btn-was-copied');
+        copyToClipboard(extracted, `📋 Bloco ${sec.toUpperCase()} copiado!`, btn);
       });
     });
 
@@ -11064,27 +11097,27 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       if (customSpec) customSpec.value = '';
     });
     document.getElementById('btnGenerateLiveReferralNow')?.addEventListener('click', generateLiveReferralDuringConsultation);
-    document.getElementById('btnCopyLiveJustificationOnly')?.addEventListener('click', () => {
+    document.getElementById('btnCopyLiveJustificationOnly')?.addEventListener('click', (ev) => {
       const fullText = document.getElementById('liveReferralResultEditor')?.value || '';
       const justMatch = fullText.match(/JUSTIFICATIVA CLÍNICA PARA A? REGULAÇÃO:\s*\n+([\s\S]+?)(?=\n+(?:ENQUADRAMENTO|⚠️\s*PENDÊNCIAS)|$)/i);
       const textToCopy = (justMatch && justMatch[1].trim()) ? justMatch[1].trim() : fullText;
-      copyToClipboard(textToCopy, '📋 Justificativa clínica copiada para o GERCON/SISREG!');
+      copyToClipboard(textToCopy, '📋 Justificativa clínica copiada para o GERCON/SISREG!', ev.currentTarget);
     });
-    document.getElementById('btnCopyLiveReferralAll')?.addEventListener('click', () => {
+    document.getElementById('btnCopyLiveReferralAll')?.addEventListener('click', (ev) => {
       const text = document.getElementById('liveReferralResultEditor')?.value || '';
-      copyToClipboard(text, '🏛️ Encaminhamento completo copiado!');
+      copyToClipboard(text, '🏛️ Encaminhamento completo copiado!', ev.currentTarget);
     });
-    document.getElementById('btnCopyJustificationOnly')?.addEventListener('click', () => {
+    document.getElementById('btnCopyJustificationOnly')?.addEventListener('click', (ev) => {
       const fullText = document.getElementById('referralResultEditor')?.value || '';
       // Extrai apenas o bloco da justificativa clínica pronta para o GERCON/SISREG
       const justMatch = fullText.match(/JUSTIFICATIVA CLÍNICA PARA A? REGULAÇÃO:\s*\n+([\s\S]+?)(?=\n+(?:ENQUADRAMENTO|⚠️\s*PENDÊNCIAS)|$)/i);
       const textToCopy = (justMatch && justMatch[1].trim()) ? justMatch[1].trim() : fullText;
-      copyToClipboard(textToCopy, '📋 Justificativa clínica copiada para o GERCON/SISREG!');
+      copyToClipboard(textToCopy, '📋 Justificativa clínica copiada para o GERCON/SISREG!', ev.currentTarget);
     });
 
-    document.getElementById('btnCopyReferral')?.addEventListener('click', () => {
+    document.getElementById('btnCopyReferral')?.addEventListener('click', (ev) => {
       const text = document.getElementById('referralResultEditor')?.value || '';
-      copyToClipboard(text, '🏛️ Encaminhamento completo com Enquadramento e Pendências copiado!');
+      copyToClipboard(text, '🏛️ Encaminhamento completo com Enquadramento e Pendências copiado!', ev.currentTarget);
     });
     document.getElementById('btnToggleReferralDrawer')?.addEventListener('click', () => {
       toggleReferralDrawer();
@@ -11352,19 +11385,24 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     });
     document.getElementById('bugReportCategorySelect')?.addEventListener('change', refreshBugReportPreview);
     document.getElementById('bugReportDescriptionInput')?.addEventListener('input', refreshBugReportPreview);
-    document.getElementById('btnCopyBugReport')?.addEventListener('click', async () => {
+    document.getElementById('btnCopyBugReport')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
       const md = await buildBugReportMarkdown(bugReportContextConsultId);
-      copyToClipboard(md, '📋 Relatório técnico copiado! Cole no chat ou WhatsApp.');
+      copyToClipboard(md, '📋 Relatório técnico copiado! Cole no chat ou WhatsApp.', btn);
     });
-    document.getElementById('btnOpenGithubBugIssue')?.addEventListener('click', async () => {
+    document.getElementById('btnOpenGithubBugIssue')?.addEventListener('click', async (ev) => {
+      const btn = ev.currentTarget;
       const md = await buildBugReportMarkdown(bugReportContextConsultId);
-      copyToClipboard(md, '📋 Relatório copiado e abrindo GitHub...');
+      copyToClipboard(md, '📋 Relatório copiado e abrindo GitHub...', btn);
       const cat = document.getElementById('bugReportCategorySelect')?.value || 'Outro';
       const title = `[Bug] ${cat}`.slice(0, 120);
       const safeBody = md.length > 3400 ? `${md.slice(0, 3400)}\n\n... (relatório completo já copiado para a área de transferência — cole com Ctrl+V)` : md;
       const url = `https://github.com/matheuscesardasilva1-design/escriba-ubs/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(safeBody)}`;
       window.open(url, '_blank', 'noopener');
     });
+
+    // Assistente Clínico APS (Dúvidas e condutas — folha atual e modal)
+    bindClinicalCopilotEvents();
   }
 
   let bugReportContextConsultId = null;
@@ -11508,8 +11546,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       btnStop.style.display = 'inline-flex';
       if (btnCancel) btnCancel.style.display = 'inline-flex';
       btnPause.textContent = state.isPaused ? 'Retomar' : 'Pausar';
+      btnPause.classList.toggle('is-paused', Boolean(state.isPaused));
       statusDot.className = state.isPaused ? 'rec-dot paused' : 'rec-dot active';
-      if (sessionStrip) sessionStrip.classList.add('is-active');
+      if (sessionStrip) {
+        sessionStrip.classList.toggle('is-active', !state.isPaused);
+        sessionStrip.classList.toggle('is-paused', Boolean(state.isPaused));
+      }
       statusLabel.textContent = state.isPaused
         ? 'Atendimento em pausa'
         : 'Atendimento em andamento';
@@ -11518,8 +11560,12 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
       btnPause.style.display = 'none';
       btnStop.style.display = 'none';
       if (btnCancel) btnCancel.style.display = 'none';
+      btnPause.classList.remove('is-paused');
       statusDot.className = 'rec-dot';
-      if (sessionStrip) sessionStrip.classList.remove('is-active');
+      if (sessionStrip) {
+        sessionStrip.classList.remove('is-active');
+        sessionStrip.classList.remove('is-paused');
+      }
       statusLabel.textContent = 'Pronto para iniciar';
     }
   }
@@ -11540,30 +11586,496 @@ Toda e qualquer conduta, conselho, orientação médica dada durante a consulta,
     }
   }
 
-  function copyToClipboard(text, message) {
+  function flashButtonConfirmed(btn, label = 'Copiado!', durationMs = 2200) {
+    if (!btn || !(btn instanceof HTMLElement)) return;
+    if (!btn.dataset.origHtml) {
+      btn.dataset.origHtml = btn.innerHTML;
+    }
+    btn.classList.add('btn-just-copied');
+    btn.innerHTML = `<svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>${escapeHtml(label)}</span>`;
+    clearTimeout(btn._flashTimer);
+    btn._flashTimer = setTimeout(() => {
+      btn.classList.remove('btn-just-copied');
+      if (btn.dataset.origHtml) {
+        btn.innerHTML = btn.dataset.origHtml;
+        delete btn.dataset.origHtml;
+      }
+    }, durationMs);
+  }
+
+  function flashDiskSaveIndicator(label = '✓ Salvo localmente', durationMs = 1800) {
+    const diskBadge = document.getElementById('diskSaveIndicator');
+    if (!diskBadge) return;
+    if (!diskBadge.dataset.origText) {
+      diskBadge.dataset.origText = diskBadge.textContent;
+    }
+    diskBadge.textContent = label;
+    diskBadge.classList.add('is-saved');
+    clearTimeout(diskBadge._saveTimer);
+    diskBadge._saveTimer = setTimeout(() => {
+      diskBadge.classList.remove('is-saved');
+      diskBadge.textContent = diskBadge.dataset.origText || 'Salvo localmente';
+    }, durationMs);
+  }
+
+  function copyToClipboard(text, message, triggerBtn = null) {
     if (!text) return;
-    navigator.clipboard.writeText(text).then(() => {
-      showToast(message || 'Copiado!');
-    }).catch(() => {
+    const targetBtn = triggerBtn || (document.activeElement && document.activeElement.tagName === 'BUTTON' ? document.activeElement : null);
+    const onCopied = () => {
+      if (targetBtn) flashButtonConfirmed(targetBtn, 'Copiado!');
+      showToast(message || 'Copiado!', 'success');
+    };
+    navigator.clipboard.writeText(text).then(onCopied).catch(() => {
       const ta = document.createElement('textarea');
       ta.value = text;
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
       document.body.removeChild(ta);
-      showToast(message || 'Copiado!');
+      onCopied();
     });
   }
 
-  function showToast(msg) {
+  function showToast(msg, tone = 'auto') {
     const toast = document.getElementById('toastNotification');
     if (!toast) return;
-    toast.textContent = msg;
+    const text = String(msg || '');
+    let resolvedTone = tone;
+    if (!resolvedTone || resolvedTone === 'auto') {
+      if (/🔴|erro|falhou|inválid/i.test(text)) resolvedTone = 'error';
+      else if (/⚠️|🔄|ℹ️|aviso|cota|pausa|esgotad/i.test(text)) resolvedTone = 'warn';
+      else if (/✅|📋|✓|copiad|salvo|pronta|concluíd|evoluíd|gerado/i.test(text)) resolvedTone = 'success';
+      else resolvedTone = 'info';
+    }
+    toast.classList.remove('toast-success', 'toast-warn', 'toast-error', 'toast-info');
+    toast.classList.add(`toast-${resolvedTone}`);
+    toast.textContent = text;
     toast.classList.add('visible');
     clearTimeout(toast._timeout);
     toast._timeout = setTimeout(() => toast.classList.remove('visible'), 4000);
   }
   window.showToast = showToast;
+
+  // =========================================================================
+  // ASSISTENTE CLÍNICO APS (DÚVIDAS, FONTES OFICIAIS & AÇÕES RÁPIDAS)
+  // =========================================================================
+  const copilotState = {
+    live: { history: [], busy: false },
+    modal: { history: [], busy: false }
+  };
+
+  function getCopilotDomIds(scope) {
+    if (scope === 'modal') {
+      return {
+        toggleHeader: 'btnToggleModalCopilotDrawer',
+        toggleBtn: 'modalCopilotDrawerToggleBtn',
+        body: 'modalCopilotDrawerBody',
+        openLabel: 'Abrir assistente',
+        closeLabel: 'Minimizar assistente',
+        summary: 'modalCopilotContextSummary',
+        messages: 'modalCopilotMessages',
+        input: 'modalCopilotInput',
+        sendBtn: 'btnModalCopilotSend',
+        clearBtn: 'btnModalCopilotClear',
+        webChk: 'chkModalCopilotWebSearch'
+      };
+    }
+    return {
+      toggleHeader: 'btnToggleLiveCopilotDrawer',
+      toggleBtn: 'liveCopilotDrawerToggleBtn',
+      body: 'liveCopilotDrawerBody',
+      openLabel: 'Abrir apoio clínico',
+      closeLabel: 'Minimizar apoio clínico',
+      summary: 'liveCopilotContextSummary',
+      messages: 'liveCopilotMessages',
+      input: 'liveCopilotInput',
+      sendBtn: 'btnLiveCopilotSend',
+      clearBtn: 'btnLiveCopilotClear',
+      webChk: 'chkLiveCopilotWebSearch'
+    };
+  }
+
+  function sanitizeClinicalContextForAI(rawText) {
+    if (!rawText) return '';
+    return String(rawText)
+      .replace(/^Nome(?:\s+Social|\s+de\s+Registro)?\s*:.*$/gim, 'Identificação omitida')
+      .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[CPF omitido]')
+      .trim();
+  }
+
+  function buildAnonymousClinicalContext(scope, consultObj = null) {
+    if (scope === 'modal') {
+      const tplEl = document.getElementById('viewTemplateBadge');
+      const tplName = consultObj?.templateName || tplEl?.textContent?.trim() || 'Atendimento APS';
+      const age = consultObj?.patientAge ? `${consultObj.patientAge} anos` : '';
+      const sex = consultObj?.patientSex || '';
+      const demo = [age, sex ? `Sexo: ${sex}` : ''].filter(Boolean).join(' | ');
+      const evoText = sanitizeClinicalContextForAI(document.getElementById('mainEvolutionEditor')?.value || consultObj?.evolutionText || '');
+      const hasContent = evoText.length > 15;
+      const summaryLabel = hasContent
+        ? `Contexto anônimo ativo (${tplName}${demo ? ` • ${demo}` : ''} • evolução carregada, sem nome).`
+        : `Contexto anônimo (${tplName}) — aguardando evolução ou pergunte livremente.`;
+      const contextText = [
+        `Modalidade: ${tplName}`,
+        demo ? `Dados demográficos: ${demo}` : '',
+        evoText ? `Evolução / Quadro clínico atual (anonimizado):\n${evoText.slice(0, 6500)}` : ''
+      ].filter(Boolean).join('\n\n');
+      return { contextText, summaryLabel };
+    }
+
+    const activeTpl = state.templates[state.selectedTemplateId];
+    const tplName = activeTpl?.name || 'Consulta Geral (SOAP)';
+    const ageVal = (document.getElementById('patientAgeInput')?.value || '').trim();
+    const sexVal = (document.getElementById('patientSexSelect')?.value || '').trim();
+    const demo = [ageVal ? `${ageVal} anos` : '', sexVal ? `Sexo: ${sexVal}` : ''].filter(Boolean).join(' | ');
+    const prevEvo = sanitizeClinicalContextForAI(document.getElementById('previousConsultationInput')?.value || '');
+    const quickNotes = sanitizeClinicalContextForAI(document.getElementById('quickNotesInput')?.value || '');
+    const liveExams = sanitizeClinicalContextForAI(document.getElementById('liveExamTranscriptionEditor')?.value || '');
+    const hasData = Boolean(demo || prevEvo || quickNotes || liveExams);
+    const summaryLabel = hasData
+      ? `Contexto anônimo carregado (${tplName}${demo ? ` • ${demo}` : ''}, sem nome/prontuário).`
+      : `Contexto anônimo (${tplName}) — perguntas gerais ou preencha idade/evolução/notas acima.`;
+    const contextText = [
+      `Modalidade: ${tplName}`,
+      demo ? `Dados demográficos: ${demo}` : '',
+      prevEvo ? `Evolução anterior (anonimizada):\n${prevEvo.slice(0, 3500)}` : '',
+      quickNotes ? `Anotações rápidas / sinais / exames:\n${quickNotes.slice(0, 2500)}` : '',
+      liveExams ? `Exames formatados:\n${liveExams.slice(0, 2000)}` : ''
+    ].filter(Boolean).join('\n\n');
+    return { contextText, summaryLabel };
+  }
+
+  function refreshCopilotContextSummaries(scope = 'both', consultObj = null) {
+    const scopes = scope === 'both' ? ['live', 'modal'] : [scope];
+    scopes.forEach(sc => {
+      const ids = getCopilotDomIds(sc);
+      const summaryEl = document.getElementById(ids.summary);
+      if (summaryEl) {
+        const { summaryLabel } = buildAnonymousClinicalContext(sc, consultObj);
+        summaryEl.textContent = summaryLabel;
+      }
+    });
+  }
+
+  function formatCopilotMarkdownSafe(rawText) {
+    const escaped = escapeHtml(rawText || '');
+    const lines = escaped.split(/\r?\n/);
+    const htmlParts = [];
+    let inList = false;
+
+    const closeList = () => {
+      if (inList) {
+        htmlParts.push('</ul>');
+        inList = false;
+      }
+    };
+
+    const inlineFormat = (txt) => txt
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        closeList();
+        continue;
+      }
+      if (/^#{1,4}\s+/.test(trimmed)) {
+        closeList();
+        htmlParts.push(`<h4>${inlineFormat(trimmed.replace(/^#{1,4}\s+/, ''))}</h4>`);
+        continue;
+      }
+      if (/^[-*•]\s+/.test(trimmed)) {
+        if (!inList) {
+          htmlParts.push('<ul>');
+          inList = true;
+        }
+        htmlParts.push(`<li>${inlineFormat(trimmed.replace(/^[-*•]\s+/, ''))}</li>`);
+        continue;
+      }
+      closeList();
+      htmlParts.push(`<p>${inlineFormat(trimmed)}</p>`);
+    }
+    closeList();
+    return htmlParts.join('') || `<p>${escaped}</p>`;
+  }
+
+  function extractGroundingSources(responseJson) {
+    const chunks = responseJson?.candidates?.[0]?.groundingMetadata?.groundingChunks;
+    if (!Array.isArray(chunks)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const ch of chunks) {
+      const web = ch?.web;
+      const uri = web?.uri || '';
+      if (!/^https?:\/\//i.test(uri) || seen.has(uri)) continue;
+      seen.add(uri);
+      out.push({
+        title: (web?.title || uri.replace(/^https?:\/\//i, '').split('/')[0] || 'Fonte').slice(0, 48),
+        uri
+      });
+      if (out.length >= 6) break;
+    }
+    return out;
+  }
+
+  function renderCopilotMessages(scope) {
+    const ids = getCopilotDomIds(scope);
+    const container = document.getElementById(ids.messages);
+    if (!container) return;
+    const history = copilotState[scope]?.history || [];
+    container.innerHTML = '';
+
+    history.forEach((msg) => {
+      const box = document.createElement('div');
+      box.className = `copilot-msg ${msg.role === 'user' ? 'copilot-msg-user' : 'copilot-msg-ai'}`;
+
+      if (msg.role === 'user') {
+        box.textContent = msg.text;
+      } else {
+        const body = document.createElement('div');
+        body.className = 'copilot-msg-body';
+        body.innerHTML = formatCopilotMarkdownSafe(msg.text);
+        box.appendChild(body);
+
+        if (Array.isArray(msg.sources) && msg.sources.length > 0) {
+          const srcWrap = document.createElement('div');
+          srcWrap.className = 'copilot-sources';
+          msg.sources.forEach(s => {
+            const a = document.createElement('a');
+            a.className = 'copilot-source-link';
+            a.href = s.uri;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = `↗ ${s.title}`;
+            srcWrap.appendChild(a);
+          });
+          box.appendChild(srcWrap);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'copilot-msg-actions';
+        const meta = document.createElement('span');
+        meta.style.cssText = 'font-size: 11px; color: var(--text-muted);';
+        meta.textContent = msg.modelLabel ? `Modelo: ${msg.modelLabel}` : 'Assistente APS';
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn btn-secondary btn-sm';
+        copyBtn.textContent = 'Copiar resposta';
+        copyBtn.addEventListener('click', (ev) => {
+          copyToClipboard(msg.text, '📋 Resposta do Assistente copiada!', ev.currentTarget);
+        });
+        actions.appendChild(meta);
+        actions.appendChild(copyBtn);
+        box.appendChild(actions);
+      }
+      container.appendChild(box);
+    });
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function getCopilotPresetQuestion(mode, userDraft = '') {
+    const cleanDraft = String(userDraft || '').trim();
+    switch (mode) {
+      case 'interactions':
+        return 'Analise todas as medicações em uso contínuo (# MUC) ou prescritas no contexto do caso: destaque interações medicamentosas clinicamente relevantes, ajustes por idade/função renal (TFG/CKD-EPI) e cuidados práticos na APS.';
+      case 'patient_guide':
+        return 'Redija orientações claras e acolhedoras ao paciente (em português acessível para entregar/ler no consultório) explicando as medicações, cuidados não farmacológicos e sinais de alarme para retorno imediato.';
+      case 'red_flags':
+        return 'Liste objetivamente os sinais de alarme (red flags), diagnósticos diferenciais prioritários e exames/critérios de regulação essenciais na APS (SUS / TelessaúdeRS / PCDT) aplicáveis a este quadro.';
+      case 'dosing':
+        return cleanDraft || 'Calcule e revise a posologia pediátrica por kg ou ajuste renal da medicação mencionada no caso, detalhando apresentação disponível no SUS (RENAME), dose máxima diária e sinais de alerta.';
+      default:
+        return cleanDraft;
+    }
+  }
+
+  async function askClinicalCopilot(scope, customQuestion = '', presetMode = null) {
+    const ids = getCopilotDomIds(scope);
+    const bucket = copilotState[scope];
+    if (!bucket || bucket.busy) return;
+
+    const inputEl = document.getElementById(ids.input);
+    const sendBtn = document.getElementById(ids.sendBtn);
+    const webChk = document.getElementById(ids.webChk);
+
+    if (presetMode === 'dosing' && !(customQuestion || inputEl?.value || '').trim()) {
+      const { contextText } = buildAnonymousClinicalContext(scope);
+      if (contextText.length < 40 && inputEl) {
+        inputEl.value = 'Calcular dose por kg ou ajuste renal (ex: Amoxicilina 250mg/5mL para criança de X kg): ';
+        inputEl.focus();
+        return;
+      }
+    }
+
+    const question = (presetMode ? getCopilotPresetQuestion(presetMode, customQuestion || inputEl?.value) : (customQuestion || inputEl?.value || '')).trim();
+    if (!question) {
+      showToast('Digite uma dúvida clínica antes de consultar.', 'warn');
+      inputEl?.focus();
+      return;
+    }
+
+    const apiKey = getActiveApiKey();
+    if (!apiKey) {
+      showToast('⚠️ Configure sua Chave API do Gemini no topo para usar o Assistente Clínico.', 'warn');
+      openApiKeyModal();
+      return;
+    }
+
+    const bodyEl = document.getElementById(ids.body);
+    const toggleBtn = document.getElementById(ids.toggleBtn);
+    if (bodyEl && (bodyEl.style.display === 'none' || !bodyEl.style.display)) {
+      bodyEl.style.display = 'block';
+      if (toggleBtn) toggleBtn.textContent = ids.closeLabel;
+    }
+
+    const { contextText } = buildAnonymousClinicalContext(scope);
+    const priorHistory = bucket.history.slice(-6).map(m => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: m.text }]
+    }));
+
+    const displayQuestion = presetMode === 'interactions'
+      ? 'Checar interações e ajustes das medicações (MUC)'
+      : (presetMode === 'patient_guide'
+        ? 'Gerar orientações ao paciente em linguagem simples'
+        : (presetMode === 'red_flags'
+          ? 'Revisar red flags, exames e regulação APS'
+          : question));
+
+    bucket.history.push({ role: 'user', text: displayQuestion });
+    if (inputEl && !presetMode) inputEl.value = '';
+    renderCopilotMessages(scope);
+
+    bucket.busy = true;
+    const origSendText = sendBtn ? sendBtn.textContent : 'Consultar';
+    if (sendBtn) {
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Consultando...';
+    }
+
+    try {
+      const useWebSearch = Boolean(webChk ? webChk.checked : true);
+      const systemInstructionText = [
+        'Você é um médico de Família e Comunidade auxiliando outro médico da Atenção Primária à Saúde (APS / SUS Brasil) durante ou logo após o atendimento.',
+        'Responda em português (pt-BR), de forma objetiva, prática e estruturada em tópicos curtos.',
+        'Priorize diretrizes brasileiras oficiais (Ministério da Saúde, PCDT, Cadernos de Atenção Básica, TelessaúdeRS, RENAME/SUS, Bulário ANVISA) quando aplicável.',
+        'Use EXCLUSIVAMENTE os dados clínicos fornecidos no contexto anonimizado; nunca invente idade, peso, TFG, exames ou comorbidades ausentes. Se faltar um dado crítico (ex.: peso para dose pediátrica ou creatinina/idade para ajuste renal), diga explicitamente o que falta.',
+        'Ao citar posologia, lembre brevemente de conferir apresentação e contraindicações antes de prescrever.'
+      ].join('\n');
+
+      const userPrompt = contextText
+        ? `CONTEXTO CLÍNICO ANÔNIMO DO CASO:\n${contextText}\n\nSOLICITAÇÃO DO MÉDICO:\n${question}`
+        : `SOLICITAÇÃO DO MÉDICO (APS/SUS):\n${question}`;
+
+      const requestBody = {
+        systemInstruction: { parts: [{ text: systemInstructionText }] },
+        contents: [...priorHistory, { role: 'user', parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          maxOutputTokens: 2048
+        }
+      };
+      if (useWebSearch) {
+        requestBody.tools = [{ google_search: {} }];
+      }
+
+      const { responseJson, modelUsed } = await callGeminiWithFallbackAndRetry(
+        requestBody,
+        apiKey,
+        (statusMsg) => {
+          if (sendBtn && statusMsg) {
+            sendBtn.textContent = statusMsg.includes('429') ? 'Alternando chave...' : 'Consultando...';
+          }
+        },
+        {
+          fastTimeoutMs: 45000,
+          maxRounds: 1,
+          allowGemmaFallback: !useWebSearch
+        }
+      );
+
+      const parts = responseJson?.candidates?.[0]?.content?.parts || [];
+      const answerText = parts.map(p => p.text || '').join('').trim();
+      if (!answerText) {
+        throw new Error('Resposta vazia retornada pelo modelo.');
+      }
+      const sources = extractGroundingSources(responseJson);
+      bucket.history.push({
+        role: 'ai',
+        text: answerText,
+        sources,
+        modelLabel: formatModelName(modelUsed || '')
+      });
+      renderCopilotMessages(scope);
+    } catch (err) {
+      bucket.history.push({
+        role: 'ai',
+        text: `Não foi possível concluir a consulta agora: ${err.message || 'falha de rede/cota'}.`,
+        sources: [],
+        modelLabel: 'Erro'
+      });
+      renderCopilotMessages(scope);
+      showToast(`Erro no Assistente Clínico: ${err.message || 'tente novamente'}`, 'error');
+    } finally {
+      bucket.busy = false;
+      if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.textContent = origSendText;
+      }
+    }
+  }
+
+  function bindClinicalCopilotEvents() {
+    ['live', 'modal'].forEach(scope => {
+      const ids = getCopilotDomIds(scope);
+      document.getElementById(ids.toggleHeader)?.addEventListener('click', () => {
+        const body = document.getElementById(ids.body);
+        const btn = document.getElementById(ids.toggleBtn);
+        if (!body) return;
+        const isHidden = body.style.display === 'none' || !body.style.display;
+        body.style.display = isHidden ? 'block' : 'none';
+        if (btn) btn.textContent = isHidden ? ids.closeLabel : ids.openLabel;
+        if (isHidden) {
+          refreshCopilotContextSummaries(scope);
+        }
+      });
+
+      document.getElementById(ids.sendBtn)?.addEventListener('click', () => {
+        askClinicalCopilot(scope);
+      });
+
+      document.getElementById(ids.input)?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          askClinicalCopilot(scope);
+        }
+      });
+
+      document.getElementById(ids.clearBtn)?.addEventListener('click', () => {
+        copilotState[scope].history = [];
+        renderCopilotMessages(scope);
+        showToast('Conversa do Assistente limpa.', 'info');
+      });
+    });
+
+    document.querySelectorAll('.copilot-quick-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        const scope = chip.getAttribute('data-copilot-scope') || 'live';
+        const mode = chip.getAttribute('data-copilot-mode') || '';
+        askClinicalCopilot(scope, '', mode);
+      });
+    });
+
+    ['patientAgeInput', 'patientSexSelect', 'previousConsultationInput', 'quickNotesInput', 'liveExamTranscriptionEditor'].forEach(id => {
+      document.getElementById(id)?.addEventListener('input', () => {
+        refreshCopilotContextSummaries('live');
+      });
+      document.getElementById(id)?.addEventListener('change', () => {
+        refreshCopilotContextSummaries('live');
+      });
+    });
+  }
 
   function blobToBase64(blob) {
     return new Promise((resolve, reject) => {

@@ -646,6 +646,21 @@ body {
   font-weight: 500;
   color: var(--text-secondary);
   cursor: pointer;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.subtype-radio-label:hover {
+  background: var(--bg-subtle);
+}
+
+.subtype-radio-label:has(input:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .subtype-radio-label input {
@@ -719,6 +734,14 @@ body {
   padding: 4px 10px;
   border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.posterior-toggle:has(input:checked) {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  color: var(--warning);
+  font-weight: 600;
 }
 
 .posterior-toggle input {
@@ -729,6 +752,12 @@ body {
 .disk-indicator {
   font-size: 12px;
   color: var(--text-muted);
+  transition: color 160ms var(--ease);
+}
+
+.disk-indicator.is-saved {
+  color: var(--success);
+  font-weight: 600;
 }
 
 .patient-meta-row {
@@ -773,11 +802,19 @@ body {
   border-radius: var(--radius-md);
   padding: 12px 16px;
   margin: 12px 0;
-  transition: border-color 160ms var(--ease);
+  transition: background-color 160ms var(--ease), border-color 160ms var(--ease);
 }
 
 .recorder-box.is-active {
-  border-left-color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  border-left: 3px solid var(--accent);
+}
+
+.recorder-box.is-paused {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  border-left: 3px solid var(--warning);
 }
 
 .rec-header {
@@ -794,6 +831,16 @@ body {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-main);
+}
+
+.recorder-box.is-active .rec-status-wrap {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.recorder-box.is-paused .rec-status-wrap {
+  color: var(--warning);
+  font-weight: 600;
 }
 
 /* Ponto estático discreto — sem pulso vermelho para nunca denunciar captação ao paciente */
@@ -818,6 +865,16 @@ body {
   font-weight: 500;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.recorder-box.is-active .rec-timer {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.recorder-box.is-paused .rec-timer {
+  color: var(--warning);
+  font-weight: 600;
 }
 
 /* Medidor hairline sutil, sem cores vibrantes */
@@ -958,6 +1015,13 @@ body {
   background: var(--bg-hover);
 }
 
+.btn-pause.is-paused {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  color: var(--warning);
+  font-weight: 600;
+}
+
 .btn-finish {
   background: var(--accent);
   color: var(--accent-fg);
@@ -970,9 +1034,30 @@ body {
 }
 
 .btn-is-evolved {
-  background: var(--success-soft) !important;
-  border-color: var(--success-border) !important;
-  color: var(--success) !important;
+  background: var(--success) !important;
+  border-color: var(--success) !important;
+  color: #ffffff !important;
+  font-weight: 600;
+}
+
+.btn-just-copied {
+  background: var(--success) !important;
+  border-color: var(--success) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+.btn-copy-section.btn-was-copied {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success);
+  font-weight: 600;
+}
+
+.tab-badge.badge-just-done {
+  background: var(--success);
+  border-color: var(--success);
+  color: #ffffff;
 }
 
 /* --- PAINÉIS ESPECÍFICOS: PUERICULTURA, PRÉ-NATAL & VISITA DOMICILIAR --- */
@@ -1257,6 +1342,14 @@ body {
   border-color: var(--border-strong);
 }
 
+.history-card.is-evolved {
+  border-left: 3px solid var(--success);
+}
+
+.history-card.is-pending-pec {
+  border-left: 3px solid var(--warning);
+}
+
 .h-card-left {
   display: flex;
   align-items: flex-start;
@@ -1348,7 +1441,8 @@ body {
 .st-rec { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
 .st-queue { background: var(--warning-soft); border-color: var(--warning-border); color: var(--warning); }
 .st-up { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
-.st-done { background: var(--success-soft); border-color: var(--success-border); color: var(--success); }
+.st-done { background: var(--success-soft); border-color: var(--success-border); color: var(--success); font-weight: 600; }
+.st-pending-pec { background: var(--warning-soft); border-color: var(--warning-border); color: var(--warning); font-weight: 600; }
 .st-err { background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger); }
 
 .q-card-progress-wrap {
@@ -1610,6 +1704,173 @@ body {
   resize: vertical;
 }
 
+/* --- ASSISTENTE CLÍNICO APS (DÚVIDAS & FONTES) --- */
+.copilot-section {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 12px 16px;
+  margin-top: 12px;
+  margin-bottom: 16px;
+}
+
+.copilot-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  margin-bottom: 10px;
+}
+
+.copilot-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.copilot-chip {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease);
+}
+
+.copilot-chip:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.copilot-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin-bottom: 10px;
+}
+
+.copilot-messages:empty {
+  display: none;
+}
+
+.copilot-msg {
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid var(--border);
+}
+
+.copilot-msg-user {
+  align-self: flex-end;
+  max-width: 85%;
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--text-main);
+  font-weight: 500;
+}
+
+.copilot-msg-ai {
+  background: var(--bg-card);
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.copilot-msg-body p {
+  margin: 0 0 8px 0;
+}
+
+.copilot-msg-body p:last-child {
+  margin-bottom: 0;
+}
+
+.copilot-msg-body ul {
+  margin: 4px 0 8px 18px;
+  padding: 0;
+}
+
+.copilot-msg-body li {
+  margin-bottom: 4px;
+}
+
+.copilot-msg-body h4 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 8px 0 4px 0;
+  color: var(--text-main);
+}
+
+.copilot-msg-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.copilot-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.copilot-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-xs);
+  padding: 2px 8px;
+  text-decoration: none;
+}
+
+.copilot-source-link:hover {
+  text-decoration: underline;
+}
+
+.copilot-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.copilot-controls-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.copilot-disclaimer {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
 .error-banner {
   display: none;
   align-items: center;
@@ -1744,20 +2005,42 @@ body {
 /* --- TOAST --- */
 .toast {
   position: fixed;
-  bottom: 20px;
-  right: 20px;
-  background: var(--text-main);
-  color: var(--bg-card);
-  padding: 10px 16px;
+  bottom: 24px;
+  right: 24px;
+  max-width: 420px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-card);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--accent);
+  padding: 12px 16px;
   border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 500;
   box-shadow: var(--shadow-md);
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateY(10px);
   pointer-events: none;
   transition: opacity 180ms var(--ease), transform 180ms var(--ease);
   z-index: 2000;
+}
+
+.toast.toast-success {
+  border-left-color: var(--success);
+}
+
+.toast.toast-warn {
+  border-left-color: var(--warning);
+}
+
+.toast.toast-error {
+  border-left-color: var(--danger);
+}
+
+.toast.toast-info {
+  border-left-color: var(--accent);
 }
 
 .toast.visible {

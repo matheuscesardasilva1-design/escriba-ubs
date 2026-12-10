@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=20261202_97" />
+  <link rel="stylesheet" href="styles.css?v=20261202_98" />
   <script>
     (function() {
       try {
@@ -62,7 +62,7 @@
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </div>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-97</span>
+      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-98</span>
     </div>
 
     <nav class="nav-tabs">
@@ -566,6 +566,51 @@
         </div>
       </div>
 
+      <!-- ASSISTENTE CLÍNICO APS DURANTE O ATENDIMENTO -->
+      <div class="copilot-section" id="liveClinicalCopilotSection" style="margin-top: 0; margin-bottom: 16px;">
+        <div class="referral-header-toggle" id="btnToggleLiveCopilotDrawer" title="Abrir ou minimizar apoio clínico durante a consulta">
+          <div class="referral-header-title">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>Apoio clínico APS — Dúvidas e condutas</span>
+            <span class="tab-badge">Anônimo</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="liveCopilotDrawerToggleBtn">
+            Abrir apoio clínico
+          </button>
+        </div>
+
+        <div id="liveCopilotDrawerBody" class="referral-drawer-body">
+          <div class="referral-card-inner">
+            <div class="copilot-context-bar">
+              <span id="liveCopilotContextSummary">Contexto anônimo da folha atual (sem dados nominais).</span>
+              <button type="button" class="btn btn-subtle btn-sm" id="btnLiveCopilotClear">Limpar</button>
+            </div>
+
+            <div class="copilot-quick-chips">
+              <button type="button" class="copilot-chip copilot-quick-chip" data-copilot-scope="live" data-copilot-mode="interactions">Checar interações (MUC)</button>
+              <button type="button" class="copilot-chip copilot-quick-chip" data-copilot-scope="live" data-copilot-mode="patient_guide">Orientações ao paciente</button>
+              <button type="button" class="copilot-chip copilot-quick-chip" data-copilot-scope="live" data-copilot-mode="red_flags">Red flags e exames APS</button>
+              <button type="button" class="copilot-chip copilot-quick-chip" data-copilot-scope="live" data-copilot-mode="dosing">Dose pediátrica / ajuste renal</button>
+            </div>
+
+            <div id="liveCopilotMessages" class="copilot-messages"></div>
+
+            <div class="copilot-input-row">
+              <input type="text" id="liveCopilotInput" class="input-text" style="flex: 1; min-width: 220px;" placeholder="Pergunte sobre conduta, interação, critério GERCON ou posologia..." autocomplete="off" />
+              <button type="button" class="btn btn-primary" id="btnLiveCopilotSend">Consultar</button>
+            </div>
+
+            <div class="copilot-controls-footer">
+              <label class="subtype-radio-label" style="padding-left: 4px; padding-right: 6px;">
+                <input type="checkbox" id="chkLiveCopilotWebSearch" checked />
+                <span>Buscar fontes oficiais (Web)</span>
+              </label>
+              <span class="copilot-disclaimer">Suporte clínico — confira doses e protocolos locais (RENAME / TelessaúdeRS) antes da prescrição.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="sheet-utility-actions">
         <label id="btnImportExternalAudioLabel" class="btn btn-secondary" style="cursor: pointer; flex: 1;">
           <span id="btnImportExternalAudioText">Importar arquivo externo</span>
@@ -834,6 +879,51 @@
         <summary>Conferir registro literal completo</summary>
         <div id="rawTranscriptText" style="margin-top: 8px; white-space: pre-wrap;"></div>
       </details>
+
+      <!-- ASSISTENTE CLÍNICO APS (DÚVIDAS SOBRE O CASO ATUAL) -->
+      <div class="copilot-section" id="modalClinicalCopilotSection">
+        <div class="referral-header-toggle" id="btnToggleModalCopilotDrawer" title="Abrir ou minimizar assistente clínico para este atendimento">
+          <div class="referral-header-title">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span>Assistente clínico APS — Dúvidas sobre este caso</span>
+            <span class="tab-badge">Anônimo</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="modalCopilotDrawerToggleBtn">
+            Abrir assistente
+          </button>
+        </div>
+
+        <div id="modalCopilotDrawerBody" class="referral-drawer-body">
+          <div class="referral-card-inner">
+            <div class="copilot-context-bar">
+              <span id="modalCopilotContextSummary">Contexto clínico anônimo carregado (sem nome do paciente).</span>
+              <button type="button" class="btn btn-subtle btn-sm" id="btnModalCopilotClear">Limpar</button>
+            </div>
+
+            <div class="copilot-quick-chips">
+              <button type="button" class="copilot-chip copilot-quick-chip" data-copilot-scope="modal" data-copilot-mode="interactions">Checar interações (MUC)</button>
+              <button type="button" class="copilot-chip copilot-quick-chip" data-copilot-scope="modal" data-copilot-mode="patient_guide">Orientações ao paciente</button>
+              <button type="button" class="copilot-chip copilot-quick-chip" data-copilot-scope="modal" data-copilot-mode="red_flags">Red flags e exames APS</button>
+              <button type="button" class="copilot-chip copilot-quick-chip" data-copilot-scope="modal" data-copilot-mode="dosing">Dose pediátrica / ajuste renal</button>
+            </div>
+
+            <div id="modalCopilotMessages" class="copilot-messages"></div>
+
+            <div class="copilot-input-row">
+              <input type="text" id="modalCopilotInput" class="input-text" style="flex: 1; min-width: 220px;" placeholder="Tire uma dúvida clínica sobre esta evolução ou peça uma revisão rápida..." autocomplete="off" />
+              <button type="button" class="btn btn-primary" id="btnModalCopilotSend">Consultar</button>
+            </div>
+
+            <div class="copilot-controls-footer">
+              <label class="subtype-radio-label" style="padding-left: 4px; padding-right: 6px;">
+                <input type="checkbox" id="chkModalCopilotWebSearch" checked />
+                <span>Buscar fontes oficiais (Web)</span>
+              </label>
+              <span class="copilot-disclaimer">Suporte clínico — confira doses e protocolos locais (RENAME / TelessaúdeRS) antes da prescrição.</span>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- ENCAMINHAMENTOS -->
       <div class="referral-section">
@@ -1235,9 +1325,9 @@
   <div class="toast" id="toastNotification"></div>
 
   <!-- SCRIPTS -->
-  <script src="templates.js?v=20261202_97"></script>
-  <script src="zscore.js?v=20261202_97"></script>
-  <script src="db.js?v=20261202_97"></script>
-  <script src="app.js?v=20261202_97"></script>
+  <script src="templates.js?v=20261202_98"></script>
+  <script src="zscore.js?v=20261202_98"></script>
+  <script src="db.js?v=20261202_98"></script>
+  <script src="app.js?v=20261202_98"></script>
 </body>
 </html>
