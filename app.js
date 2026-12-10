@@ -5904,9 +5904,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (block.subs.length > 0 && /^#\s*(?:G\d|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL|VACINAS|SOROLOGIAS)/i.test(mainUpper)) {
               const keyPrefixMatch = block.main.match(/^#\s*(G\d\S*|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL|VACINAS|SOROLOGIAS)/i);
               if (keyPrefixMatch) {
+                const histBlockInHeader = (headerPart.match(/(#\s*(?:HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS)[^\n]*(?:\n(?![#\n])[^\n]*)*)/i) || ['', ''])[1];
+                const histHasIntercurrence = /intercorr[êe]ncia(?:s)?(?:\s+neonata(?:l|is))?\s*:\s*(?!nenhuma\b|nega\b|sem\b)\S|\b(?:hipoglicemia|icter[íi]cia|fototerapia|uti\s+neonatal|reanima[çc][ãa]o|parto\s+induzido|hipertens[ãa]o\s+gestacional|diabetes\s+gestacional|sofrimento\s+fetal)\b/i.test(histBlockInHeader);
                 const missingSubs = block.subs.filter(sub => {
                   const subNorm = normalizeCompare(sub);
-                  return subNorm && !normalizeCompare(headerPart).includes(subNorm);
+                  if (!subNorm || normalizeCompare(headerPart).includes(subNorm)) return false;
+                  if (/^-\s*Idade\s+por\s+capurro\s*:/i.test(sub) && /(?:capurro|idade\s+gestacional)[^.\n]*\d{2}\s*sem/i.test(histBlockInHeader)) return false;
+                  if (/^-\s*APGAR\s*:/i.test(sub) && /\bapgar\b[^.\n]*\d/i.test(histBlockInHeader)) return false;
+                  if (/^-\s*Intercorr[êe]ncias?\s*:\s*(?:Nenhuma|Sem\s+intercorr[êe]ncias|Nega)\.?\s*$/i.test(sub) && histHasIntercurrence) return false;
+                  return true;
                 });
                 const remainingMissingSubs = [];
                 for (const sub of missingSubs) {
@@ -6151,6 +6157,193 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       } else if (templateId === 'puericultura' || /CONSULTA DE PUERICULTURA/i.test(text)) {
         // Na Puericultura, NUNCA roda o normalizador de vacinas do Pré-Natal (que criava "- atualizado: Pendente"!)
         cleanHeader = cleanHeader.replace(/^\s*-\s*atualizad[oa]s?\s*:\s*pendente\s*\n?/gim, '');
+
+        // Normaliza determinísticamente # Histórico do parto, # Triagem neonatal: e # Vacinas:
+        // (remove texto corrido duplicado no título da #, evita "- Intercorrências: Nenhuma" contraditório e mantém sub-linhas >> limpas)
+        const normalizePuericulturaHeaderBlocks = (hdr) => {
+          const lines = String(hdr || '').split('\n');
+          const out = [];
+          const normKey = (s) => String(s || '')
+            .toLowerCase()
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]/g, '');
+
+          let i = 0;
+          while (i < lines.length) {
+            const line = lines[i];
+            const trimLine = line.trim();
+
+            // Normaliza caixa de "# VACINAS:" -> "# Vacinas:"
+            if (/^#\s*VACINAS\s*:/i.test(trimLine)) {
+              out.push(line.replace(/^#\s*VACINAS\s*:/i, '# Vacinas:'));
+              i++;
+              continue;
+            }
+
+            // Bloco # Histórico do parto
+            const histMatch = trimLine.match(/^#\s*(Hist[óo]rico\s+(?:do\s+parto|perinatal|neonatal)|Dados\s+do\s+(?:parto|nascimento)|Antecedentes\s+perinatais)(?:\s*:\s*(.*))?$/i);
+            if (histMatch) {
+              const inlineText = (histMatch[2] || '').trim();
+              const subLines = [];
+              i++;
+              while (i < lines.length && /^\s*(?:-|>>?)\s*/.test(lines[i])) {
+                const subTr = lines[i].trim();
+                if (subTr) {
+                  subLines.push(subTr.startsWith('-') ? subTr : `- ${subTr.replace(/^>>?\s*/, '')}`);
+                }
+                i++;
+              }
+
+              const combinedRaw = [...subLines];
+              if (inlineText) {
+                const clauses = inlineText
+                  .split(/(?<=\S)\.\s+|;\s+/)
+                  .map(c => c.replace(/\.\s*$/, '').trim())
+                  .filter(Boolean);
+                for (const cl of clauses) {
+                  if (/^(?:idade\s+gestacional|capurro)\b/i.test(cl)) {
+                    const igVal = cl.replace(/^(?:idade\s+gestacional(?:\s+por\s+capurro)?|idade\s+por\s+capurro|capurro)\s*:?\s*/i, '').trim();
+                    if (igVal) combinedRaw.push(`- Idade por capurro: ${igVal}`);
+                  } else if (/^APGAR\b/i.test(cl)) {
+                    const apVal = cl.replace(/^APGAR\s*:?\s*/i, '').trim();
+                    if (apVal) combinedRaw.push(`- APGAR: ${apVal}`);
+                  } else if (/^Intercorr[êe]ncia(?:s)?(?:\s+neonata(?:l|is))?\s*:/i.test(cl)) {
+                    const intVal = cl.replace(/^Intercorr[êe]ncia(?:s)?(?:\s+neonata(?:l|is))?\s*:\s*/i, '').trim();
+                    if (intVal) combinedRaw.push(`- Intercorrências: ${intVal}`);
+                  } else {
+                    combinedRaw.push(`- ${cl}`);
+                  }
+                }
+              }
+
+              const hasRealIntercurrence = combinedRaw.some(sl =>
+                /^-\s*Intercorr[êe]ncias?\s*:\s*(?!nenhuma\b|sem\s+intercorr[êe]ncias\b|nega\b)\S/i.test(sl)
+                || /\b(?:hipoglicemia|icter[íi]cia|fototerapia|uti\s+neonatal|reanima[çc][ãa]o|parto\s+induzido|hipertens[ãa]o|diabetes|sofrimento\s+fetal)\b/i.test(sl)
+              );
+
+              let capurroLine = '';
+              let birthMeasuresLine = '';
+              let apgarLine = '';
+              const otherBirthLines = [];
+              const seenBirthKeys = new Set();
+
+              for (const sl of combinedRaw) {
+                if (hasRealIntercurrence && /^-\s*Intercorr[êe]ncias?\s*:\s*(?:nenhuma|sem\s+intercorr[êe]ncias|nega)\.?\s*$/i.test(sl)) {
+                  continue;
+                }
+                if (/^-\s*Idade\s+por\s+capurro\s*:/i.test(sl)) {
+                  const hasVal = /^-\s*Idade\s+por\s+capurro\s*:\s*\S+/i.test(sl);
+                  if (!capurroLine || (hasVal && (!/^-\s*Idade\s+por\s+capurro\s*:\s*\S+/i.test(capurroLine) || sl.length > capurroLine.length))) {
+                    capurroLine = sl;
+                  }
+                  continue;
+                }
+                if (/^-\s*(?:Comprimento|PN|PC|Peso\s+ao\s+nascer)\b/i.test(sl)) {
+                  const hasNums = /\d/.test(sl);
+                  if (!birthMeasuresLine || (hasNums && (!/\d/.test(birthMeasuresLine) || sl.length > birthMeasuresLine.length))) {
+                    birthMeasuresLine = sl;
+                  }
+                  continue;
+                }
+                if (/^-\s*APGAR\s*:/i.test(sl)) {
+                  const hasVal = /^-\s*APGAR\s*:\s*\S+/i.test(sl);
+                  if (!apgarLine || (hasVal && !/^-\s*APGAR\s*:\s*\S+/i.test(apgarLine))) {
+                    apgarLine = sl;
+                  }
+                  continue;
+                }
+                const k = normKey(sl);
+                if (k && !seenBirthKeys.has(k)) {
+                  seenBirthKeys.add(k);
+                  otherBirthLines.push(sl);
+                }
+              }
+
+              out.push('# Histórico do parto');
+              if (capurroLine) out.push(capurroLine);
+              if (birthMeasuresLine) out.push(birthMeasuresLine);
+              if (apgarLine) out.push(apgarLine);
+              for (const ob of otherBirthLines) out.push(ob);
+              continue;
+            }
+
+            // Bloco # Triagem neonatal:
+            const triMatch = trimLine.match(/^#\s*Triagem\s+neonatal(?:\s*:\s*(.*))?$/i);
+            if (triMatch) {
+              const inlineTri = (triMatch[1] || '').trim();
+              const triMap = new Map();
+              const canonicalLabels = {
+                orelhinha: 'Orelhinha',
+                olhinho: 'Olhinho',
+                coracaozinho: 'Coraçãozinho',
+                pezinho: 'Pezinho',
+                linguinha: 'Linguinha'
+              };
+              const setTriTest = (rawLabel, rawVal) => {
+                const k = normKey(rawLabel);
+                if (!k) return;
+                const displayLabel = canonicalLabels[k] || rawLabel.trim();
+                const val = String(rawVal || '').replace(/\.\s*$/, '').trim();
+                const existing = triMap.get(k);
+                if (!existing || (val && (!existing.val || (existing.val.toLowerCase() === 'normal' && val.length > existing.val.length)))) {
+                  triMap.set(k, { label: displayLabel, val });
+                }
+              };
+
+              i++;
+              while (i < lines.length && /^\s*(?:>>?|-)\s*/.test(lines[i])) {
+                const subTr = lines[i].trim().replace(/^(?:>>?|-)\s*/, '').trim();
+                const kv = subTr.match(/^([^:]+?)\s*:\s*(.*)$/);
+                if (kv) {
+                  setTriTest(kv[1], kv[2]);
+                } else if (subTr) {
+                  setTriTest(subTr, '');
+                }
+                i++;
+              }
+
+              if (inlineTri) {
+                if (/\b(?:orelhinha|olhinho|cora[çc][ãa]ozinho|pezinho|linguinha)\b/i.test(inlineTri)
+                  && /\bnorma(?:l|is)\b/i.test(inlineTri)
+                  && !/\b(?:alterad|anormal|suspeit|reteste|encaminh)\b/i.test(inlineTri)) {
+                  const testChecks = [
+                    ['orelhinha', /\borelhinha\b/i],
+                    ['olhinho', /\bolhinho\b/i],
+                    ['coracaozinho', /\bcora[çc][ãa]ozinho\b/i],
+                    ['pezinho', /\bpezinho\b/i],
+                    ['linguinha', /\blinguinha\b/i]
+                  ];
+                  for (const [k, re] of testChecks) {
+                    if (re.test(inlineTri) && !triMap.has(k)) {
+                      setTriTest(k, 'normal');
+                    }
+                  }
+                }
+              }
+
+              out.push('# Triagem neonatal:');
+              const canonicalOrder = ['orelhinha', 'olhinho', 'coracaozinho', 'pezinho', 'linguinha'];
+              for (const k of canonicalOrder) {
+                if (triMap.has(k)) {
+                  const item = triMap.get(k);
+                  out.push(item.val ? `>> ${item.label}: ${item.val}` : `>> ${item.label}:`);
+                }
+              }
+              for (const [k, item] of triMap.entries()) {
+                if (!canonicalOrder.includes(k)) {
+                  out.push(item.val ? `>> ${item.label}: ${item.val}` : `>> ${item.label}:`);
+                }
+              }
+              continue;
+            }
+
+            out.push(line);
+            i++;
+          }
+          return out.join('\n');
+        };
+
+        cleanHeader = normalizePuericulturaHeaderBlocks(cleanHeader);
       }
       text = (cleanHeader.trim() && !restBody.startsWith('\n'))
         ? `${cleanHeader.trimEnd()}\n\n${restBody.trimStart()}`
@@ -6226,36 +6419,29 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             const nums = head.match(/\b\d+(?:\.\d+)?\b/g) || [];
             return nums.length > 0 && nums.some(n => todayPueriEvidence.includes(n));
           };
-          const seenFamIdx = new Map();
-          const mergedObjLines = [];
+          const anthroByFam = new Map();
+          const otherObjLines = [];
           for (const line of cleanedObjLines) {
             const fam = classifyObjFamily(line);
             if (fam) {
-              if (seenFamIdx.has(fam)) {
-                if (!deterministicFamilies.has(fam)) {
-                  const prevIdx = seenFamIdx.get(fam);
-                  if (!hasFamilyDigitsInEvidence(mergedObjLines[prevIdx]) && hasFamilyDigitsInEvidence(line)) {
-                    mergedObjLines[prevIdx] = line;
-                  }
-                }
-                continue;
-              }
-              seenFamIdx.set(fam, mergedObjLines.length);
-              if (deterministicFamilies.has(fam)) {
-                mergedObjLines.push(deterministicFamilies.get(fam));
-              } else {
-                mergedObjLines.push(line);
+              if (!anthroByFam.has(fam)) {
+                anthroByFam.set(fam, deterministicFamilies.has(fam) ? deterministicFamilies.get(fam) : line);
+              } else if (!deterministicFamilies.has(fam) && !hasFamilyDigitsInEvidence(anthroByFam.get(fam)) && hasFamilyDigitsInEvidence(line)) {
+                anthroByFam.set(fam, line);
               }
             } else {
-              mergedObjLines.push(line);
+              otherObjLines.push(line);
             }
           }
-          // Prepend qualquer linha determinística que não existia ainda no OBJETIVO
-          const missingDeterministic = [];
           for (const [fam, val] of deterministicFamilies.entries()) {
-            if (!seenFamIdx.has(fam)) missingDeterministic.push(val);
+            if (!anthroByFam.has(fam)) anthroByFam.set(fam, val);
           }
-          const finalObjBody = [...missingDeterministic, ...mergedObjLines].join('\n');
+          const canonicalAnthroOrder = ['age', 'weight', 'height', 'hc', 'bmi'];
+          const orderedAnthroLines = [];
+          for (const fam of canonicalAnthroOrder) {
+            if (anthroByFam.has(fam)) orderedAnthroLines.push(anthroByFam.get(fam));
+          }
+          const finalObjBody = [...orderedAnthroLines, ...otherObjLines].join('\n');
           text = text.replace(objMatch[0], `${objMatch[1]}${finalObjBody}${objMatch[3]}`);
         }
       }
@@ -6576,7 +6762,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     subjContent = subjContent
       .replace(/,?\s*contradizendo\s+relato\s+anterior\s+de\s+abstin[êe]ncia\s+total/gi, '')
       .replace(/Paciente\s+nega\s+ser\s+doador\s+de\s+[óo]rg[ãa]os,?\s*(?:mas\s*)?(?:ap[óo]s\s+esclarecimento\s+m[ée]dico,?\s*)?manifestou\s+interesse\s+em\s+ser\s+doador[^.\n]*/gi, 'Manifesta interesse em ser doador de órgãos.')
-      .replace(/ap[óo]s\s+esclarecimento\s+m[ée]dico,?\s*/gi, '');
+      .replace(/ap[óo]s\s+esclarecimento\s+m[ée]dico,?\s*/gi, '')
+      .replace(/,?\s*(?:sendo\s+|foi\s+)?orientad[oa]s?\s+(?:sobre\b|a\s+(?:evitar|manter|procurar|retornar|realizar|suspender|iniciar)\b|quanto\s+a(?:os?\s+riscos?|o\s+uso|o\s+manejo|[àa]\s+import[âa]ncia)\b)[^.\n]*/gi, '');
 
     // 2. Evita frases em 3ª pessoa sobre o médico dentro do SUBJETIVO sem apagar informações clínicas reais
     subjContent = subjContent.replace(
@@ -6662,7 +6849,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const objSectionMatch = text.match(/(\nOBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?\s*\n)([\s\S]*?)(\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|RASTREAMENTOS|AVALIAÇÃO|CONDUTA|PLANO)\b|$)/i);
     if (objSectionMatch) {
       const objHeader = objSectionMatch[1];
-      let objBody = objSectionMatch[2] || '';
+      let objBody = (objSectionMatch[2] || '').replace(
+        /([.;|])\s+(?=(?:AP|AC|ABD|MMII|SN|Pele|Extremidades|Ectoscopia(?:\s+ocular)?|Otoscopia|Oroscopia|Olhos?|Cavidade\s+oral|Tireoide|Pesco[çc]o|Linfonodos|Mamas?|Genit[áa]lia|Osteomuscular|Marcos\s+do\s+desenvolvimento|Fontanelas?)\s*:|(?:Fontanelas?\s+normotensas|Sem\s+sinais\s+de\s+desidrata[çc][ãa]o)\b)/gi,
+        '$1\n'
+      );
       const objTail = objSectionMatch[3] || '';
       const isPueri = templateId === 'puericultura' || /CONSULTA DE PUERICULTURA/i.test(text);
       const isPrenatal = templateId === 'prenatal' || /CONSULTA DE PRÉ-NATAL/i.test(text);
