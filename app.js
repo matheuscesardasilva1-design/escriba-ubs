@@ -81,7 +81,6 @@
   // 4. Flash 3: Gemini 3 Flash e 3 Flash Preview (20 atendimentos/dia — restam 2 hoje)
   // 5. Modelos com cota diária esgotada hoje (25/20): Gemini 3.8 Flash e 3.6 Flash (restabelecem amanhã)
   const GEMINI_MODELS = [
-    'gemini-4-hydrogen',
     'gemini-2.5-flash',
     'gemini-3-flash',
     'gemini-3-flash-preview',
@@ -175,7 +174,6 @@
   function scoreGeminiModelPriority(name) {
     const clean = String(name || '').replace(/^models\//, '').toLowerCase();
     if (!clean) return 0;
-    if (clean.includes('hydrogen')) return 268;
     if (clean === 'gemini-3.5-flash') return 266;
     if (clean === 'gemini-2.5-flash') return 265;
     if (clean === 'gemini-3-flash' || clean === 'gemini-3-flash-preview') return 262;
@@ -189,24 +187,24 @@
     return 100 + ver + stableBonus;
   }
 
-  async function getActiveGeminiModels(apiKey) {
+  async function getActiveGeminiModels(apiKey, options = {}) {
     const disabled = getDisabledModelsForKey(apiKey);
     const exhaustedToday = getExhaustedModelsForToday(apiKey);
     const workKey = 'ubs_working_model_' + getKeyShortHash(apiKey);
     let remembered = localStorage.getItem(workKey) || '';
     let preferredModel = localStorage.getItem('ubs_preferred_model') || 'auto';
-    if (remembered.includes('3.7') || remembered.includes('live') || remembered.includes('gemma')) {
+    if (remembered.includes('3.7') || remembered.includes('live') || remembered.includes('gemma') || remembered.includes('hydrogen')) {
       localStorage.removeItem(workKey);
       remembered = '';
     }
-    if (preferredModel.includes('3.7') || preferredModel.includes('live') || preferredModel.includes('gemma')) {
+    if (preferredModel.includes('3.7') || preferredModel.includes('live') || preferredModel.includes('gemma') || preferredModel.includes('hydrogen')) {
       localStorage.removeItem('ubs_preferred_model');
       preferredModel = 'auto';
     }
     const keyHash = getKeyShortHash(apiKey);
 
     const filterAndOrder = (rawList) => {
-      const valid = rawList.filter(m => !disabled.includes(m) && !exhaustedToday.includes(m) && !m.includes('3.7') && !m.includes('live') && !m.includes('gemma') && !m.includes('pro'));
+      const valid = rawList.filter(m => !disabled.includes(m) && !exhaustedToday.includes(m) && !m.includes('3.7') && !m.includes('live') && !m.includes('gemma') && !m.includes('pro') && !m.includes('hydrogen'));
       // 1. Se o usuário escolheu um modelo preferido fixo na interface E ele NÃO está desativado/esgotado nesta chave, coloca-o no topo absoluto!
       if (preferredModel && preferredModel !== 'auto') {
         const cleanPref = preferredModel.replace(/^models\//, '');
@@ -215,9 +213,9 @@
           return [cleanPref, ...otherValid];
         }
       }
-      // 2. Prioriza modelo que já funcionou com sucesso na chave se não for Lite (ou se só restarem Lites)
+      // 2. Se preferFullModel estiver ativo (Etapa 2 SOAP), NUNCA deixa um modelo Lite lembrado furar a fila dos modelos Full Flash!
       const hasFullOrLive = valid.some(m => !m.includes('lite'));
-      if (remembered && valid.includes(remembered) && (!remembered.includes('lite') || !hasFullOrLive)) {
+      if (remembered && valid.includes(remembered) && (!remembered.includes('lite') || (!options.preferFullModel && !hasFullOrLive))) {
         return [remembered, ...valid.filter(m => m !== remembered)];
       }
       return valid;
@@ -266,11 +264,9 @@
             if (name.includes('1.0') || name.includes('1.5')) return false;
             if (name.includes('2.0') || name.startsWith('gemini-2-flash')) return false;
             // Bloqueia modelos experimentais que travam em respostas longas (ex: gemini-3.7-flash), cota 0/0 (omni) ou não seguem schema JSON SOAP
-            if (name.includes('3.7') || name.includes('live') || name.includes('native-audio-dialog') || name.includes('gemma') || name.includes('omni')) return false;
+            if (name.includes('3.7') || name.includes('live') || name.includes('native-audio-dialog') || name.includes('gemma') || name.includes('omni') || name.includes('hydrogen')) return false;
 
-            const isFlash = name.includes('flash');
-            const isHydrogen = name.includes('hydrogen');
-            return isFlash || isHydrogen;
+            return name.includes('flash');
           });
 
         const filteredCapable = allCapable.filter((n, _, arr) => {
@@ -319,6 +315,22 @@
           }
         }
         safeLocalStorageSet('ubs_migrated_rpm_fix_106', '1');
+      }
+      if (!localStorage.getItem('ubs_migrated_v111')) {
+        const curPref = localStorage.getItem('ubs_preferred_model');
+        if (curPref === 'gemini-3.5-flash-lite' || curPref === 'gemini-4-hydrogen') {
+          safeLocalStorageSet('ubs_preferred_model', 'auto');
+        }
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('ubs_working_model_')) {
+            const val = String(localStorage.getItem(k) || '').toLowerCase();
+            if (val.includes('hydrogen')) {
+              localStorage.removeItem(k);
+            }
+          }
+        }
+        safeLocalStorageSet('ubs_migrated_v111', '1');
       }
     } catch (_) {}
     initTheme();
@@ -392,42 +404,47 @@
   }
 
   function loadCustomOrDefaultTemplates() {
-    const saved = localStorage.getItem('ubs_custom_templates_v11');
-    if (saved) {
+    state.templates = JSON.parse(JSON.stringify(window.DEFAULT_TEMPLATES));
+    const savedV12 = localStorage.getItem('ubs_custom_templates_v12');
+    if (savedV12) {
       try {
-        const parsed = JSON.parse(saved);
-        state.templates = { ...window.DEFAULT_TEMPLATES, ...parsed };
-        // Migração automática: remove numeração "1." a "10." dos modelos LGBTQIAP+ caso salvos previamente no localStorage
+        const parsed = JSON.parse(savedV12);
         let migratedLgbt = false;
-        for (const lgbtKey of ['lgbt_primeira', 'lgbt_seguimento']) {
-          if (state.templates[lgbtKey] && typeof state.templates[lgbtKey].templateText === 'string') {
-            const cleanedTpl = stripLgbtSectionNumbers(state.templates[lgbtKey].templateText);
-            if (cleanedTpl !== state.templates[lgbtKey].templateText) {
-              state.templates[lgbtKey].templateText = cleanedTpl;
+        for (const [id, tpl] of Object.entries(parsed || {})) {
+          if (!tpl || !tpl.isCustomEdited || !state.templates[id]) continue;
+          let txt = tpl.templateText;
+          if ((id === 'lgbt_primeira' || id === 'lgbt_seguimento') && typeof txt === 'string') {
+            const cleaned = stripLgbtSectionNumbers(txt);
+            if (cleaned !== txt) {
+              txt = cleaned;
               migratedLgbt = true;
             }
           }
+          state.templates[id] = { ...state.templates[id], ...tpl, templateText: txt, isCustomEdited: true };
         }
         if (migratedLgbt) {
           saveTemplatesToLocal();
         }
-        return;
       } catch (_) {}
     }
-    state.templates = JSON.parse(JSON.stringify(window.DEFAULT_TEMPLATES));
   }
 
   function saveTemplatesToLocal() {
-    safeLocalStorageSet('ubs_custom_templates_v11', JSON.stringify(state.templates));
+    const customOnly = {};
+    for (const [id, tpl] of Object.entries(state.templates || {})) {
+      if (tpl && tpl.isCustomEdited) {
+        customOnly[id] = tpl;
+      }
+    }
+    safeLocalStorageSet('ubs_custom_templates_v12', JSON.stringify(customOnly));
   }
 
   // Limites diários oficiais por Chave API no Google AI Studio (Modelos Multimodais de Áudio)
   const MODEL_QUOTA_CATALOG = [
-    { id: 'gemini-3.5-flash-lite', label: '⚡ Gemini 3.5 Flash Lite', dailyLimit: 500, rpmLimit: 15 },
-    { id: 'gemini-3.1-flash-lite', label: '⚡ Gemini 3.1 Flash Lite', dailyLimit: 500, rpmLimit: 15 },
-    { id: 'gemini-4-hydrogen',     label: '🚀 Gemini 4 Hydrogen',     dailyLimit: 20,  rpmLimit: 10 },
     { id: 'gemini-2.5-flash',      label: '💎 Gemini 2.5 Flash',      dailyLimit: 20,  rpmLimit: 10 },
     { id: 'gemini-3-flash',        label: '💎 Gemini 3 Flash',        dailyLimit: 20,  rpmLimit: 10 },
+    { id: 'gemini-3.5-flash-lite', label: '⚡ Gemini 3.5 Flash Lite', dailyLimit: 500, rpmLimit: 15 },
+    { id: 'gemini-3.1-flash-lite', label: '⚡ Gemini 3.1 Flash Lite', dailyLimit: 500, rpmLimit: 15 },
     { id: 'gemini-3.8-flash',      label: '💎 Gemini 3.8 Flash',      dailyLimit: 20,  rpmLimit: 10 },
     { id: 'gemini-3.6-flash',      label: '💎 Gemini 3.6 Flash',      dailyLimit: 20,  rpmLimit: 10 },
     { id: 'gemini-2.5-flash-lite', label: '⚡ Gemini 2.5 Flash Lite', dailyLimit: 500, rpmLimit: 15 }
@@ -525,7 +542,6 @@
     if (clean.includes('antigravity')) return 'Antigravity Managed Agent';
     if (clean.includes('3.8-flash')) return 'Gemini 3.8 Flash';
     if (clean.includes('3.6-flash')) return 'Gemini 3.6 Flash';
-    if (clean.includes('hydrogen')) return 'Gemini 4 Hydrogen';
     if (clean.includes('2.5-flash') && !clean.includes('lite')) return 'Gemini 2.5 Flash';
     if (clean.includes('3-flash')) return 'Gemini 3 Flash';
     if (clean.includes('gemma')) return 'Gemma 4';
@@ -913,14 +929,14 @@
     togglePuericulturaZScorePanel();
   }
 
-  function getSelectedSoapSubtypeHeader() {
+  function getSelectedSoapSubtypeHeader(returnNullWhenUnset = false) {
     if (state.selectedTemplateId === 'interconsulta') {
       const selectedInter = document.querySelector('input[name="interconsultaSubtype"]:checked');
       return selectedInter && selectedInter.value === 'resumida' ? 'resumida' : 'completa';
     }
     const selectedRadio = document.querySelector('input[name="soapVisitSubtype"]:checked');
     if (!selectedRadio) {
-      return ''; // Desmarcado por padrão = Sem título ##
+      return returnNullWhenUnset ? null : ''; // Desmarcado por padrão = Sem título ## (ou null p/ preservar 1ª parte na continuação)
     }
     const mode = selectedRadio.value;
     if (mode === 'NENHUM' || mode === 'NONE' || !mode) {
@@ -1373,7 +1389,7 @@
       const now = Date.now();
 
       let consultId;
-      const currentSoapSubtype = getSelectedSoapSubtypeHeader();
+      const currentSoapSubtype = getSelectedSoapSubtypeHeader(Boolean(state.isContinuingConsultation));
       const currentVdVisitDate = getFormattedVdVisitDate();
       const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
       if (state.isContinuingConsultation && state.recordingConsultationId) {
@@ -1386,7 +1402,9 @@
           if (prevConsultInput && prevConsultInput.value.trim()) {
             existing.previousConsultationText = prevConsultInput.value.trim();
           }
-          existing.soapSubtypeHeader = currentSoapSubtype || existing.soapSubtypeHeader || '';
+          if (currentSoapSubtype !== null) {
+            existing.soapSubtypeHeader = currentSoapSubtype;
+          }
           if (currentVdVisitDate) existing.vdVisitDate = currentVdVisitDate;
           if (currentPosteriorFlag) existing.isPosteriorRecord = true;
           if (currentPosteriorDate) existing.posteriorDateStr = currentPosteriorDate;
@@ -1691,7 +1709,7 @@
       : (state.preTranscribedExamsText || '');
     const currentZScore = getCalculatedZScoreText();
     const currentTpl = state.templates[state.selectedTemplateId];
-    const currentSoapSubtype = getSelectedSoapSubtypeHeader();
+    const currentSoapSubtype = getSelectedSoapSubtypeHeader(Boolean(wasContinuing));
     const currentVdVisitDate = getFormattedVdVisitDate();
     const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
     const attachedExams = [...state.pendingExamFiles];
@@ -1760,7 +1778,9 @@
       consult.templateId = currentTpl.id;
       consult.templateName = currentTpl.name;
       consult.templateIcon = currentTpl.icon;
-      consult.soapSubtypeHeader = currentSoapSubtype !== undefined ? currentSoapSubtype : (consult.soapSubtypeHeader || '');
+      consult.soapSubtypeHeader = currentSoapSubtype !== null && currentSoapSubtype !== undefined
+        ? currentSoapSubtype
+        : (consult.soapSubtypeHeader || '');
       consult.vdVisitDate = wasContinuing ? (currentVdVisitDate || consult.vdVisitDate || '') : currentVdVisitDate;
       consult.isPosteriorRecord = wasContinuing ? Boolean(currentPosteriorFlag || consult.isPosteriorRecord) : Boolean(currentPosteriorFlag);
       consult.posteriorDateStr = wasContinuing ? (currentPosteriorDate || consult.posteriorDateStr || '') : currentPosteriorDate;
@@ -2804,7 +2824,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_103', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_111', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3187,14 +3207,14 @@
     return new Blob([buffer], { type: 'audio/wav' });
   }
 
-  async function splitLongAudioBlobsForGeminiStage1(blobs, durationSeconds, onProgress) {
+  async function splitLongAudioBlobsForGeminiStage1(blobs, durationSeconds, onProgress, isExternalUpload = false) {
     const list = Array.isArray(blobs) ? blobs.filter(b => b && b.size > 0) : [];
     if (list.length === 0) return null;
-    const needsSplit = (durationSeconds || 0) > 420 || list.some(b => b.size > 10 * 1024 * 1024);
+    const needsSplit = (durationSeconds || 0) > 180 || isExternalUpload || list.length > 1 || list.some(b => b.size > 4 * 1024 * 1024);
     if (!needsSplit) return null;
 
     const sampleRate = 16000;
-    const winSamples = 420 * sampleRate; // 7 minutos por parte (menos quebras de contexto e menor pressão de RPM/RPD)
+    const winSamples = 180 * sampleRate; // 3 minutos por parte (janelas menores evitam omissão de meio/fim no Gemini)
     const overlapSamples = 3 * sampleRate; // 3 segundos de sobreposição entre cortes
     const stepSamples = winSamples - overlapSamples;
     const segments = [];
@@ -3203,15 +3223,17 @@
     try {
       for (let bIdx = 0; bIdx < list.length; bIdx++) {
         if (onProgress) {
-          onProgress(16, `✂️ Preparando partes de 7 min para transcrição completa (${bIdx + 1}/${list.length})...`);
+          onProgress(16, `✂️ Preparando partes de 3 min para transcrição completa (${bIdx + 1}/${list.length})...`);
         }
         const pcm = await decodeAudioBlobTo16kMono(list[bIdx]);
         if (!pcm || pcm.length === 0) continue;
         totalDecodedSec += pcm.length / sampleRate;
         if (pcm.length <= winSamples) {
+          const metrics = computeAudioSpeechMetrics(pcm, sampleRate);
           segments.push({
             blob: encodePcm16kToWavBlob(pcm, sampleRate),
-            rms: computePcmRms(pcm),
+            rms: metrics.rms,
+            activeSpeechSec: metrics.activeSpeechSec,
             durationSec: pcm.length / sampleRate
           });
           continue;
@@ -3221,16 +3243,18 @@
           const slice = pcm.subarray(start, end);
           // Se o último resquício tiver <= 3s além do overlap, ele já foi coberto no bloco anterior
           if (start > 0 && (end - start) <= overlapSamples + sampleRate) break;
+          const metrics = computeAudioSpeechMetrics(slice, sampleRate);
           segments.push({
             blob: encodePcm16kToWavBlob(slice, sampleRate),
-            rms: computePcmRms(slice),
+            rms: metrics.rms,
+            activeSpeechSec: metrics.activeSpeechSec,
             durationSec: slice.length / sampleRate
           });
           if (end >= pcm.length) break;
         }
       }
-      // Garantia de integridade da decodificação: nunca aceitar decodificação parcial (<70% da duração gravada)
-      if ((durationSeconds || 0) > 60 && totalDecodedSec < durationSeconds * 0.70) {
+      // Garantia de integridade da decodificação (para uploads externos não compara bytes/3000 contra PCM real)
+      if (!isExternalUpload && (durationSeconds || 0) > 60 && totalDecodedSec < durationSeconds * 0.70) {
         console.warn(`Decodificação WAV retornou apenas ${Math.round(totalDecodedSec)}s de ${Math.round(durationSeconds)}s gravados — usando arquivo original íntegro.`);
         return null;
       }
@@ -3241,17 +3265,42 @@
     }
   }
 
-  function computePcmRms(float32Arr) {
-    if (!float32Arr || float32Arr.length === 0) return 0;
+  function computeAudioSpeechMetrics(float32Arr, sampleRate = 16000) {
+    if (!float32Arr || float32Arr.length === 0) return { rms: 0, activeSpeechSec: 0 };
+    const sr = sampleRate || 16000;
+    const frameSamples = Math.max(1, Math.round(sr * 0.25)); // janelas de 250ms
     let sumSq = 0;
-    const step = Math.max(1, Math.floor(float32Arr.length / 8000));
-    let count = 0;
-    for (let i = 0; i < float32Arr.length; i += step) {
-      const v = float32Arr[i];
-      sumSq += v * v;
-      count++;
+    let totalCount = 0;
+    let activeFrames = 0;
+    let frameCount = 0;
+
+    for (let start = 0; start < float32Arr.length; start += frameSamples) {
+      const end = Math.min(float32Arr.length, start + frameSamples);
+      let frameSumSq = 0;
+      const step = Math.max(1, Math.floor((end - start) / 200));
+      let c = 0;
+      for (let i = start; i < end; i += step) {
+        const v = float32Arr[i];
+        frameSumSq += v * v;
+        c++;
+      }
+      if (c > 0) {
+        const frameRms = Math.sqrt(frameSumSq / c);
+        if (frameRms > 0.002) activeFrames++;
+        frameCount++;
+        sumSq += frameSumSq;
+        totalCount += c;
+      }
     }
-    return count > 0 ? Math.sqrt(sumSq / count) : 0;
+
+    return {
+      rms: totalCount > 0 ? Math.sqrt(sumSq / totalCount) : 0,
+      activeSpeechSec: frameCount > 0 ? activeFrames * 0.25 : 0
+    };
+  }
+
+  function computePcmRms(float32Arr) {
+    return computeAudioSpeechMetrics(float32Arr, 16000).rms;
   }
 
   async function transcribeAudioBlobsWithLocalWhisper(blobsArray, onProgressMilestone, cancelSignal = null) {
@@ -3623,10 +3672,12 @@
         audioFilesCount: localAudioBlobs.length || 1
       });
 
+      const isExternalUpload = Boolean(consultation.fileName || /_up$/i.test(consultation.id || ''));
       const segmentedWavs = await splitLongAudioBlobsForGeminiStage1(
         localAudioBlobs,
         consultation.durationSeconds,
-        onProgressMilestone
+        onProgressMilestone,
+        isExternalUpload
       );
 
       if (segmentedWavs && segmentedWavs.length > 1) {
@@ -3649,7 +3700,7 @@
               }
               continue;
             }
-            if (typeof segItem.rms === 'number' && segItem.rms < 0.0003) {
+            if (typeof segItem.rms === 'number' && segItem.rms < 0.0003 && (segItem.activeSpeechSec || 0) < 3) {
               savedSegments[sIdx] = SILENCE_SEGMENT_SENTINEL;
               consultation._stage1CompletedSegments = savedSegments;
               consultation._stage1AudioSignature = stage1AudioSignature;
@@ -3688,41 +3739,57 @@
             }, { allowLiveFallback: false, maxRounds: 2, disableThinking: true, fastTimeoutMs: 110000, overallTimeoutMs: 240000, signal: cancelSignal });
             let segText = extractGeminiCandidateText(segRes.responseJson);
             const segFinishReason = segRes.responseJson?.candidates?.[0]?.finishReason || '';
-            let effectiveFinishReason = segFinishReason;
+            const segBlockReason = segRes.responseJson?.promptFeedback?.blockReason || '';
+            let effectiveFinishReason = segBlockReason || segFinishReason;
             totalTokensUsed += segRes.responseJson?.usageMetadata?.totalTokenCount || 0;
             lastModelUsed = segRes.modelUsed || lastModelUsed;
 
             const isNoSpeechMarker = (t) => !t || t.trim().length < 5 || /^\[?\s*(?:sem\s+fala|sil[êe]ncio|ru[íi]do\s+ambiente|inaud[íi]vel)\s*\]?\.?$/i.test(t.trim());
-            const expectedMinChars = (segItem.durationSec && segItem.durationSec >= 45)
-              ? Math.min(200, Math.round(segItem.durationSec * 3))
-              : 60;
-            const segLooksTruncated = segFinishReason === 'MAX_TOKENS' || (segItem.rms > 0.004 && segText.length < expectedMinChars);
+            const activeSpeechSec = typeof segItem.activeSpeechSec === 'number' ? segItem.activeSpeechSec : (segItem.durationSec || 0);
+            const expectedMinChars = activeSpeechSec >= 20
+              ? Math.max(80, Math.round(activeSpeechSec * 5))
+              : ((segItem.durationSec && segItem.durationSec >= 45) ? Math.min(450, Math.round(segItem.durationSec * 3)) : 60);
+            const segLooksTruncated = Boolean(segBlockReason)
+              || segFinishReason === 'MAX_TOKENS'
+              || (/SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(segFinishReason))
+              || (activeSpeechSec >= 12 && segText.length < expectedMinChars);
             if (segLooksTruncated || isNoSpeechMarker(segText)) {
               try {
+                const silenceAllowance = activeSpeechSec < 8
+                  ? ' Se realmente houver APENAS silêncio sem nenhuma palavra audível, responda: [SEM FALA].'
+                  : ' Este trecho possui fala humana audível detectada no áudio: NÃO responda [SEM FALA] e transcreva TODAS as palavras audíveis!';
                 const retrySegBody = {
                   contents: [{
                     role: 'user',
                     parts: [
                       { inlineData: { mimeType: 'audio/wav', data: segBase64 } },
-                      { text: `${segPrompt}\n\nATENÇÃO CRÍTICA: A tentativa anterior omitiu, truncou ou retornou vazio neste trecho (parte ${sIdx + 1}/${segmentedWavs.length}). Transcreva 100% de TODAS as palavras audíveis deste bloco do início ao último segundo, sem resumir! Se realmente houver APENAS silêncio, digitação ou ruído ambiente sem fala humana compreensível, responda exatamente: [SEM FALA]` }
+                      { text: `${segPrompt}\n\nATENÇÃO CRÍTICA: A tentativa anterior omitiu, truncou ou retornou vazio neste trecho (parte ${sIdx + 1}/${segmentedWavs.length}). Transcreva 100% de TODAS as palavras audíveis deste bloco do início ao último segundo, sem resumir!${silenceAllowance}` }
                     ]
                   }],
                   generationConfig: {
-                    temperature: 0.2,
+                    temperature: 0.1,
                     maxOutputTokens: 65536
                   }
                 };
                 const retryRes = await callGeminiWithFallbackAndRetry(retrySegBody, apiKey, null, {
-                  allowLiveFallback: false, maxRounds: 1, disableThinking: true, fastTimeoutMs: 110000, overallTimeoutMs: 180000, signal: cancelSignal
+                  allowLiveFallback: false,
+                  maxRounds: 1,
+                  disableThinking: true,
+                  preferFullModel: true,
+                  excludeModels: segRes.modelUsed ? [segRes.modelUsed] : [],
+                  fastTimeoutMs: 110000,
+                  overallTimeoutMs: 180000,
+                  signal: cancelSignal
                 });
                 const retryText = extractGeminiCandidateText(retryRes.responseJson);
                 const retryFinishReason = retryRes.responseJson?.candidates?.[0]?.finishReason || '';
+                const retryBlockReason = retryRes.responseJson?.promptFeedback?.blockReason || '';
                 totalTokensUsed += retryRes.responseJson?.usageMetadata?.totalTokenCount || 0;
                 if (!isNoSpeechMarker(retryText) && retryText.length > segText.length) {
                   segText = retryText;
-                  effectiveFinishReason = retryFinishReason;
-                } else if (/SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(retryFinishReason)) {
-                  effectiveFinishReason = retryFinishReason;
+                  effectiveFinishReason = retryBlockReason || retryFinishReason;
+                } else if (retryBlockReason || /SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(retryFinishReason)) {
+                  effectiveFinishReason = retryBlockReason || retryFinishReason;
                 }
               } catch (_) {}
             }
@@ -3732,6 +3799,8 @@
                 pushTechnicalError('stage1-segment-blocked', `Parte ${sIdx + 1}/${segmentedWavs.length}: ${effectiveFinishReason}`);
                 savedSegments[sIdx] = `[Trecho da parte ${sIdx + 1}/${segmentedWavs.length} bloqueado pelo filtro automático do modelo (${effectiveFinishReason}) — revisar áudio se necessário]`;
                 stage1SegmentWarnings.push(`⚠️ Parte ${sIdx + 1}/${segmentedWavs.length} do áudio bloqueada por filtro automático (${effectiveFinishReason}) — conferir áudio original.`);
+              } else if (activeSpeechSec >= 8 || (segItem.rms || 0) > 0.0035) {
+                throw new Error(`Parte ${sIdx + 1}/${segmentedWavs.length} tem fala audível (~${Math.round(activeSpeechSec)}s), mas o modelo não devolveu transcrição.`);
               } else {
                 savedSegments[sIdx] = SILENCE_SEGMENT_SENTINEL;
                 if (onProgressMilestone) {
@@ -3823,10 +3892,17 @@
             }, { allowLiveFallback: true, maxRounds: 2, disableThinking: true, fastTimeoutMs: 140000, overallTimeoutMs: 240000, signal: cancelSignal });
             let stage1Text = extractGeminiCandidateText(stage1Res.responseJson);
             const stage1FinishReason = stage1Res.responseJson?.candidates?.[0]?.finishReason || '';
+            const stage1BlockReason = stage1Res.responseJson?.promptFeedback?.blockReason || '';
             totalTokensUsed += stage1Res.responseJson?.usageMetadata?.totalTokenCount || 0;
             lastModelUsed = stage1Res.modelUsed || lastModelUsed;
 
-            const stage1NeedsRetry = stage1FinishReason === 'MAX_TOKENS' || ((consultation.durationSeconds || 0) >= 120 && stage1Text.length < 150);
+            const expectedMinNonSegChars = (consultation.durationSeconds || 0) >= 45
+              ? Math.min(800, Math.round((consultation.durationSeconds || 0) * 3))
+              : 0;
+            const stage1NeedsRetry = Boolean(stage1BlockReason)
+              || stage1FinishReason === 'MAX_TOKENS'
+              || /SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(stage1FinishReason)
+              || (expectedMinNonSegChars > 0 && stage1Text.length < expectedMinNonSegChars);
             if (stage1NeedsRetry) {
               try {
                 const retryStage1Body = {
@@ -3834,7 +3910,7 @@
                     role: 'user',
                     parts: [
                       ...audioParts,
-                      { text: `${baseVerbatimPrompt}\n\nATENÇÃO CRÍTICA: A tentativa anterior truncou ou encurtou a transcrição. Transcreva 100% de TODAS as falas do primeiro ao último segundo sem resumir nem cortar nada!` }
+                      { text: `${baseVerbatimPrompt}\n\nATENÇÃO CRÍTICA: A tentativa anterior truncou, encurtou ou falhou na transcrição. Transcreva 100% de TODAS as falas audíveis do primeiro ao último segundo sem resumir nem cortar nada!` }
                     ]
                   }],
                   generationConfig: {
@@ -3843,7 +3919,14 @@
                   }
                 };
                 const retryRes = await callGeminiWithFallbackAndRetry(retryStage1Body, apiKey, null, {
-                  allowLiveFallback: false, maxRounds: 1, disableThinking: true, fastTimeoutMs: 140000, overallTimeoutMs: 240000, signal: cancelSignal
+                  allowLiveFallback: false,
+                  maxRounds: 1,
+                  disableThinking: true,
+                  preferFullModel: true,
+                  excludeModels: stage1Res.modelUsed ? [stage1Res.modelUsed] : [],
+                  fastTimeoutMs: 140000,
+                  overallTimeoutMs: 240000,
+                  signal: cancelSignal
                 });
                 const retryText = extractGeminiCandidateText(retryRes.responseJson);
                 totalTokensUsed += retryRes.responseJson?.usageMetadata?.totalTokenCount || 0;
@@ -3864,6 +3947,8 @@
               // Salva imediatamente a transcrição literal completa no banco de dados local!
               consultation.rawTranscript = fixBrazilianMedicationSpelling(verbatimTranscript);
               await window.ScribeDB.saveConsultation(consultation);
+            } else if ((consultation.durationSeconds || 0) >= 20) {
+              throw new Error('A transcrição do áudio retornou vazia ou incompleta. Clique em "Atualizar" para tentar novamente.');
             }
           } catch (stage1Err) {
             if (stage1Err?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
@@ -4022,6 +4107,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }, {
       allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0),
+      preferFullModel: true,
       disableThinking: isFreeDictation,
       thinkingBudget: stage2ThinkingBudget || undefined,
       signal: cancelSignal
@@ -4086,7 +4172,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
       };
       try {
-        const rescueRes = await callGeminiWithFallbackAndRetry(rescueBody, apiKey, null, { allowGemmaFallback: true, signal: cancelSignal });
+        const rescueRes = await callGeminiWithFallbackAndRetry(rescueBody, apiKey, null, { allowGemmaFallback: true, preferFullModel: true, signal: cancelSignal });
         const rescueRaw = extractGeminiCandidateText(rescueRes.responseJson);
         const rescueParsed = parseGeminiEvolutionResponse(rescueRaw);
         if (rescueParsed.evolucao_completa) {
@@ -4122,10 +4208,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     if (shouldAuditCompleteness) {
       const auditTranscript = verbatimTranscript || transcriptCandidate;
       const auditQuickNotes = consultation.quickNotes || '';
-      const subjIdxInEvo = finalEvolution.search(/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i);
+      const subjIdxInEvo = finalEvolution.search(/(?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO\b/i);
       let newClinicalBody = subjIdxInEvo >= 0 ? finalEvolution.slice(subjIdxInEvo) : finalEvolution;
       // Remove textos fixos de checklist (RASTREAMENTOS / CRITÉRIOS) que inflariam falsamente o tamanho do corpo clínico
-      newClinicalBody = newClinicalBody.replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:AVALIA[ÇC][ÃA]O|CONDUTA)\b|$)/i, '');
+      newClinicalBody = newClinicalBody.replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:#+\s*|\*\*?)?(?:AVALIA[ÇC][ÃA]O|CONDUTA)\b|$)/i, '');
       const clinicalBodyLen = newClinicalBody.trim().length;
 
       const cov = evaluateTranscriptCoverage(auditTranscript, finalEvolution, auditQuickNotes);
@@ -4135,7 +4221,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const missedClinicalTopics = (cov.totalTopics >= 4 && cov.topicCoverage < 0.75)
         || cov.missingTopicsByThird.meio.length >= 3
         || cov.missingTopicsByThird.final.length >= 3;
-      const missedFromNotes = cov.missingFromNotesCount > 0;
+      const missedFromNotes = cov.missingFromNotesCount >= 2 || (cov.missingDoseFromNotesCount || 0) > 0;
 
       if (hitMaxTokens || tooShortForTranscript || missedNumericFacts || missedClinicalTopics || missedFromNotes) {
         if (onProgressMilestone) {
@@ -4189,18 +4275,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { thinkingBudget: 1024, signal: cancelSignal });
+          }, { preferFullModel: true, thinkingBudget: 1024, signal: cancelSignal });
           const expandRaw = extractGeminiCandidateText(expandRes.responseJson);
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
           if (expandParsed.evolucao_completa && /(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(expandParsed.evolucao_completa)) {
             let candidateEvo = expandParsed.evolucao_completa;
             // Se o rascunho tinha cabeçalho (## ou #) antes de SUBJETIVO e a revisão o apagou, restaura deterministicamente
-            const prevSubjSplit = finalEvolution.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
-            const candSubjSplit = candidateEvo.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
+            const prevSubjSplit = finalEvolution.match(/^([\s\S]*?)((?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO\b[\s\S]*)$/i);
+            const candSubjSplit = candidateEvo.match(/^([\s\S]*?)((?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO\b[\s\S]*)$/i);
             if (prevSubjSplit && candSubjSplit) {
               const prevHeader = prevSubjSplit[1].trim();
               const candHeader = candSubjSplit[1].trim();
-              if (/(?:^|\n)\s*#/.test(prevHeader) && !/(?:^|\n)\s*#/.test(candHeader)) {
+              const hasHashLines = (s) => /(?:^|\n)\s*#(?![#])\s*\S/.test(s);
+              if (hasHashLines(prevHeader) && !hasHashLines(candHeader)) {
                 candidateEvo = `${prevHeader}\n\n${candSubjSplit[2].trimStart()}`;
               }
             }
@@ -4305,12 +4392,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const raw = String(text || '').trim();
     if (!raw) return sections;
 
-    const reSubj = /\n\s*(?:4\.\s*)?SUBJETIVO(?=[ \t]*(?:\n|$))/;
-    const reObj = /\n\s*(?:5\.|6\.\s*)?OBJETIVO(?:\s*\(EXAME FÍSICO\))?(?=[ \t]*(?:\n|$))/;
-    const reExams = /\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA)(?=[ \t]*(?:\n|$))/;
-    const reEval = /\n\s*(?:7\.|8\.|9\.\s*)?AVALIAÇÃO(?=[ \t]*(?:\n|$))/;
-    const reCond = /\n\s*(?:10\.\s*)?CONDUTA(?=[ \t]*(?:\n|$))/;
-    const rePlan = /\n\s*(?:11\.\s*)?PLANO(?=[ \t]*(?:\n|$))/;
+    const reSubj = /(?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO[:*#\s]*(?=[ \t]*(?:\n|$))/i;
+    const reObj = /(?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?OBJETIVO(?:\s*\(EXAME FÍSICO\))?[:*#\s]*(?=[ \t]*(?:\n|$))/i;
+    const reExams = /(?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA)[:*#\s]*(?=[ \t]*(?:\n|$))/i;
+    const reEval = /(?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?AVALIAÇÃO(?:\s+E\s+CRITÉRIOS)?[:*#\s]*(?=[ \t]*(?:\n|$))/i;
+    const reCond = /(?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?CONDUTA[:*#\s]*(?=[ \t]*(?:\n|$))/i;
+    const rePlan = /(?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?PLANO[:*#\s]*(?=[ \t]*(?:\n|$))/i;
 
     const mSubj = raw.match(reSubj);
     if (mSubj) {
@@ -4676,10 +4763,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     };
 
     const extractNumericFacts = (str) => {
-      const norm = normalizeCoverageStr(str);
+      const norm = normalizeCoverageStr(str)
+        .replace(/\b\d+(?:\.\d+)?\s*(?:g\/dl|mg\/dl|ug\/dl|mcg\/dl|ng\/ml|pg\/ml|meq\/l|mmol\/l|uui\/ml|mui\/ml|ui\/ml|u\/l|fl\b|\/mm3|\/ul|milh(?:\.|oes)?\/mm3?|ml\/min(?:\/1\.73\s*m2)?)/gi, ' ');
       const matches = norm.match(/\b\d+(?:\.\d+)?\s*(?:mg|mcg|ui|g)\s*\/\s*(?:ml|gota|dose|jato|puff)\b|\b\d+(?:\.\d+)?\s*(?:mg|mcg|g\b|ml|gotas?|gts?|gotinhas?|jatos?|puffs?|borrifadas?|cp|comp|comprimidos?|caps|capsulas?|ui|saches?|envelopes?|medidas?|colher(?:es)?|aplicacoes?|mmhg|bpm|kg|cm|°c|%|dias?|semanas?|meses|horas?)\b|\b\d{1,2}\s*\/\s*\d{1,2}\s*h\b|\b\d+\s*x\s*(?:ao\s+dia|\/dia|dia)\b|\b\d+\s*vez(?:es)?\s*(?:ao\s+dia|por\s+dia)\b|\b\d{2,3}\s*(?:por|x|\/)\s*\d{2,3}\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/gi) || [];
       return [...new Set(matches.map(m => m.replace(/\s+/g, ' ').trim()))];
     };
+    const isDoseFact = (nf) => /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ui|g|ml|gotas?|gts?|gotinhas?|jatos?|puffs?|borrifadas?|cp|comp|comprimidos?|caps|capsulas?)\b|\b\d{1,2}\s*\/\s*\d{1,2}\s*h\b|\b\d+\s*x\s*(?:ao\s+dia|\/dia|dia)\b/i.test(nf || '');
 
     const UNIT_SYNONYMS = {
       gota: '(?:gotas?|gts?|gotinhas?)',
@@ -4878,6 +4967,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const missingNumericUnique = new Set([...missingNumericByThird.inicio, ...missingNumericByThird.meio, ...missingNumericByThird.final]);
     const missingTopicsUnique = new Set([...missingTopicsByThird.inicio, ...missingTopicsByThird.meio, ...missingTopicsByThird.final]);
     const missingFromNotesCount = missingNumericFromNotes.length + missingTopicsFromNotes.length;
+    const missingDoseFromNotesCount = missingNumericFromNotes.filter(isDoseFact).length;
 
     const secondHalfFacts = extractNumericFacts(trRaw.slice(Math.floor(trRaw.length * 0.48)));
     const secondHalfMissing = secondHalfFacts.filter(f => !hasNumericFactInEvo(f));
@@ -4894,6 +4984,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       missingNumericFromNotes,
       missingTopicsFromNotes,
       missingFromNotesCount,
+      missingDoseFromNotesCount,
       totalMissingCount: missingNumericUnique.size + missingTopicsUnique.size + missingFromNotesCount
     };
   }
@@ -4919,37 +5010,103 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     if (!rawText || typeof rawText !== 'string') {
       return { evolucao_completa: '' };
     }
-    let cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    let cleaned = rawText.replace(/```json\s*/gi, '').replace(/```\s*/gi, '').trim();
 
-    // 1. Tenta parse direto
-    try {
-      const obj = JSON.parse(cleaned);
-      return Array.isArray(obj) ? (obj[0] || {}) : obj;
-    } catch (_) {}
+    const tryParseJsonObject = (candidate) => {
+      if (!candidate) return null;
+      try {
+        const obj = JSON.parse(candidate);
+        return Array.isArray(obj) ? (obj[0] || {}) : obj;
+      } catch (_) {
+        return null;
+      }
+    };
 
-    // 2. Tenta remover colchetes/chaves extras que a IA às vezes adiciona no final (ex.: "} ] }")
+    // 1. Tenta parse direto ou recorte de chaves { ... }
+    const direct = tryParseJsonObject(cleaned);
+    if (direct) return direct;
+
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      const sliced = cleaned.slice(firstBrace, lastBrace + 1);
+      const parsedSlice = tryParseJsonObject(sliced);
+      if (parsedSlice) return parsedSlice;
+
+      // 2. Repara quebras de linha literais dentro de strings JSON
+      let inStr = false;
+      let escaped = false;
+      let repaired = '';
+      for (let i = 0; i < sliced.length; i++) {
+        const ch = sliced[i];
+        if (escaped) {
+          repaired += ch;
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\') {
+          repaired += ch;
+          escaped = true;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = !inStr;
+          repaired += ch;
+          continue;
+        }
+        if (inStr && (ch === '\n' || ch === '\r')) {
+          repaired += (ch === '\n' ? '\\n' : '\\r');
+          continue;
+        }
+        repaired += ch;
+      }
+      const parsedRepaired = tryParseJsonObject(repaired);
+      if (parsedRepaired) return parsedRepaired;
+    }
+
+    // 3. Remove colchetes/chaves extras no final (ex.: "} ] }")
     const strippedEnd = cleaned.replace(/\}\s*\]\s*\}\s*$/, '}').replace(/\}\s*\]\s*$/, '}');
-    try {
-      const obj2 = JSON.parse(strippedEnd);
-      return Array.isArray(obj2) ? (obj2[0] || {}) : obj2;
-    } catch (_) {}
+    const parsedStripped = tryParseJsonObject(strippedEnd);
+    if (parsedStripped) return parsedStripped;
 
-    // 3. Extração direta campo a campo via Regex (mesmo se o JSON tiver sido truncado no final!)
+    // 4. Extração direta campo a campo ancorada nas chaves conhecidas do schema JSON
+    const jsonKeyBoundary = '(?:"(?:codigos_cid_ciap|especialidade_sugerida_encaminhamento|alertas_auditoria|sintese_clinica_interna|transcricao_literal_do_audio|evolucao_completa)"\\s*:)';
+    const decodeCaptured = (raw) => String(raw || '')
+      .replace(/\\n/g, '\n')
+      .replace(/\\r/g, '')
+      .replace(/\\t/g, '\t')
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\');
+
     const extractField = (key) => {
+      // Âncora até a próxima chave JSON conhecida ou fechamento "}" do objeto (não trunca em aspas internas não escapadas!)
+      const reAnchored = new RegExp(
+        `"${key}"\\s*:\\s*"([\\s\\S]*?)"\\s*(?:,\\s*${jsonKeyBoundary}|\\}\\s*$)`,
+        'i'
+      );
+      const mAnchored = cleaned.match(reAnchored);
+      if (mAnchored && typeof mAnchored[1] === 'string') {
+        try {
+          return JSON.parse(`"${mAnchored[1]}"`);
+        } catch (__) {
+          return decodeCaptured(mAnchored[1]);
+        }
+      }
+
       const re = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`, 's');
       const m = cleaned.match(re);
       if (m) {
         try {
           return JSON.parse(`"${m[1]}"`);
         } catch (__) {
-          return m[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+          return decodeCaptured(m[1]);
         }
       }
       // Fallback caso o campo tenha sido truncado antes da aspa final
-      const reTrunc = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)`, 's');
+      const reTrunc = new RegExp(`"${key}"\\s*:\\s*"([\\s\\S]*)`, 's');
       const mTrunc = cleaned.match(reTrunc);
       if (mTrunc && mTrunc[1]) {
-        return mTrunc[1].replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+        return decodeCaptured(mTrunc[1].replace(/"\s*\}\s*$/, ''));
       }
       return '';
     };
@@ -5621,16 +5778,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
         return txt;
       }
-      const suffix = posteriorDateStr ? ` - REGISTRO POSTERIOR (${posteriorDateStr})` : ' - REGISTRO POSTERIOR';
       if (/^\s*##\s*([^\n#]+?)\s*##/i.test(txt)) {
         return txt.replace(/^\s*##\s*([^\n#]+?)\s*##/i, (full, inner) => {
-          const cleanInner = inner.trim();
-          if (/REGISTRO\s+POSTERIOR/i.test(cleanInner)) {
-            if (posteriorDateStr && !cleanInner.includes(posteriorDateStr)) {
-              return `## ${cleanInner} (${posteriorDateStr}) ##`;
-            }
-            return full;
-          }
+          let cleanInner = inner.trim()
+            .replace(/(?:\s*-\s*REGISTRO\s+POSTERIOR(?:\s*\([^)]*\))?)+/gi, '')
+            .trim();
+          const alreadyHasDate = Boolean(posteriorDateStr && cleanInner.includes(posteriorDateStr));
+          const suffix = (posteriorDateStr && !alreadyHasDate)
+            ? ` - REGISTRO POSTERIOR (${posteriorDateStr})`
+            : ' - REGISTRO POSTERIOR';
           return `## ${cleanInner}${suffix} ##`;
         });
       }
@@ -5745,7 +5901,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       return `# G${gPad}PV${pvVal}PC${parseInt(pc, 10)}A${parseInt(a, 10)}`;
     });
 
-    // 3. Padroniza "# IG POR ECO COM X SEM E Y DIAS EM DD/MM/AAAA: 33 sem e 0 dias..." -> "# IG 33+0 POR ECO COM 08 SEM E 3 DIAS EM 15/05/2026"
+    // 3. Padroniza "# IG POR ECO COM X SEM E Y DIAS EM DD/MM/AAAA: 33 sem e 0 dias..." e remove rascunho vazio "# IG POR ECO COM SEM EM"
+    text = text.replace(/^#\s*IG\s+(?:POR\s+ECO\s+COM\s+SEM(?:\s+E\s+DIAS)?\s+EM\s*)$/gim, '').replace(/\n{3,}/g, '\n\n');
     text = text.replace(/^#\s*IG\s+(?:(\d+\+\d+)\s+)?(POR\s+ECO\s+COM\s+[^\n:]+?)(?:\s*(?::|->)\s*(\d+)\s*sem(?:anas?)?(?:\s*e\s*(\d+)\s*d(?:ias?)?)?[^\n]*)?$/gim, (full, igPrefix, porEcoPart, wAfter, dAfter) => {
       if (igPrefix) {
         return `# IG ${igPrefix} ${porEcoPart.trim()}`;
@@ -5785,7 +5942,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       return '# SOROLOGIAS:\n' + dateLines.map(dl => (dl.startsWith('-') ? dl : `- ${dl.replace(/^-\s*/, '')}`)).join('\n');
     });
 
-    // 5.5 Garantia determinística do cabeçalho na Puericultura (nunca começar direto em SUBJETIVO sem título "##" nem bloco "#")
+    // 5.5 Garantia determinística do cabeçalho na Puericultura (nunca começar direto em SUBJETIVO sem título "##" nem bloco "#" e nunca deixar "[IDADE EM MESES E DIAS]" literal)
     if (templateId === 'puericultura' && /(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
       let pueriHeaderAge = '';
       let pueriIcSuffix = '';
@@ -5799,14 +5956,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         pueriHeaderAge = String(patientAge).trim();
       }
       if (!pueriHeaderAge) {
-        const objAgeMatch = text.match(/^Idade\s+cronol[óo]gica\s*:\s*([^\n.;]+)/im);
+        const objAgeMatch = text.match(/(?:^|\n)Idade(?:\s+cronol[óo]gica)?\s*:\s*([^\n.;]+)/im)
+          || `${rawTranscript || ''}\n${quickNotes || ''}`.match(/\b(?:tem|com|idade(?:\s+de)?)\s+(\d{1,2}\s*(?:mes(?:es)?(?:\s+e\s+\d{1,2}\s*d(?:ias?)?)?|anos?(?:\s+e\s+\d{1,2}\s*mes(?:es)?)?|dias?))\b/i);
         if (objAgeMatch) pueriHeaderAge = objAgeMatch[1].trim();
       }
       const expectedPueriTitle = pueriHeaderAge
         ? `## CONSULTA DE PUERICULTURA - ${pueriHeaderAge.toUpperCase()}${pueriIcSuffix.toUpperCase()} ##`
         : '## CONSULTA DE PUERICULTURA ##';
 
-      if (!/^\s*##\s*CONSULTA DE PUERICULTURA\b[^\n]*##/im.test(text)) {
+      if (!/^\s*##\s*CONSULTA DE PUERICULTURA\b[^\n]*##/im.test(text) || /\[[^\]]*IDADE[^\]]*\]/i.test(text.slice(0, 160))) {
         if (/^\s*##\s*[^\n#]+##/i.test(text)) {
           text = text.replace(/^\s*##\s*[^\n#]+##/i, expectedPueriTitle);
         } else {
@@ -5816,12 +5974,36 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
       const pueriSubjSplit = text.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
       if (pueriSubjSplit) {
-        const hdrBeforeSubj = pueriSubjSplit[1];
-        const hasSingleHashLine = hdrBeforeSubj.split('\n').some(l => /^#\s*[^#]/.test(l.trim()));
-        if (!hasSingleHashLine) {
-          text = `${hdrBeforeSubj.trimEnd()}\n\n# MUC:\n# Alergias:\n# Vacinas:\n\n${pueriSubjSplit[2].trimStart()}`;
+        let hdrBeforeSubj = pueriSubjSplit[1];
+        const missingPueriFields = [];
+        if (!/^#\s*MUC\s*:/im.test(hdrBeforeSubj)) missingPueriFields.push('# MUC:');
+        if (!/^#\s*Alergias?\s*:/im.test(hdrBeforeSubj)) missingPueriFields.push('# Alergias:');
+        if (!/^#\s*Vacinas?\s*:/im.test(hdrBeforeSubj)) missingPueriFields.push('# Vacinas:');
+        if (missingPueriFields.length > 0) {
+          hdrBeforeSubj = `${hdrBeforeSubj.trimEnd()}\n${missingPueriFields.join('\n')}`;
+          text = `${hdrBeforeSubj.trimEnd()}\n\n${pueriSubjSplit[2].trimStart()}`;
         }
       }
+    }
+
+    // 5.6 Garantia determinística dos campos "#" estruturais nos demais modelos com cabeçalho "#"
+    const ensureHeaderFieldBeforeSubj = (fieldRe, lineToAdd) => {
+      const mSubj = text.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
+      if (!mSubj) return;
+      if (!fieldRe.test(mSubj[1])) {
+        text = `${mSubj[1].trimEnd()}\n${lineToAdd}\n\n${mSubj[2].trimStart()}`;
+      }
+    };
+    if (templateId === 'geral' || templateId === 'visita_domiciliar' || (templateId === 'interconsulta' && (!soapSubtypeHeader || !/resumid/i.test(soapSubtypeHeader)))) {
+      ensureHeaderFieldBeforeSubj(/^#\s*MUC\s*:/im, '# MUC:');
+      if (templateId !== 'interconsulta') {
+        ensureHeaderFieldBeforeSubj(/^#\s*(?:Tabagist[ao]|Ex-?tabagista|Nega\s+tabagismo)\b/im, '# Tabagista:');
+      }
+      ensureHeaderFieldBeforeSubj(/^#\s*(?:Alergias?|Nega\s+alergias)\b/im, '# Alergias:');
+    } else if (templateId === 'prenatal') {
+      ensureHeaderFieldBeforeSubj(/^#\s*MUC\s*:/im, '# MUC:');
+      ensureHeaderFieldBeforeSubj(/^#\s*(?:Tabagist[ao]|Ex-?tabagista|Nega\s+tabagismo)\b/im, '# Tabagista:');
+      ensureHeaderFieldBeforeSubj(/^#\s*(?:Alergias?|Nega\s+alergias)\b/im, '# Alergias:');
     }
 
     // 6. Se houver Evolução Anterior colada, garante que NENHUMA "#" anterior, NENHUMA patologia crônica/importante da AVALIAÇÃO anterior,
@@ -5829,6 +6011,16 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const parsedPrev = (previousConsultationText && window.parsePreviousConsultationData)
       ? window.parsePreviousConsultationData(previousConsultationText)
       : null;
+    const prevNonStructuralHashes = [];
+    if (parsedPrev) {
+      for (const line of [...(parsedPrev.headerLines || []), ...(parsedPrev.promotedFromAvaliacao || [])]) {
+        const t = String(line || '').trim();
+        if (!t.startsWith('#') || t === '#') continue;
+        if (window.isStructuralHashLine && window.isStructuralHashLine(t)) continue;
+        if (window.isAcuteHeaderCondition && window.isAcuteHeaderCondition(t)) continue;
+        prevNonStructuralHashes.push(t);
+      }
+    }
 
     if (parsedPrev) {
       // 6a. Garante que se a evolução anterior tinha "# IG ... POR ECO COM ... EM DD/MM/AAAA" e a IA omitiu a parte da ECO, ela seja restaurada
@@ -6079,6 +6271,34 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               skippingAcuteCondition = true;
               continue;
             }
+            // Se havia Evolução Anterior com lista "#" definida, não promove diagnósticos novos da consulta de hoje para as "#" sem lastro de antecedente prévio
+            const hasDefinedPrevHashList = prevNonStructuralHashes.length > 0
+              || /#\s*Nega\s+comorbidades/i.test(previousConsultationText || '');
+            if (hasDefinedPrevHashList && !/^#\s*Nega\s+comorbidades/i.test(cleanCondTrim)) {
+              const inPrev = prevNonStructuralHashes.some(p =>
+                window.areMedicalConditionsEquivalent
+                  ? window.areMedicalConditionsEquivalent(p, cleanCondTrim)
+                  : normalizeHeaderCond(p) === normalizeHeaderCond(cleanCondTrim)
+              );
+              const isKnownChronicOrOngoing = (window.isChronicOrImportantCondition && window.isChronicOrImportantCondition(cleanCondTrim))
+                || /\b(?:gercon|aguardando|encaminhad|investiga[çc][ãa]o|em\s+acompanhamento|conhecid[oa]|pr[ée]vi[oa]|cr[ôo]nic[oa]|antecedente|hist[óo]rico)\b/i.test(cleanCondTrim);
+              const rawCondName = cleanCondTrim.replace(/^#\s*/, '').trim();
+              const escCond = rawCondName.slice(0, 18).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const inQuickNotesHash = Boolean(quickNotes && new RegExp(`(?:^|\\n)\\s*#\\s*${escCond}`, 'i').test(quickNotes));
+              const antecedentEvidence = `${rawTranscript || ''}\n${quickNotes || ''}`
+                .toLowerCase()
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+              const condKeywords = rawCondName
+                .toLowerCase()
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .split(/\s+/)
+                .filter(w => w.length >= 4 && !/^(?:tipo|grau|leve|moderado|grave|estagio|cronica|cronico)$/.test(w));
+              const hasExplicitAntecedent = condKeywords.some(kw => new RegExp(`\\b(?:antecedente(?:s)?\\s+de|historico\\s+previo\\s+de|portador(?:a)?\\s+de|diagnostico\\s+previo\\s+de|ja\\s+tinha|faz\\s+acompanhamento\\s+para)\\b[^.\\n]{0,45}\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(antecedentEvidence));
+              if (!inPrev && !isKnownChronicOrOngoing && !inQuickNotesHash && !hasExplicitAntecedent) {
+                skippingAcuteCondition = true;
+                continue;
+              }
+            }
             if (window.areMedicalConditionsEquivalent) {
               const isDupCond = seenConditionHashes.some(prevH => window.areMedicalConditionsEquivalent(prevH, cleanCondTrim));
               if (isDupCond) {
@@ -6281,7 +6501,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
               out.push('# Histórico do parto');
               if (capurroLine) out.push(capurroLine);
-              if (birthMeasuresLine) out.push(birthMeasuresLine);
+              if (birthMeasuresLine && /\d/.test(birthMeasuresLine)) out.push(birthMeasuresLine);
               if (apgarLine) out.push(apgarLine);
               for (const ob of otherBirthLines) out.push(ob);
               continue;
@@ -6399,8 +6619,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         );
       }
 
-      if (/\nOBJETIVO\b/i.test(text)) {
-        const objMatch = text.match(/(\nOBJETIVO\s*\n[^\n]*\n)([\s\S]*?)(\n\s*(?:EXAMES|AVALIAÇÃO|CONDUTA)\b|$)/i);
+      if (/(?:^|\n)OBJETIVO\b/i.test(text)) {
+        const objMatch = text.match(/((?:^|\n)OBJETIVO\s*\n[^\n]*\n)([\s\S]*?)(\n\s*(?:EXAMES|AVALIAÇÃO|CONDUTA)\b|$)/i);
         if (objMatch) {
           const classifyObjFamily = (lineStr) => {
             const tr = String(lineStr || '').trim();
@@ -6834,7 +7054,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     // 1.2 Garante padronização dos títulos de seções em formatos diversos/antigos para o padrão oficial UBS (SOAP)
     text = text
-      .replace(/^[ \t]*\*{1,2}[ \t]*(SUBJETIVO|OBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?|EXAMES\s+COMPLEMENTARES|ULTRASSONOGRAFIA|AVALIA[ÇC][ÃA]O|CONDUTA|PLANO)[ \t]*\*{1,2}[ \t]*:?[ \t]*$/gim, '$1')
+      .replace(/^[ \t]*(?:#{1,4}[ \t]*|\*{1,2}[ \t]*)?(?:\d+[\.\-\)][ \t]*)?(SUBJETIVO|OBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?|EXAMES\s+COMPLEMENTARES|ULTRASSONOGRAFIA|RASTREAMENTOS|AVALIA[ÇC][ÃA]O(?:\s+E\s+CRIT[ÉE]RIOS)?|CONDUTA|PLANO)[ \t]*:?[ \t]*(?:\*{1,2}|#{1,4})?[ \t]*:?[ \t]*$/gim, (_, hdr) => hdr.trim().toUpperCase())
       .replace(/^(?:\d+[\.\-\)]\s*)?S\s*[:\-]\s*/gim, 'SUBJETIVO\n')
       .replace(/^(?:\d+[\.\-\)]\s*)?ANAMNESE\s*[:\-]?\s*$/gim, 'SUBJETIVO')
       .replace(/^(?:\d+[\.\-\)]\s*)?O\s*[:\-]\s*/gim, 'OBJETIVO\n')
@@ -6852,12 +7072,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/^[ \t]*(?:\d+[\.\-\)]\s*)?Plano[ \t]*$/gm, 'PLANO');
 
     // 1.3 Se for Consulta Geral (SOAP) e faltar os campos # Alergias: ou # Tabagista: no cabeçalho, garante sua estrutura
-    if (templateId === 'geral' && /SUBJETIVO\b/i.test(text)) {
+    if (templateId === 'geral' && /(?:^|\n)\s*SUBJETIVO\b/i.test(text)) {
       if (!/#\s*(?:Tabagist[ao]|Ex-?tabagista|Nega\s+tabagismo)\b/i.test(text)) {
-        text = text.replace(/(\n\s*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b)/i, '\n# Tabagista:\n$1');
+        text = text.replace(/(?:^|\n)(\s*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b)/i, (_, sub) => `\n# Tabagista:\n${sub.trimStart()}`).replace(/^\n+/, '');
       }
       if (!/#\s*(?:Alergias?|Nega\s+alergias)\b/i.test(text)) {
-        text = text.replace(/(\n\s*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b)/i, '\n# Alergias:\n$1');
+        text = text.replace(/(?:^|\n)(\s*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b)/i, (_, sub) => `\n# Alergias:\n${sub.trimStart()}`).replace(/^\n+/, '');
       }
     }
 
@@ -6866,14 +7086,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     // 2.1 Normalização determinística do bloco OBJETIVO: mantém siglas padronizadas fixas e bloqueia
     // rigorosamente sinais vitais numéricos e sistemas do exame físico inventados que NÃO constam no áudio/notas de hoje!
-    const objSectionMatch = text.match(/(\nOBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?\s*\n)([\s\S]*?)(\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|RASTREAMENTOS|AVALIAÇÃO|CONDUTA|PLANO)\b|$)/i);
+    const objSectionMatch = text.match(/(^|\n)(OBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?\s*\n)([\s\S]*?)(\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|RASTREAMENTOS|AVALIAÇÃO|CONDUTA|PLANO)\b|$)/i);
     if (objSectionMatch) {
-      const objHeader = objSectionMatch[1];
-      let objBody = (objSectionMatch[2] || '').replace(
+      const objHeader = `${objSectionMatch[1] || ''}${objSectionMatch[2]}`;
+      let objBody = (objSectionMatch[3] || '').replace(
         /([.;|])\s+(?=(?:AP|AC|ABD|MMII|SN|Pele|Extremidades|Ectoscopia(?:\s+ocular)?|Otoscopia|Oroscopia|Olhos?|Cavidade\s+oral|Tireoide|Pesco[çc]o|Linfonodos|Mamas?|Genit[áa]lia|Osteomuscular|Marcos\s+do\s+desenvolvimento|Fontanelas?)\s*:|(?:Fontanelas?\s+normotensas|Sem\s+sinais\s+de\s+desidrata[çc][ãa]o)\b)/gi,
         '$1\n'
       );
-      const objTail = objSectionMatch[3] || '';
+      const objTail = objSectionMatch[4] || '';
       const isPueri = templateId === 'puericultura' || /CONSULTA DE PUERICULTURA/i.test(text);
       const isPrenatal = templateId === 'prenatal' || /CONSULTA DE PRÉ-NATAL/i.test(text);
       const isLgbt = templateId === 'lgbt_primeira' || templateId === 'lgbt_seguimento';
@@ -6912,16 +7132,36 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (unit === 0) return [tenWord];
         return (SPOKEN_PT_UNITS[unit] || []).map(u => `${tenWord} e ${u}`);
       };
-      const hasSpokenNumberMatch = (numStr) => {
+      const hasSpokenNumberMatch = (numStr, labelHint = '') => {
         const cleanStr = String(numStr || '').trim();
         if (!cleanStr) return false;
         if (normObjEvidence.includes(cleanStr)) return true;
         const [intRaw, decRaw] = cleanStr.split('.');
         const intPart = parseInt(intRaw, 10);
+        const floatVal = parseFloat(cleanStr);
         if (isNaN(intPart)) return false;
         if (intPart >= 10 && new RegExp(`\\b${intPart}\\b`).test(normObjEvidence)) return true;
         const words = getSpokenPtWords(intPart);
         if (words.some(w => new RegExp(`\\b${w}\\b`).test(normObjEvidence))) return true;
+        // Pesos infantis < 25 kg falados em gramas ("7800g", "8920 g") ou "7 quilos e 800"
+        if (!isNaN(floatVal) && floatVal > 0 && floatVal < 25 && /\b(?:peso|kg|quilo)/i.test(labelHint)) {
+          const gramsVal = Math.round(floatVal * 1000);
+          if (new RegExp(`\\b${gramsVal}\\b`).test(normObjEvidence)) return true;
+          if (new RegExp(`\\b${intPart}\\s*(?:kg|quilos?)(?:\\s*e\\s*\\d+)?`).test(normObjEvidence)) return true;
+        }
+        // Conversão m <-> cm (ex.: 1.65 m <-> 165 cm)
+        if (!isNaN(floatVal) && /\b(?:altura|estatura|comprimento|cm|m)\b/i.test(labelHint)) {
+          if (floatVal >= 1.0 && floatVal <= 2.3) {
+            const cmVal = Math.round(floatVal * 100);
+            if (new RegExp(`\\b${cmVal}\\b`).test(normObjEvidence)) return true;
+          } else if (floatVal >= 40 && floatVal <= 230) {
+            const mVal = (floatVal / 100).toFixed(2);
+            if (normObjEvidence.includes(mVal)) return true;
+            const mInt = Math.floor(floatVal / 100);
+            const mDec = Math.round(floatVal % 100);
+            if (mInt >= 1 && new RegExp(`\\b${mInt}\\s*(?:m|metro[s]?)\\s*(?:e\\s*)?${String(mDec).padStart(2, '0')}\\b`).test(normObjEvidence)) return true;
+          }
+        }
         // Aceita frações faladas com ",5" -> "e meio" / "e meia" (ex.: 7.5 -> "7 e meio" ou "sete e meio")
         if (decRaw && /^50*$/.test(decRaw)) {
           if (new RegExp(`\\b${intPart}\\s+e\\s+mei[oa]\\b`).test(normObjEvidence)) return true;
@@ -6952,7 +7192,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
         const nums = primaryChunk.match(/\b\d+(?:\.\d+)?\b/g) || [];
         if (nums.length === 0) return true;
-        return nums.some(n => hasSpokenNumberMatch(n));
+        return nums.some(n => hasSpokenNumberMatch(n, primaryChunk));
       };
 
       const isVitalLabelRe = /^(PA|FC|FR|Tax|SpO2|HGT|Peso(?:\s+referid[oa])?|Altura(?:\/Comprimento)?|Estatura(?:\/Comprimento)?|Comprimento|IMC(?:\s*\([^)]*\))?|PC(?:\s*\([^)]*\))?|Per[íi]metro\s+cef[áa]lico(?:\s*\([^)]*\))?|Circunfer[êe]ncia(?:\s+[A-Za-zÀ-ÿ]+)?|AU|BCF)\s*:/i;
@@ -7020,6 +7260,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (!cTrim || isUnexaminedPlaceholder(cTrim)) continue;
             const hasDigits = /\d/.test(cTrim);
             if (!hasDigits) {
+              const valAfterColon = cTrim.replace(/^[^:]+:\s*/, '').trim();
+              if (/^(?:mmhg|bpm|ipm|irpm|kg|g|cm|m|%|°c|mm|\.{2,}|\[[^\]]*\])?$/i.test(valAfterColon)) {
+                continue;
+              }
               keptChunks.push(cTrim);
               continue;
             }
@@ -7106,7 +7350,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const isHomeSummaryLineRe = /(?:m[ée]dias?\s+domiciliar(?:es)?|aferi[çc][õo]es?\s+domiciliar(?:es)?|caderneta\s+de|em\s+domic[íi]lio).*\b(?:PA|press[ãa]o|HGT|glicemia|mmHg|mg\/dL)\b|\b(?:PA|press[ãa]o|HGT|glicemia)\b.*(?:m[ée]dias?\s+domiciliar(?:es)?|aferi[çc][õo]es?\s+domiciliar(?:es)?|em\s+domic[íi]lio)/i;
 
     const appendLineToSubjetivo = (evoText, lineToInsert) => {
-      if (!lineToInsert || !/\n\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(evoText)) return evoText;
+      if (!lineToInsert || !/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(evoText)) return evoText;
       const objBoundary = evoText.match(/(\n\s*(?:\d+\.\s*)?OBJETIVO\b)/i);
       if (objBoundary) {
         const beforeObj = evoText.slice(0, objBoundary.index).trimEnd();
@@ -7126,9 +7370,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     };
 
     const rescuedFromObjOrExams = [];
-    if (/\n\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
+    if (/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
       // 3a. Verifica no bloco OBJETIVO
-      const objBlockMatch = text.match(/(\nOBJETIVO\s*\n)([\s\S]*?)(\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|AVALIAÇÃO|CONDUTA|PLANO)\b|$)/i);
+      const objBlockMatch = text.match(/((?:^|\n)OBJETIVO\s*\n)([\s\S]*?)(\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|AVALIAÇÃO|CONDUTA|PLANO)\b|$)/i);
       if (objBlockMatch) {
         const keptObj = [];
         for (const l of (objBlockMatch[2] || '').split('\n')) {
@@ -7178,7 +7422,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText, isPosteriorFlag, posteriorDateStr);
 
     // 3.1 Garantia determinística de importação do Controle de HGT e Controle de PA descritos nas Anotações Rápidas
-    if (quickNotes && quickNotes.trim() && /\n\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
+    if (quickNotes && quickNotes.trim() && /(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
       const extractTypedHomeControls = (notesRaw) => {
         const noteLines = String(notesRaw || '').split(/\r?\n/);
         const hgtItems = [];
@@ -7268,7 +7512,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       };
 
       const typedControls = extractTypedHomeControls(quickNotes);
-      const subjBlock = text.match(/\n\s*(?:\d+\.\s*)?SUBJETIVO\s*\n([\s\S]*?)(?=\n\s*(?:\d+\.\s*)?(?:OBJETIVO|EXAMES|ULTRASSONOGRAFIA|AVALIAÇÃO|CONDUTA)\b|$)/i);
+      const subjBlock = text.match(/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\s*\n([\s\S]*?)(?=\n\s*(?:\d+\.\s*)?(?:OBJETIVO|EXAMES|ULTRASSONOGRAFIA|AVALIAÇÃO|CONDUTA)\b|$)/i);
       const subjBodyNow = subjBlock ? subjBlock[1] : '';
 
       const hasValuesRepresented = (sourceVal, targetText) => {
@@ -7417,7 +7661,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     // Remove boilerplate genérico, placeholder de prompt ou clichê da seção PLANO (somente quando "PLANO" está sozinho em sua própria linha)
     spacedText = spacedText
       .replace(/\n+^[ \t]*PLANO[ \t]*\n+[ \t]*(?:\[Apenas se o m[ée]dico citou[^\]]*\]|Seguimento ambulatorial na APS(?: conforme necessidade cl[íi]nica)?\.?|Sem pend[êe]ncias(?: futuras)?\.?|Nenhuma a[çc][ãa]o futura espec[íi]fica\.?)[ \t]*$/gim, '')
-      .replace(/\n+^[ \t]*PLANO[ \t]*$(?=\s*$)/gim, '');
+      .replace(/\n+[ \t]*PLANO[ \t\n]*$/i, '');
 
     const cienteLineRe = /^(?:(?:Paciente|Familiar|Respons[áa]vel|Gestante|M[ãa]e|Pai|Cuidador(?:a)?)\s+)?ciente(?:,\s*concordante(?:\s+e\s+sem\s+d[úu]vidas)?|\s+e\s+concordante|\s+das?\s+orienta[çc][õo]es|\s+e\s+sem\s+d[úu]vidas)?\.?$/i;
     const explicitPlanPrefixRe = /^(?:Plano(?:\s+(?:futuro|de\s+seguimento|de\s+cuidados|terap[êe]utico\s+futuro|para\s+a?\s*pr[óo]xima\s+consulta))?|Planejamento(?:\s+futuro)?|Pr[óo]xima\s+consulta|No\s+pr[óo]ximo\s+retorno|A[çc][õo]es?\s+futuras?)\s*[:\-–]\s*/i;
@@ -7768,9 +8012,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       // 2) Tier 1: Todos os modelos Full clínicos (Hydrogen, 3.5 Flash, 2.5 Flash, 3 Flash, 3.8/3.6 Flash) em TODAS as chaves (sempre escolhendo a chave com MENOS uso hoje para balancear carga e evitar 429/RPM)!
       // 3) Tier 2: Modelos Flash-Lite APENAS como último recurso, depois que TODAS as chaves esgotaram/falharam nos modelos Full!
       const perKeyModels = await Promise.all(
-        keysToTry.map((k, idx) => invalidKeyIndices.has(idx) ? Promise.resolve([]) : getActiveGeminiModels(k))
+        keysToTry.map((k, idx) => invalidKeyIndices.has(idx) ? Promise.resolve([]) : getActiveGeminiModels(k, options))
       );
       const preferredModel = (localStorage.getItem('ubs_preferred_model') || 'auto').replace(/^models\//, '');
+      const excludeModelsSet = new Set((options.excludeModels || []).map(m => String(m || '').replace(/^models\//, '').trim()).filter(Boolean));
       const quotaMap = loadTodayPerKeyQuotaMap();
       const cooldownNow = Date.now();
 
@@ -7782,6 +8027,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         const keyQuota = quotaMap[kHash] || { totalRequests: 0, byModel: {} };
         const modelsForKey = perKeyModels[kIdx] || [];
         for (const model of modelsForKey) {
+          if (excludeModelsSet.has(model) && modelsForKey.some(m => !excludeModelsSet.has(m))) {
+            continue;
+          }
           const normM = normalizeModelForQuota(model);
           const isPref = preferredModel && preferredModel !== 'auto' && model === preferredModel;
           const isLite = model.includes('lite');
@@ -7863,7 +8111,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (disableToolsForThisModel) {
               delete bodyForModel.tools;
             }
-            if (!options.disableThinking && !disableThinkingForThisModel && !model.includes('lite') && !model.includes('live') && !model.includes('transcribe') && !model.includes('gemma') && (model.startsWith('gemini-2.5') || model.startsWith('gemini-3') || model.includes('hydrogen')) && !bodyForModel.generationConfig.thinkingConfig) {
+            if (!options.disableThinking && !disableThinkingForThisModel && !model.includes('lite') && !model.includes('live') && !model.includes('transcribe') && !model.includes('gemma') && (model.startsWith('gemini-2.5') || model.startsWith('gemini-3')) && !bodyForModel.generationConfig.thinkingConfig) {
               bodyForModel.generationConfig.thinkingConfig = { thinkingBudget: options.thinkingBudget || 512 };
             }
 
@@ -8126,13 +8374,26 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           try {
             if (onStatusUpdate) onStatusUpdate(`⚡ Fallback de emergência (${formatModelName(gemmaModel)})...`);
             const sysInstr = requestBody?.systemInstruction?.parts?.map(p => p.text || '').join('\n').trim() || '';
+            const expectsJson = requestBody?.generationConfig?.responseMimeType === 'application/json';
+            const jsonInstruction = expectsJson
+              ? '\n\nRESPONDA ESTRITAMENTE EM JSON VÁLIDO PURO { ... } (sem texto introdutório antes das chaves e sem blocos markdown ```json).'
+              : '';
             const gemmaContents = Array.isArray(requestBody.contents)
               ? requestBody.contents.map((c, idx) => {
-                  if (idx === 0 && sysInstr && c?.role === 'user' && Array.isArray(c.parts)) {
-                    return {
-                      ...c,
-                      parts: [{ text: `${sysInstr}\n\n${c.parts[0]?.text || ''}` }, ...c.parts.slice(1)]
-                    };
+                  if (idx === 0 && c?.role === 'user' && Array.isArray(c.parts)) {
+                    const firstText = sysInstr ? `${sysInstr}\n\n${c.parts[0]?.text || ''}` : (c.parts[0]?.text || '');
+                    const patchedFirst = { ...c.parts[0], text: firstText };
+                    if (jsonInstruction) {
+                      const lastPartIdx = c.parts.length - 1;
+                      const outParts = [patchedFirst, ...c.parts.slice(1)];
+                      if (typeof outParts[lastPartIdx]?.text === 'string') {
+                        outParts[lastPartIdx] = { ...outParts[lastPartIdx], text: `${outParts[lastPartIdx].text}${jsonInstruction}` };
+                      } else {
+                        outParts.push({ text: jsonInstruction.trim() });
+                      }
+                      return { ...c, parts: outParts };
+                    }
+                    return { ...c, parts: [patchedFirst, ...c.parts.slice(1)] };
                   }
                   return c;
                 })
@@ -8903,7 +9164,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             c.cidCiapCodes,
             c.templateId,
             c.previousConsultationText || '',
-            c.soapSubtypeHeader || ''
+            c.soapSubtypeHeader || '',
+            c.patientAge || '',
+            c.patientSex || '',
+            c.rawTranscript || '',
+            c.vdVisitDate || '',
+            c.quickNotes || '',
+            c.zScoreSummary || '',
+            Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
+            c.preTranscribedExamsText || '',
+            Boolean(c.isPosteriorRecord),
+            c.posteriorDateStr || ''
           );
           c.evolutionText = cleanText;
           c.cidCiapCodes = codes;
@@ -8924,7 +9195,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             c.cidCiapCodes,
             c.templateId,
             c.previousConsultationText || '',
-            c.soapSubtypeHeader || ''
+            c.soapSubtypeHeader || '',
+            c.patientAge || '',
+            c.patientSex || '',
+            c.rawTranscript || '',
+            c.vdVisitDate || '',
+            c.quickNotes || '',
+            c.zScoreSummary || '',
+            Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
+            c.preTranscribedExamsText || '',
+            Boolean(c.isPosteriorRecord),
+            c.posteriorDateStr || ''
           );
           if (cleanText !== c.evolutionText) {
             c.evolutionText = cleanText;
@@ -8935,7 +9216,22 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
         // Se for uma consulta SOAP (não Pré-Natal) que tinha evolução anterior colada e copiou exames antigos por engano, limpa os exames antigos!
         if (c.templateId !== 'prenatal' && c.previousConsultationText && /(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA)/i.test(c.evolutionText)) {
-          const cleanedSoap = enforcePreviousHeaderAndExams(c.evolutionText, c.previousConsultationText, c.templateId);
+          const cleanedSoap = enforcePreviousHeaderAndExams(
+            c.evolutionText,
+            c.previousConsultationText,
+            c.templateId,
+            c.soapSubtypeHeader || '',
+            c.patientAge || '',
+            c.patientSex || '',
+            c.rawTranscript || '',
+            c.vdVisitDate || '',
+            c.quickNotes || '',
+            c.zScoreSummary || '',
+            Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
+            c.preTranscribedExamsText || '',
+            Boolean(c.isPosteriorRecord),
+            c.posteriorDateStr || ''
+          );
           if (cleanedSoap !== c.evolutionText) {
             c.evolutionText = cleanedSoap;
             needsSave = true;
@@ -8971,7 +9267,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             c.patientSex || '',
             c.rawTranscript || '',
             c.vdVisitDate || '',
-            c.quickNotes || ''
+            c.quickNotes || '',
+            c.zScoreSummary || '',
+            Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
+            c.preTranscribedExamsText || '',
+            Boolean(c.isPosteriorRecord),
+            c.posteriorDateStr || ''
           );
           if (cleanText !== c.evolutionText) {
             c.evolutionText = cleanText;
@@ -9070,7 +9371,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const restAudioModels = rawList
             .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
             .map(m => (m.name || '').replace(/^models\//, ''))
-            .filter(n => n && (n.includes('flash') || n.includes('hydrogen')) && !/tts|embedding|imagen|banana|image|veo|robotics|computer-use|1\.0|1\.5|2\.0|3\.7|live|native-audio-dialog|omni/i.test(n));
+            .filter(n => n && n.includes('flash') && !/tts|embedding|imagen|banana|image|veo|robotics|computer-use|1\.0|1\.5|2\.0|3\.7|live|native-audio-dialog|omni|hydrogen/i.test(n));
           const liveModels = rawList
             .filter(m => (m.supportedGenerationMethods || []).includes('bidiGenerateContent'))
             .map(m => (m.name || '').replace(/^models\//, ''))
@@ -10783,7 +11084,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       btn.innerHTML = '⏳ Verificando no Google...';
     }
 
-    const modelsToProbe = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3-flash'];
+    const modelsToProbe = ['gemini-2.5-flash', 'gemini-3-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 
     const syncDiscoveredModelsToSelect = (modelsList) => {
       const sel = document.getElementById('preferredModelSelect');
@@ -11927,6 +12228,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const id = selEl ? selEl.value : '';
       if (id && state.templates[id] && taEl) {
         state.templates[id].templateText = taEl.value;
+        state.templates[id].isCustomEdited = true;
         saveTemplatesToLocal();
         showToast('✅ Modelo atualizado!');
         const tModal = document.getElementById('templatesModal');
@@ -11937,6 +12239,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (confirm('Restaurar todos os 9 modelos para o texto original padrão?')) {
         localStorage.removeItem('ubs_custom_templates_v10');
         localStorage.removeItem('ubs_custom_templates_v11');
+        localStorage.removeItem('ubs_custom_templates_v12');
         loadCustomOrDefaultTemplates();
         openTemplateEditorModal();
         showToast('🔄 Modelos originais restaurados!');
@@ -12105,12 +12408,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     // (jamais casa palavras comuns como "avaliação" ou "conduta" dentro de frases).
     const lines = String(fullText || '').split('\n');
     const reTitle = {
-      subjetivo: /^\s*(?:4\.\s*)?SUBJETIVO\s*:?\s*$/,
-      objetivo: /^\s*(?:5\.|6\.\s*)?OBJETIVO(?:\s*\(EXAME FÍSICO\))?\s*:?\s*$/,
-      exames: /^\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA)\s*:?\s*$/,
-      avaliacao: /^\s*(?:7\.|8\.|9\.\s*)?AVALIAÇÃO\s*:?\s*$/,
-      conduta: /^\s*(?:10\.\s*)?CONDUTA\s*:?\s*$/,
-      plano: /^\s*(?:11\.\s*)?PLANO\s*:?\s*$/
+      subjetivo: /^\s*(?:#+\s*|\*\*?)?(?:4\.\s*)?SUBJETIVO[:*#\s]*$/,
+      objetivo: /^\s*(?:#+\s*|\*\*?)?(?:5\.|6\.\s*)?OBJETIVO(?:\s*\(EXAME FÍSICO\))?[:*#\s]*$/,
+      exames: /^\s*(?:#+\s*|\*\*?)?(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA)[:*#\s]*$/,
+      avaliacao: /^\s*(?:#+\s*|\*\*?)?(?:7\.|8\.|9\.\s*)?AVALIAÇÃO(?:\s+E\s+CRITÉRIOS)?[:*#\s]*$/,
+      conduta: /^\s*(?:#+\s*|\*\*?)?(?:10\.\s*)?CONDUTA[:*#\s]*$/,
+      plano: /^\s*(?:#+\s*|\*\*?)?(?:11\.\s*)?PLANO[:*#\s]*$/
     };
     if (!reTitle[sectionKey]) return fullText;
     const order = ['subjetivo', 'objetivo', 'exames', 'avaliacao', 'conduta', 'plano'];

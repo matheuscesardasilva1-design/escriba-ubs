@@ -39,11 +39,10 @@ Ciente, concordante e sem dúvidas`
     description: 'Acompanhamento de Pré-Natal de Risco Habitual ou Alto Risco na UBS.',
     templateText: `## CONSULTA DE PRÉ-NATAL ##
 # G PV PC A
-# IG  POR ECO COM  SEM EM 
+# IG: 
 # TS: 
 # TOXO: 
 # SOROLOGIAS:
-- 
 # VACINAS:
 - DT: 
 - DTPA: 
@@ -57,27 +56,20 @@ Ciente, concordante e sem dúvidas`
 # Alergias: 
 
 SUBJETIVO
-Paciente vem em consulta de pré-natal. Paciente refere estar bem, sem queixas. Nega sangramento vaginal. Nega perda de líquido. Nega febre. Nega cefaleia e escotomas. Nega disúria, polaciúria e incontinência urinária. Fazendo uso corretamente de sulfato ferroso. Sem demais queixas
+Paciente vem em consulta de pré-natal. [Descrever queixas/intercorrências se houver, ou se assintomática e sem intercorrências, com negativos pertinentes realmente indagados/respondidos.]
 
 OBJETIVO
 BEG, LOC, MUC
-AU:  CM
-BCF:  BPM
-MF: 
-Edema em membros inferiores: 
-Peso: 
-PA:  mmHg
 ABD: Globoso, indolor a palpação superficial e profunda
 
 AVALIAÇÃO
-Gestação de risco habitual em curso ou alto risco
+Gestação em acompanhamento de pré-natal
 
 CONDUTA
 Parabenizo paciente sobre acompanhamento no PN
 Oriento sobre pródromos de TP
 Oriento sinais de alarme e, na presença, procurar atendimento médico imediatamente
 Orientações gerais
-Retorno em X dias com enfermagem ou médico
 Ciente, concordante e sem dúvidas`
   },
 
@@ -93,15 +85,7 @@ Ciente, concordante e sem dúvidas`
 # MUC:
 # Alergias: 
 # Histórico do parto
-- Idade por capurro: 
-- Comprimento: cm | PC:  | PN: g | TS:  | CD: 
-- APGAR: 
-- Intercorrências: Nenhuma
 # Triagem neonatal:
->> Orelhinha: normal
->> Olhinho: normal bilateral
->> Coraçãozinho: normal (MSD % / MIE: %)
->> Pezinho: normal
 # Vacinas:
 
 SUBJETIVO
@@ -110,9 +94,6 @@ Alimentação e hábitos: [descrever aleitamento/fórmula, marca, volume/diluiç
 
 OBJETIVO
 BEG, MUC, ativo, eupneico em ar ambiente, anictérico e acianótico
-Peso: 
-Comprimento: 
-Marcos do desenvolvimento: 
 AP: MVUD, SRA. Sem esforço ventilatório
 AC: BNF, 2T, RR, SS
 ABD: Globoso, indolor à palpação superficial e profunda, sem visceromegalias
@@ -623,55 +604,72 @@ window.parsePreviousConsultationData = function(prevRawText) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
+    const cleanSectionLine = trimmed
+      .replace(/^[*#\s]+/, '')
+      .replace(/[*#\s]+$/, '')
+      .trim();
 
-    // Ignora títulos de consulta (inclusive títulos malformados com apenas um "#" na frente, ex.: "# ATENDIMENTO DA PESSOA TRANS (CONSULTA MÉDICA) ##")
-    if (/^#+\s*.*##\s*$/.test(trimmed)) {
-      currentGroup = null;
-      continue;
-    }
-    if (/^#+\s*(?:ATENDIMENTO\s+DA\s+PESSOA|CONSULTA\s+(?:GERAL|M[ÉE]DICA|DE\s+PR[ÉE]-NATAL|DE\s+PUERICULTURA|AGENDADA)|DEMANDA\s+ESPONT[ÂA]NEA|RETORNO\s+M[ÉE]DICO|VISITA\s+DOMICILIAR|INTERCONSULTA|DISCUSS[ÃA]O\s+COM\s+TELESSA[ÚU]DE|REGISTRO\s+POSTERIOR)\b/i.test(trimmed)) {
-      currentGroup = null;
-      continue;
-    }
-
-    // Reconhece cabeçalhos padrão e variações de evolução antiga/externa (incluindo #S/#O/#A/#P do PEC!)
-    if (/^(?:#+\s*|\d+[\.\-\)]\s*)?(?:SUBJETIVO|ANAMNESE|HIST[ÓO]RIA(?:\s+CL[ÍI]NICA)?|HDA|QUEIXA\s+PRINCIPAL|QP)\b|^(?:#+\s*|\d+[\.\-\)]\s*)?S(?:\s*[:\-]|\s*$)/i.test(trimmed)) {
+    // Reconhece cabeçalhos padrão e variações de evolução antiga/externa ANTES de ignorar títulos "## ... ##"
+    // (evita que "## SUBJETIVO ##" ou "## CONDUTA ##" fiquem presos em currentSection === 'header'!)
+    if (/^(?:\d+[\.\-\)]\s*)?(?:SUBJETIVO|ANAMNESE|HIST[ÓO]RIA(?:\s+CL[ÍI]NICA)?|HDA|QUEIXA\s+PRINCIPAL|QP)\s*:?$|^(?:\d+[\.\-\)]\s*)?S(?:\s*[:\-]|\s*$)/i.test(cleanSectionLine)
+      || /^(?:\d+[\.\-\)]\s*)?(?:SUBJETIVO|ANAMNESE|HDA|QUEIXA\s+PRINCIPAL)\s*[:\-]\s*/i.test(cleanSectionLine)) {
       flushUsgEntry();
       currentSection = 'subjetivo';
       continue;
     }
-    if (/^(?:#+\s*|\d+[\.\-\)]\s*)?(?:OBJETIVO|EXAME\s+F[ÍI]SICO|EXAME\s+CL[ÍI]NICO|EF)\b|^(?:#+\s*|\d+[\.\-\)]\s*)?O(?:\s*[:\-]|\s*$)/i.test(trimmed)) {
+    if (/^(?:\d+[\.\-\)]\s*)?(?:OBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?|EXAME\s+F[ÍI]SICO|EXAME\s+CL[ÍI]NICO|EF)\s*:?$|^(?:\d+[\.\-\)]\s*)?O(?:\s*[:\-]|\s*$)/i.test(cleanSectionLine)
+      || /^(?:\d+[\.\-\)]\s*)?(?:OBJETIVO|EXAME\s+F[ÍI]SICO)\s*[:\-]\s*/i.test(cleanSectionLine)) {
       flushUsgEntry();
       currentSection = 'objetivo';
       continue;
     }
-    if (/^(?:#+\s*|\d+[\.\-\)]\s*)?(?:EXAMES\s+COMPLEMENTARES|EXAMES\s+LABORATORIAIS|EXAMES|LABS|LABORAT[ÓO]RIO)\s*:?\s*$/i.test(trimmed)) {
+    const labHdrMatch = cleanSectionLine.match(/^(?:\d+[\.\-\)]\s*)?(?:EXAMES\s+COMPLEMENTARES|EXAMES\s+LABORATORIAIS|EXAMES|LABS|LABORAT[ÓO]RIO)\s*:?\s*(.*)$/i);
+    if (labHdrMatch) {
       flushUsgEntry();
       currentSection = 'exames_labs';
+      if (labHdrMatch[1] && labHdrMatch[1].trim() && !isSpuriousExamSubheader(labHdrMatch[1])) {
+        const inlineLab = labHdrMatch[1].trim();
+        labExamLines.push(inlineLab.startsWith('-') ? inlineLab : `- ${inlineLab}`);
+      }
       continue;
     }
-    if (/^(?:#+\s*|\d+[\.\-\)]\s*)?(?:ULTRASSONOGRAFIAS?(?:\s*\/\s*IMAGEM)?|ECOGRAFIAS?|EXAMES\s+DE\s+IMAGEM|IMAGEM|USG|US|RAIO-X|TC|RM)\s*:?\s*$/i.test(trimmed)) {
+    const usgHdrMatch = cleanSectionLine.match(/^(?:\d+[\.\-\)]\s*)?(?:ULTRASSONOGRAFIAS?(?:\s*\/\s*IMAGEM)?|ECOGRAFIAS?|EXAMES\s+DE\s+IMAGEM|IMAGEM|USG|US|RAIO-X|TC|RM)\s*:?\s*(.*)$/i);
+    if (usgHdrMatch) {
       flushUsgEntry();
       currentSection = 'exames_usg';
+      if (usgHdrMatch[1] && usgHdrMatch[1].trim() && !isSpuriousExamSubheader(usgHdrMatch[1])) {
+        const inlineUsg = usgHdrMatch[1].trim();
+        currentUsgEntry.push(inlineUsg.startsWith('-') ? inlineUsg : `- ${inlineUsg}`);
+      }
       continue;
     }
-    if (/^(?:\d+[\.\-\)]\s*)?(?:RASTREAMENTOS|SOROLOGIAS\s+E\s+INFECTOLOGIA|TERAPIA\s+HORMONAL)\b/i.test(trimmed)) {
+    if (/^(?:\d+[\.\-\)]\s*)?(?:RASTREAMENTOS|SOROLOGIAS\s+E\s+INFECTOLOGIA|TERAPIA\s+HORMONAL)\b/i.test(cleanSectionLine)) {
       flushUsgEntry();
       currentSection = 'other_structured';
       continue;
     }
-    const avalHdrMatch = trimmed.match(/^(?:(?:#+\s*|\d+[\.\-\)]\s*)?(?:AVALIA[ÇC][ÃA]O|HIP[ÓO]TESE(?:S)?(?:\s+DIAGN[ÓO]STICA[S]?)?|DIAGN[ÓO]STICO(?:S)?|IMPRESS[ÃA]O(?:\s+DIAGN[ÓO]STICA)?)\b|(?:#+\s*|\d+[\.\-\)]\s*)?A(?:\s*[:\-]|\s*$))\s*[:\-–]?\s*(.*)$/i);
+    const avalHdrMatch = cleanSectionLine.match(/^(?:(?:\d+[\.\-\)]\s*)?(?:AVALIA[ÇC][ÃA]O(?:\s+E\s+CRIT[ÉE]RIOS)?|HIP[ÓO]TESE(?:S)?(?:\s+DIAGN[ÓO]STICA[S]?)?|DIAGN[ÓO]STICO(?:S)?|IMPRESS[ÃA]O(?:\s+DIAGN[ÓO]STICA)?)\b|(?:\d+[\.\-\)]\s*)?A(?:\s*[:\-]|\s*$))\s*[:\-–]?\s*(.*)$/i);
     if (avalHdrMatch) {
       flushUsgEntry();
       currentSection = 'avaliacao';
       if (avalHdrMatch[1] && avalHdrMatch[1].trim()) avaliacaoLines.push(avalHdrMatch[1].trim());
       continue;
     }
-    const condHdrMatch = trimmed.match(/^(?:(?:#+\s*|\d+[\.\-\)]\s*)?(?:CONDUTA|PLANO(?:\s+TERAP[ÊE]UTICO)?|TRATAMENTO|PRESCRI[ÇC][ÃA]O|ORIENTA[ÇC][ÕO]ES|CD)\b|(?:#+\s*|\d+[\.\-\)]\s*)?P(?:\s*[:\-]|\s*$))\s*[:\-–]?\s*(.*)$/i);
+    const condHdrMatch = cleanSectionLine.match(/^(?:(?:\d+[\.\-\)]\s*)?(?:CONDUTA|PLANO(?:\s+TERAP[ÊE]UTICO)?|PLANEJAMENTO|TRATAMENTO|PRESCRI[ÇC][ÃA]O|ORIENTA[ÇC][ÕO]ES|CD)\b|(?:\d+[\.\-\)]\s*)?P(?:\s*[:\-]|\s*$))\s*[:\-–]?\s*(.*)$/i);
     if (condHdrMatch) {
       flushUsgEntry();
       currentSection = 'conduta';
       if (condHdrMatch[1] && condHdrMatch[1].trim()) condutaLines.push(condHdrMatch[1].trim());
+      continue;
+    }
+
+    // Ignora títulos de consulta no topo (inclusive títulos malformados com apenas um "#" na frente, ex.: "# ATENDIMENTO DA PESSOA TRANS (CONSULTA MÉDICA) ##")
+    if (/^#+\s*.*##\s*$/.test(trimmed)) {
+      currentGroup = null;
+      continue;
+    }
+    if (/^#+\s*(?:ATENDIMENTO\s+DA\s+PESSOA|CONSULTA\s+(?:GERAL|M[ÉE]DICA|DE\s+PR[ÉE]-NATAL|DE\s+PUERICULTURA|AGENDADA)|DEMANDA\s+ESPONT[ÂA]NEA|RETORNO\s+M[ÉE]DICO|VISITA\s+DOMICILIAR|INTERCONSULTA|DISCUSS[ÃA]O\s+COM\s+TELESSA[ÚU]DE|REGISTRO\s+POSTERIOR)\b/i.test(trimmed)) {
+      currentGroup = null;
       continue;
     }
 
@@ -1066,7 +1064,7 @@ Responda em JSON válido contendo exatamente estas chaves:
     }
   } else if (isVdTemplate) {
     if (vdVisitDate) {
-      effectiveTemplateText = effectiveTemplateText.replace(/^##\s*VISITA DOMICILIAR[^\n#]*##/im, `## VISITA DOMICILIAR EM ${vdVisitDate} - REGISTRO POSTERIOR ##`);
+      effectiveTemplateText = effectiveTemplateText.replace(/^##\s*VISITA DOMICILIAR[^\n#]*##/im, `## VISITA DOMICILIAR - DATA: ${vdVisitDate} - REGISTRO POSTERIOR ##`);
     } else {
       effectiveTemplateText = effectiveTemplateText.replace(/^##\s*VISITA DOMICILIAR[^\n#]*##/im, `## VISITA DOMICILIAR - REGISTRO POSTERIOR ##`);
     }
@@ -1159,7 +1157,8 @@ ${isLgbtTemplate ? `  * Se o médico explicou que precisa compensar a anemia ant
   * E deixe "codigos_cid_ciap": [].
 
 === LEI SUPREMA 3: OBRIGATORIEDADE DO FORMATO PADRÃO DO MODELO SELECIONADO (INDEPENDENTE DO MODELO DE IA ATIVO) ===
-- Qualquer que seja o modelo de IA em execução, é PROIBIDO inventar novos títulos de seção, alterar a ordem dos blocos ou copiar o layout de evoluções antigas!${templateObj.id === 'geral' && soapSubtypeHeader === '' ? '\n- ATENÇÃO (MODALIDADE "SEM TÍTULO ## / NENHUM" SELECIONADA): É TERMINANTEMENTE PROIBIDO escrever QUALQUER título com "## ... ##" no topo da evolução (NUNCA escreva "## MODELO SOAP ##", "## DEMANDA ESPONTÂNEA ##", "## CONSULTA DE SEGUIMENTO ##" etc.)! Comece diretamente nas linhas "#" (a única exceção é se o médico disser explicitamente "registro posterior").' : ''}
+- Qualquer que seja o modelo de IA em execução, é PROIBIDO inventar novos títulos de seção, alterar a ordem dos blocos ou copiar o layout de evoluções antigas!
+- JAMAIS coloque "#", "## ... ##", "**" ou numeração ("1.", "2.") nos títulos das seções SUBJETIVO, OBJETIVO, EXAMES COMPLEMENTARES, ULTRASSONOGRAFIA, AVALIAÇÃO, CONDUTA e PLANO — escreva cada título isolado em MAIÚSCULAS sozinho na linha!${templateObj.id === 'geral' && soapSubtypeHeader === '' ? '\n- ATENÇÃO (MODALIDADE "SEM TÍTULO ## / NENHUM" SELECIONADA): É TERMINANTEMENTE PROIBIDO escrever QUALQUER título com "## ... ##" no topo da evolução (NUNCA escreva "## MODELO SOAP ##", "## DEMANDA ESPONTÂNEA ##", "## CONSULTA DE SEGUIMENTO ##" etc.)! Comece diretamente nas linhas "#" (a única exceção é se o médico disser explicitamente "registro posterior").' : ''}
 - Se a evolução anterior fornecida estiver em qualquer outro formato (texto corrido narrativo, evolução hospitalar, resumo de alta, tópicos não-SOAP, letras S/O/A/P, prontuário antigo ou com medicações soltas em linhas "- Omeprazol..."):
   * É TERMINANTEMENTE PROIBIDO copiar, imitar ou adotar a estrutura ou layout da evolução antiga!
   * É TERMINANTEMENTE PROIBIDO copiar lista de medicações soltas com traço ("- Omeprazol 20mg...", "- Sinvastatina...") para cima da linha "# MUC:"! Todas as medicações em uso contínuo devem ficar UNIFICADAS exclusivamente dentro da linha "# MUC: ...".
@@ -1341,7 +1340,7 @@ ${isPrenatalTemplate ? `   - No PRÉ-NATAL (OBSTETRÍCIA):
      * No OBJETIVO, cite Idade cronológica/corrigida uma vez no topo, registre apenas uma linha para Comprimento/Estatura, coloque UM segmento físico por linha e não repita "[Z-Score OMS pela Idade Corrigida...]" após cada medida.
      * NÃO invente "PC:" (Perímetro Cefálico) de rascunho/consulta anterior se PC não foi aferido/citado hoje ou preenchido no sistema.
      * Importe TODOS os dados de "=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===" e "=== DADOS EXTRAS / NOTAS RÁPIDAS ===" sem omitir alimentação, marcos, sono, evacuações, telas, creche ou queixas.` : ''}${isVdTemplate ? `   - Na VISITA DOMICILIAR:
-     * Só coloque data no título ("## VISITA DOMICILIAR EM DD/MM/AAAA - REGISTRO POSTERIOR ##") se a data da visita tiver sido informada explicitamente (${vdVisitDate ? `use ${vdVisitDate}` : 'caso contrário mantenha "## VISITA DOMICILIAR - REGISTRO POSTERIOR ##" sem assumir a data de hoje'}).
+     * Só coloque data no título ("## VISITA DOMICILIAR - DATA: DD/MM/AAAA - REGISTRO POSTERIOR ##") se a data da visita tiver sido informada explicitamente (${vdVisitDate ? `use ${vdVisitDate}` : 'caso contrário mantenha "## VISITA DOMICILIAR - REGISTRO POSTERIOR ##" sem assumir a data de hoje'}).
      * QUEM ESTAVA NA VD FICA NO SUBJETIVO (NUNCA NO CABEÇALHO "#"): registre equipe/enfermagem/ACS e familiar/cuidador dentro do primeiro parágrafo do "SUBJETIVO" (sem inventar nomes nem parentesco).
      * Se houver múltiplos arquivos de áudio anexados na Visita Domiciliar, junte e analise 100% dos áudios em conjunto.
      * Preencha ao final o checklist ">> PENDÊNCIAS PARA REALIZAR NO POSTO (UBS) PÓS-VISITA:".` : ''}
