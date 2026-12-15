@@ -11153,21 +11153,84 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
   const pushConsultationsToGeminiCloud = pushConsultationsToCloud;
   const pullConsultationsFromGeminiCloud = pullConsultationsFromCloud;
 
+  function base64ToBlob(base64Str, mimeType = 'application/octet-stream') {
+    const byteChars = atob(String(base64Str || ''));
+    const bytes = new Uint8Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+      bytes[i] = byteChars.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
+  }
+
   async function exportPlantaoToFile() {
     try {
+      const MAX_AUDIO_EMBED_BYTES = 35 * 1024 * 1024;
+      const MAX_EXAM_EMBED_BYTES = 15 * 1024 * 1024;
       const all = await window.ScribeDB.getAllConsultations();
       const exportList = [];
+      let embeddedAudioCount = 0;
+      let embeddedExamCount = 0;
+      let skippedLargeAudioCount = 0;
+
       for (const c of all.slice(0, 60)) {
         const copy = { ...c };
         let embedded = false;
-        // Se o atendimento ainda não foi transcrito e tem áudio no disco, embute o áudio em base64 para poder transcrever em casa!
-        if (c.status !== 'done' && c.chunkCount > 0 && !c.audioDeleted) {
-          const blob = await window.ScribeDB.assembleAudioBlob(c.id, c.mimeType);
-          if (blob && blob.size > 0 && blob.size < 25 * 1024 * 1024) {
-            copy.embeddedAudioBase64 = await blobToBase64(blob);
-            embedded = true;
+        // Embute gravação e anexos de TODOS os atendimentos que AINDA NÃO foram evoluídos no PEC (!c.evolvedInPEC)
+        // OU que ainda não finalizaram a transcrição (status !== 'done'), permitindo clicar em "Atualizar" em outro PC!
+        const shouldEmbedMedia = !c.evolvedInPEC || c.status !== 'done';
+
+        if (shouldEmbedMedia && !c.audioDeleted) {
+          if (c.isMultiFileExternalAudio && window.ScribeDB.getAudioChunks) {
+            const chunkRecords = await window.ScribeDB.getAudioChunks(c.id);
+            const validChunks = (chunkRecords || []).filter(ch => ch && ch.blob && ch.blob.size > 0);
+            const totalBytes = validChunks.reduce((sum, ch) => sum + (ch.blob.size || 0), 0);
+            if (validChunks.length > 0 && totalBytes < MAX_AUDIO_EMBED_BYTES) {
+              const parts = [];
+              for (const ch of validChunks) {
+                parts.push({
+                  mimeType: ch.mimeType || ch.blob.type || c.mimeType || 'audio/webm',
+                  base64: await blobToBase64(ch.blob)
+                });
+              }
+              copy.embeddedAudioParts = parts;
+              embedded = true;
+              embeddedAudioCount++;
+            } else if (totalBytes >= MAX_AUDIO_EMBED_BYTES) {
+              skippedLargeAudioCount++;
+            }
+          } else if (c.chunkCount > 0) {
+            const blob = await window.ScribeDB.assembleAudioBlob(c.id, c.mimeType);
+            if (blob && blob.size > 0 && blob.size < MAX_AUDIO_EMBED_BYTES) {
+              copy.embeddedAudioBase64 = await blobToBase64(blob);
+              copy.embeddedAudioMimeType = blob.type || c.mimeType || 'audio/webm';
+              embedded = true;
+              embeddedAudioCount++;
+            } else if (blob && blob.size >= MAX_AUDIO_EMBED_BYTES) {
+              skippedLargeAudioCount++;
+            }
           }
         }
+
+        if (shouldEmbedMedia && window.ScribeDB.getExamFilesForConsultation) {
+          try {
+            const examFiles = await window.ScribeDB.getExamFilesForConsultation(c.id);
+            const embeddedExams = [];
+            for (const ef of (examFiles || [])) {
+              if (ef && ef.blob && ef.blob.size > 0 && ef.blob.size < MAX_EXAM_EMBED_BYTES) {
+                embeddedExams.push({
+                  name: ef.name || 'Laudo_Exame.pdf',
+                  mimeType: ef.mimeType || ef.blob.type || 'application/pdf',
+                  base64: await blobToBase64(ef.blob)
+                });
+              }
+            }
+            if (embeddedExams.length > 0) {
+              copy.embeddedExamFiles = embeddedExams;
+              embeddedExamCount += embeddedExams.length;
+            }
+          } catch (_) {}
+        }
+
         // CRÍTICO: se o áudio NÃO foi embutido no arquivo .ubs, zera chunkCount na cópia para o outro PC
         // nunca achar que há áudio local e apagar rawTranscript ao clicar em "Atualizar"!
         if (!embedded) {
@@ -11175,14 +11238,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           copy.audioBytes = 0;
           copy.audioDeleted = true;
         }
+        if (!copy.embeddedExamFiles || copy.embeddedExamFiles.length === 0) {
+          copy.examFileCount = 0;
+        }
         exportList.push(copy);
       }
 
-      const dataStr = JSON.stringify({
-        ubsExportVersion: 1,
+      const hasCompactBinary = embeddedAudioCount > 0 || embeddedExamCount > 0;
+      const payload = {
+        ubsExportVersion: 2,
         exportedAt: Date.now(),
         consultations: exportList
-      }, null, 2);
+      };
+      const dataStr = hasCompactBinary ? JSON.stringify(payload) : JSON.stringify(payload, null, 2);
 
       const blob = new Blob([dataStr], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -11192,7 +11260,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       a.download = `Plantao_UBS_${dateStr}.ubs.json`;
       a.click();
       setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 5000);
-      showToast(`📤 Arquivo do plantão (${exportList.length} pacientes) baixado!`);
+      const examSummary = embeddedExamCount > 0 ? ` | ${embeddedExamCount} anexo(s)` : '';
+      const skipNote = skippedLargeAudioCount > 0 ? ` (${skippedLargeAudioCount} áudio(s) >35MB omitido(s))` : '';
+      showToast(`📤 Arquivo do plantão (${exportList.length} pacientes | ${embeddedAudioCount} gravação(ões)${examSummary}) baixado!${skipNote}`);
     } catch (err) {
       alert('Erro ao exportar plantão: ' + err.message);
     }
@@ -11205,36 +11275,82 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const parsed = JSON.parse(text);
       const list = Array.isArray(parsed.consultations) ? parsed.consultations : [];
       let count = 0;
+      let importedAudioCount = 0;
 
-      for (const item of list) {
-        if (!item || !item.id) continue;
+      for (const rawItem of list) {
+        if (!rawItem || !rawItem.id) continue;
+        const item = { ...rawItem };
         const embeddedB64 = item.embeddedAudioBase64;
+        const embeddedAudioMimeType = item.embeddedAudioMimeType || item.mimeType || 'audio/webm';
+        const embeddedAudioParts = Array.isArray(item.embeddedAudioParts) ? item.embeddedAudioParts : null;
+        const embeddedExamFiles = Array.isArray(item.embeddedExamFiles) ? item.embeddedExamFiles : null;
         delete item.embeddedAudioBase64;
+        delete item.embeddedAudioMimeType;
+        delete item.embeddedAudioParts;
+        delete item.embeddedExamFiles;
 
-        if (!embeddedB64) {
+        const hasImportedSingleAudio = Boolean(embeddedB64);
+        const hasImportedMultiAudio = Boolean(embeddedAudioParts && embeddedAudioParts.length > 0);
+        const hasImportedAudio = hasImportedSingleAudio || hasImportedMultiAudio;
+        const hasImportedExams = Boolean(embeddedExamFiles && embeddedExamFiles.length > 0);
+
+        const existingChunks = window.ScribeDB.getAudioChunks ? await window.ScribeDB.getAudioChunks(item.id) : [];
+        const hasLocalAudioAlready = Boolean(existingChunks && existingChunks.some(ch => ch && ch.blob && ch.blob.size > 0));
+
+        if (!hasImportedAudio) {
           // Garante que registros importados sem áudio embutido não carreguem chunkCount fantasma do outro PC
-          const existingChunks = window.ScribeDB.getAudioChunks ? await window.ScribeDB.getAudioChunks(item.id) : [];
-          const hasLocalAudioAlready = Boolean(existingChunks && existingChunks.some(ch => ch && ch.blob && ch.blob.size > 0));
           if (!hasLocalAudioAlready) {
             item.chunkCount = 0;
             item.audioBytes = 0;
             item.audioDeleted = true;
           }
         } else {
+          if (hasLocalAudioAlready && window.ScribeDB.deleteAudioChunksOnly) {
+            await window.ScribeDB.deleteAudioChunksOnly(item.id);
+          }
           item.chunkCount = 0;
           item.audioBytes = 0;
           item.audioDeleted = false;
+          if (hasImportedMultiAudio) {
+            item.isMultiFileExternalAudio = true;
+          }
+        }
+
+        if (hasImportedExams) {
+          item.examFileCount = embeddedExamFiles.length;
         }
 
         await window.ScribeDB.saveConsultation(item);
-        if (embeddedB64) {
-          const byteChars = atob(embeddedB64);
-          const byteNumbers = new Array(byteChars.length);
-          for (let i = 0; i < byteChars.length; i++) {
-            byteNumbers[i] = byteChars.charCodeAt(i);
+
+        if (hasImportedMultiAudio) {
+          for (let idx = 0; idx < embeddedAudioParts.length; idx++) {
+            const part = embeddedAudioParts[idx];
+            if (!part || !part.base64) continue;
+            const partMime = part.mimeType || embeddedAudioMimeType;
+            const audioBlob = base64ToBlob(part.base64, partMime);
+            await window.ScribeDB.saveAudioChunk(item.id, idx, audioBlob, partMime);
           }
-          const audioBlob = new Blob([new Uint8Array(byteNumbers)], { type: item.mimeType || 'audio/webm' });
-          await window.ScribeDB.saveAudioChunk(item.id, 0, audioBlob, item.mimeType || 'audio/webm');
+          importedAudioCount++;
+        } else if (hasImportedSingleAudio) {
+          const audioBlob = base64ToBlob(embeddedB64, embeddedAudioMimeType);
+          await window.ScribeDB.saveAudioChunk(item.id, 0, audioBlob, embeddedAudioMimeType);
+          importedAudioCount++;
+        }
+
+        if (hasImportedExams && window.ScribeDB.saveExamFile) {
+          const existingExams = window.ScribeDB.getExamFilesForConsultation
+            ? await window.ScribeDB.getExamFilesForConsultation(item.id)
+            : [];
+          for (const ef of embeddedExamFiles) {
+            if (!ef || !ef.base64) continue;
+            const efMime = ef.mimeType || 'application/pdf';
+            const efName = ef.name || 'Laudo_Exame.pdf';
+            const examBlob = base64ToBlob(ef.base64, efMime);
+            const alreadyExists = existingExams.some(ex => ex && ex.name === efName && ex.size === examBlob.size);
+            if (!alreadyExists) {
+              await window.ScribeDB.saveExamFile(item.id, { name: efName, mimeType: efMime, blob: examBlob });
+            }
+          }
         }
         count++;
       }
@@ -11244,7 +11360,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const cloudSyncModal = document.getElementById('cloudSyncModal');
       if (cloudSyncModal) cloudSyncModal.style.display = 'none';
       switchMainPage('pageHistory');
-      showToast(`📂 ${count} atendimento(s) importados para este computador!`);
+      const audioToast = importedAudioCount > 0 ? ` (${importedAudioCount} gravação(ões) pronta(s) para atualizar)` : '';
+      showToast(`📂 ${count} atendimento(s)${audioToast} importado(s) para este computador!`);
       processQueueInBackground();
     } catch (err) {
       alert('Arquivo de plantão inválido: ' + err.message);
