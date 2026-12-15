@@ -931,6 +931,35 @@ window.parsePreviousConsultationData = function(prevRawText) {
     }
   }
 
+  // Atualiza automaticamente "# MUC:" com trocas, suspensões, ajustes e novas medicações contínuas da CONDUTA ANTERIOR
+  const condutaTextJoined = condutaLines.join('\n');
+  const prevMucDirectives = window.extractMucModificationDirectives
+    ? window.extractMucModificationDirectives(condutaTextJoined, { requirePastOrCurrentContext: false })
+    : { replacements: [], suspensions: [], adjustments: [], continuousAdditions: [], hasChanges: false };
+  const mucChangeSummaryLines = [];
+  if (prevMucDirectives.replacements.length > 0) {
+    prevMucDirectives.replacements.forEach(r => mucChangeSummaryLines.push(`- TROCA ANTERIOR: remover "${r.oldDrug}" -> incluir "${r.newEntry}"`));
+  }
+  if (prevMucDirectives.suspensions.length > 0) {
+    prevMucDirectives.suspensions.forEach(s => mucChangeSummaryLines.push(`- SUSPENSÃO ANTERIOR: remover "${s.oldDrug}"`));
+  }
+  if (prevMucDirectives.adjustments.length > 0) {
+    prevMucDirectives.adjustments.forEach(a => mucChangeSummaryLines.push(`- AJUSTE DE DOSE ANTERIOR: ${a}`));
+  }
+  if (prevMucDirectives.continuousAdditions.length > 0) {
+    prevMucDirectives.continuousAdditions.forEach(m => mucChangeSummaryLines.push(`- MEDICAÇÃO CONTÍNUA INICIADA NA ÚLTIMA CONSULTA: ${m}`));
+  }
+
+  const prevMucIdx = headerLines.findIndex(l => /^#\s*MUC\s*:/i.test(l) || /^Medica[çc][õo]es\s+em\s+uso\s*:/i.test(l));
+  if (prevMucIdx >= 0 && window.applyMucDirectivesToMucString) {
+    const mucLine = headerLines[prevMucIdx];
+    const mucPrefixMatch = mucLine.match(/^(#\s*MUC\s*:\s*|Medica[çc][õo]es\s+em\s+uso\s*:\s*)(.*)$/i);
+    if (mucPrefixMatch) {
+      const updatedMucVal = window.applyMucDirectivesToMucString(mucPrefixMatch[2], prevMucDirectives);
+      headerLines[prevMucIdx] = updatedMucVal ? `${mucPrefixMatch[1].replace(/\s*$/, ' ')}${updatedMucVal}` : mucPrefixMatch[1].trimEnd();
+    }
+  }
+
   return {
     headerText: headerLines.join('\n'),
     headerLines,
@@ -946,9 +975,183 @@ window.parsePreviousConsultationData = function(prevRawText) {
     usgExamLines,
     usgLines: usgExamLines,
     avaliacaoText: avaliacaoLines.join('\n'),
-    condutaText: condutaLines.join('\n'),
+    condutaText: condutaTextJoined,
+    prevMucDirectives,
+    mucChangeSummaryLines,
     hasPreviousExams: labExamLines.length > 0 || usgExamLines.length > 0
   };
+};
+
+window.extractMucModificationDirectives = function(sourceText, options = {}) {
+  const requirePast = Boolean(options.requirePastOrCurrentContext);
+  const text = String(sourceText || '').trim();
+  const out = { replacements: [], suspensions: [], adjustments: [], continuousAdditions: [], hasChanges: false };
+  if (!text) return out;
+
+  const cleanDrugPhrase = (s) => {
+    let str = String(s || '').trim().replace(/^[\s\-–•*.,;:]+|[.,;:]+$/g, '');
+    while (/^(?:o|a|os|as|um|uma|uso\s+(?:de|da|do)|o\s+uso\s+(?:de|da|do)|medica[çc][ãa]o|medicamento|rem[ée]dio|f[áa]rmaco|terapia\s+com)\s+/i.test(str)) {
+      str = str.replace(/^(?:o|a|os|as|um|uma|uso\s+(?:de|da|do)|o\s+uso\s+(?:de|da|do)|medica[çc][ãa]o|medicamento|rem[ée]dio|f[áa]rmaco|terapia\s+com)\s+/i, '').trim();
+    }
+    return str
+      .replace(/\s+(?:devido\s+[àa]|por\s+conta\s+de|em\s+raz[ãa]o\s+de|por\s+intoler[âa]ncia|por\s+efeito|por\s+tosse|para\s+(?:melhor|controle|otimiza[çc][ãa]o)|em\s+virtude\s+de)\b[\s\S]*$/i, '')
+      .replace(/[.,;:]+$/, '')
+      .trim();
+  };
+
+  const lines = text.split(/\r?\n/);
+  const capturedOldLower = new Set();
+
+  for (const rawLine of lines) {
+    const clauses = rawLine.split(/(?<=[.!?])\s+/).map(c => c.trim()).filter(Boolean);
+    for (const clause of clauses) {
+      if (!clause || clause.length < 8) continue;
+      if (requirePast) {
+        if (/\b(?:vou|irei|vamos\s+(?:trocar|substituir|suspender|mudar)|a\s+partir\s+de\s+hoje|hoje\s+(?:eu\s+)?(?:troco|substituo|suspendo|inicio))\b/i.test(clause)) {
+          continue;
+        }
+        if (/\bpor\s+\d+\s*(?:dias?|horas?|semanas?)\b|\bpara\s+(?:exame|tomografia|endoscopia|colonoscopia)\b/i.test(clause)) {
+          continue;
+        }
+      }
+
+      // 1. Troca direta ("Troco X por/pelo/pela/para Y", "Na consulta anterior troquei X por Y")
+      const swapVerb = requirePast
+        ? '(?:troquei|trocamos|trocou|foi\\s+trocad[oa]|substitu[íi]|substituiu|foi\\s+substitu[íi]d[oa]|mudei|mudamos|mudou|alterei|alteramos|alterou)'
+        : '(?:troco|trocamos|troquei|trocou|substituo|substitu[íi]|substituiu|mudo|mudei|mudou|altero|alterei|substitui[çc][ãa]o\\s+de)';
+      const swapRe = new RegExp(`\\b${swapVerb}\\s+(?:o\\s+|a\\s+|uso\\s+(?:de|da|do)\\s+)?([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\\s\\/\\-.,]{1,50}?)\\s+(?:por|pelo|pela|para)\\s+([A-Za-zÀ-ÿ][^\\n.;!?]{1,95})`, 'i');
+      const swapMatch = clause.match(swapRe);
+      if (swapMatch) {
+        const oldDrug = cleanDrugPhrase(swapMatch[1]);
+        const newEntry = cleanDrugPhrase(swapMatch[2]);
+        if (oldDrug.length >= 3 && newEntry.length >= 3) {
+          out.replacements.push({ oldDrug, newEntry, rawClause: clause });
+          capturedOldLower.add(oldDrug.toLowerCase().split(/\s+/)[0]);
+          out.hasChanges = true;
+          continue;
+        }
+      }
+
+      // 2. Suspensão + Início na mesma frase ("Suspendo X e inicio Y", "Parou de tomar X e está usando Y")
+      const suspVerb = requirePast
+        ? '(?:suspendi|suspendemos|suspendeu|foi\\s+suspens[oa]|interrompi|interrompeu|cessei|cessou|retirei|retiramos|retirou|parou\\s+(?:de\\s+(?:tomar|usar))?)'
+        : '(?:suspendo|suspendi|suspendeu|interrompo|interrompi|cesso|cessei|retiro|retirei|descontinuo)';
+      const startVerb = requirePast
+        ? '(?:iniciei|iniciamos|iniciou|introduzi|introduziu|prescrevi|prescreveu|passou\\s+(?:a\\s+usar|a\\s+tomar|para)|come[çc]ou\\s+(?:a\\s+(?:tomar|usar)|com)|est[áa]\\s+(?:tomando|usando|em\\s+uso\\s+de)|trocamos\\s+por)'
+        : '(?:inicio|iniciei|iniciou|introduzo|introduzi|prescrevo|prescrevi|passo\\s+(?:a\\s+usar|a\\s+tomar|para)|mantendo|substituo\\s+por)';
+      const suspSwapRe = new RegExp(`\\b${suspVerb}\\s+(?:o\\s+|a\\s+|uso\\s+(?:de|da|do)\\s+)?([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\\s\\/\\-.,]{1,50}?)\\s+(?:e|,\\s*e?)\\s+${startVerb}\\s+([A-Za-zÀ-ÿ][^\\n.;!?]{1,95})`, 'i');
+      const suspSwapMatch = clause.match(suspSwapRe);
+      if (suspSwapMatch) {
+        const oldDrug = cleanDrugPhrase(suspSwapMatch[1]);
+        const newEntry = cleanDrugPhrase(suspSwapMatch[2]);
+        if (oldDrug.length >= 3 && newEntry.length >= 3) {
+          out.replacements.push({ oldDrug, newEntry, rawClause: clause });
+          capturedOldLower.add(oldDrug.toLowerCase().split(/\s+/)[0]);
+          out.hasChanges = true;
+          continue;
+        }
+      }
+
+      // 3. Suspensão pura (sem substituto explícito na mesma frase)
+      const pureSuspRe = requirePast
+        ? /\b(?:parou\s+definitivamente\s+de\s+(?:tomar|usar)|(?:suspendi|suspendeu|foi\s+suspens[oa]|retirei|retiramos)\s+definitivamente|n[ãa]o\s+(?:toma|usa)\s+mais)\s+(?:o\s+|a\s+)?([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s/-]{2,40})/i
+        : /\b(?:suspendo|interrompo|descontinuo|retiro)\s+(?:definitivamente\s+)?(?:o\s+|a\s+|uso\s+(?:de|da|do)\s+)?([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9\s/-]{2,40})/i;
+      const pureSuspMatch = clause.match(pureSuspRe);
+      if (pureSuspMatch) {
+        const oldDrug = cleanDrugPhrase(pureSuspMatch[1]);
+        const firstTok = oldDrug.toLowerCase().split(/\s+/)[0];
+        if (oldDrug.length >= 3 && !capturedOldLower.has(firstTok)) {
+          out.suspensions.push({ oldDrug, rawClause: clause });
+          capturedOldLower.add(firstTok);
+          out.hasChanges = true;
+          continue;
+        }
+      }
+
+      if (!requirePast) {
+        // 4. Ajustes de dose em conduta anterior
+        if (/\b(?:ajusto|reajusto|ajuste\s+d[ae]|aumento|reduzo|dobro)\b/i.test(clause)
+          && /\b(?:\d+\s*(?:mg|mcg|ui|cp|ml|gotas?|jatos?)|dose|posologia|insulina|nph|regular)\b/i.test(clause)) {
+          out.adjustments.push(clause);
+          out.hasChanges = true;
+        }
+
+        // 5. Início de medicação de uso contínuo na conduta anterior (jamais antibióticos/sintomáticos de curto prazo)
+        const startContMatch = clause.match(/^(?:Inicio|Introduzo|Associo|Prescrevo)\s+(?:uso\s+cont[íi]nuo\s+de\s+)?([A-Za-zÀ-ÿ][^\n.;!?]{3,95})/i);
+        if (startContMatch
+          && !/\b(?:por\s+\d+\s*(?:dias?|semanas?)|durante\s+\d+\s*(?:dias?|semanas?)|se\s+(?:dor|febre|crise|n[áa]usea|v[ôo]mito|tosse|falta)|em\s+caso\s+de|dose\s+[úu]nica|ampolas?|soro\s+de\s+reidrata|lavagem\s+nasal|repelente|atestado|laudo|exame)\b/i.test(clause)) {
+          const isExplicitContinuous = /\b(?:uso\s+cont[íi]nuo|continuamente|para\s+controle\s+cr[ôo]nico)\b/i.test(clause);
+          const isChronicClass = /\b(?:losartana|enalapril|captopril|valsartana|anlodipino|hidroclorotiazida|hctz|clortalidona|furosemida|espironolactona|atenolol|metoprolol|carvedilol|propranolol|metformina|glifage|gliclazida|glibenclamida|dapagliflozina|empagliflozina|insulina|nph|sinvastatina|atorvastatina|rosuvastatina|ciprofibrato|fenofibrato|levotiroxina|puran|aas\b|clopidogrel|alopurinol|sertralina|escitalopram|fluoxetina|citalopram|amitriptilina|trazodona|donaren|valproato|acido\s+valproico|carbamazepina|risperidona|aripiprazol|quetiapina|olanzapina|haloperidol|carbonato\s+de\s+litio|budesonida|beclometasona|clenil|formoterol|alenia|tiotropio|pantoprazol|omeprazol|colecalciferol|mecobalamina|ad-?til|endofer|neutrofer|sulfato\s+ferroso|acido\s+folico)\b/i.test(clause);
+          if (isExplicitContinuous || isChronicClass) {
+            const medEntry = cleanDrugPhrase(startContMatch[1]);
+            if (medEntry.length >= 3) {
+              out.continuousAdditions.push(medEntry);
+              out.hasChanges = true;
+            }
+          }
+        }
+      }
+    }
+  }
+  return out;
+};
+
+window.applyMucDirectivesToMucString = function(mucValueStr, directives) {
+  const raw = String(mucValueStr || '').trim();
+  if (!directives) return raw;
+
+  const extractDrugKey = (phrase) => {
+    const normWords = String(phrase || '')
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const skipFirst = new Set(['o', 'a', 'os', 'as', 'de', 'da', 'do', 'uso', 'medicacao', 'medicamento', 'remedio', 'acido', 'cloridrato', 'sulfato', 'maleato', 'succinato', 'tartarato', 'fumarato', 'besilato', 'nitrato', 'carbonato', 'dipropionato', 'insulina']);
+    const meaningful = normWords.filter(w => w.length >= 3 && !skipFirst.has(w) && !/^\d/.test(w));
+    return meaningful[0] || normWords.find(w => w.length >= 3) || '';
+  };
+
+  let items = (!raw || /^(?:nega|nenhum|nenhuma|sem\s+medica[çc][õo]es?)\.?$/i.test(raw))
+    ? []
+    : raw.split(/\s*;\s*|\s*,(?!\d)\s*(?=[A-Za-zÀ-ÿ])/).map(s => s.trim()).filter(Boolean);
+
+  for (const rep of (directives.replacements || [])) {
+    const oldKey = extractDrugKey(rep.oldDrug);
+    const newKey = extractDrugKey(rep.newEntry);
+    if (!oldKey || !rep.newEntry) continue;
+    const oldIdx = items.findIndex(it => extractDrugKey(it) === oldKey);
+    const hasNewAlready = newKey && items.some(it => extractDrugKey(it) === newKey);
+    if (oldIdx >= 0) {
+      if (hasNewAlready && oldKey !== newKey) {
+        items.splice(oldIdx, 1);
+      } else {
+        items.splice(oldIdx, 1, rep.newEntry);
+      }
+    } else if (!hasNewAlready) {
+      items.push(rep.newEntry);
+    }
+  }
+
+  for (const susp of (directives.suspensions || [])) {
+    const oldKey = extractDrugKey(susp.oldDrug);
+    if (!oldKey) continue;
+    items = items.filter(it => extractDrugKey(it) !== oldKey);
+  }
+
+  for (const addMed of (directives.continuousAdditions || [])) {
+    const addKey = extractDrugKey(addMed);
+    if (!addKey) continue;
+    if (!items.some(it => extractDrugKey(it) === addKey)) {
+      items.push(addMed);
+    }
+  }
+
+  if (items.length === 0) {
+    return /^(?:nega|nenhum)/i.test(raw) ? raw : '';
+  }
+  return items.join(', ');
 };
 
 // ============================================================================
@@ -974,8 +1177,13 @@ LEI SUPREMA: PROIBIÇÃO ABSOLUTA DE ABREVIAR, RESUMIR, INVENTAR NOMES/DOSAGENS 
    - O médico precisa desta transcrição completa para compor o prontuário legal do paciente.
    - É TERMINANTEMENTE PROIBIDO resumir falas, omitir perguntas ou respostas, abreviar frases, pular assuntos ou parar a transcrição antes do último segundo da gravação!
    - Transcreva CADA PALAVRA dita pelo médico, paciente e acompanhante, do primeiro segundo até o encerramento do áudio.
-2. IDENTIFICAÇÃO DOS INTERLOCUTORES (PROIBIDO INVENTAR NOMES PRÓPRIOS OU GRAU DE PARENTESCO!):
-   - Inicie cada mudança de fala APENAS com "[MÉDICO]: ", "[PACIENTE]: " ou "[ACOMPANHANTE]: " (uma fala por linha).
+2. IDENTIFICAÇÃO OBRIGATÓRIA DOS INTERLOCUTORES EM 100% DAS FALAS (JAMAIS OMITA OU INVENTE NOMES!):
+   - TODA linha falada DEVE começar obrigatoriamente com uma das três etiquetas exatas: "[MÉDICO]: ", "[PACIENTE]: " ou "[ACOMPANHANTE]: ". Nunca envie blocos de diálogo sem identificação de quem falou cada frase!
+   - COMO DISTINGUIR SEM ERRAR:
+     * "[MÉDICO]: " -> quem conduz a consulta, pergunta sobre sintomas/duração/uso de remédios, interpreta exames, descreve achados de exame físico, orienta, prescreve receitas/doses ou solicita exames/encaminhamentos (se houver monólogo/ditado só do médico, prefixe com "[MÉDICO]: ").
+     * "[PACIENTE]: " -> quem relata queixas, responde às perguntas sobre seu estado de saúde, confirma ou nega sintomas e hábitos.
+     * "[ACOMPANHANTE]: " -> familiar, mãe, pai ou cuidador falando sobre o paciente ou complementando a história.
+   - Use sempre quebra de linha quando trocar quem está falando. Seja rigoroso para nunca inverter paciente e médico!
    - O "CONTEXTO CLÍNICO DA CONSULTA" acima serve APENAS para ajudar na grafia correta de medicações e patologias CASO tenham sido ditas no áudio — JAMAIS invente, complete ou deduza falas, nomes de doenças, exames, datas ou frases baseadas no contexto prévio ou nas notas se elas não foram claramente pronunciadas no áudio! Se um trecho contiver apenas silêncio, digitação ou ruído ambiente sem fala humana clara, devolva string vazia!
    - É TERMINANTEMENTE PROIBIDO adivinhar, deduzir ou inventar nomes próprios de pessoas (como "Joel", "Maria", nome de enfermeira ou ACS), grau de parentesco ("filho", "filha", "esposo") ou nomes de unidades de saúde / bairros / cidades (UBS, ESF, UPA, hospital) se não tiverem sido pronunciados com 100% de nitidez!
    - PROIBIÇÃO DE ALUCINAÇÃO EM SILÊNCIO OU RUÍDO E PROIBIÇÃO DE SUPOR DOSAGENS: Nunca invente palavras, falas, queixas, condutas (como renovação de receitas) ou miligramagens/dosagens de medicamentos que não tenham sido ditas de forma clara no áudio. Se o médico falou apenas o nome do remédio sem dizer a dose em mg/mcg/gotas, transcreva apenas o nome dito!
@@ -996,7 +1204,7 @@ LEI SUPREMA: PROIBIÇÃO ABSOLUTA DE ABREVIAR, RESUMIR, INVENTAR NOMES/DOSAGENS 
    - Transcreva CADA medicamento prescrito ou renovado, concentração e dosagem exatas (mg, mcg, mg/ml, mcg/jato, UI, ml, gotas, jatos, puffs, sachês, colheres), quantidade de comprimidos/frascos, frequência (de 6/6h, 8/8h, 12/12h, 1x ao dia pela manhã, 2x/dia, 3x/dia, à noite), duração e orientações ditadas pelo médico!
    - Se qualquer medicamento prescrito for omitido, a transcrição será considerada INCOMPLETA E NULA!
 
-Responda APENAS com a transcrição literal completa, linha por linha, do início ao fim do áudio (sem blocos markdown e sem comentários extras).`;
+Responda APENAS com a transcrição literal completa do início ao fim do áudio, iniciando OBRIGATORIAMENTE cada fala em nova linha com "[MÉDICO]: ", "[PACIENTE]: " ou "[ACOMPANHANTE]: " (sem blocos markdown e sem comentários extras).`;
 };
 
 // ============================================================================
@@ -1085,8 +1293,8 @@ Sua missão é produzir uma evolução médica COMPLETA, DETALHADA e IMPECÁVEL,
 ${hasPreTranscribedAudio
   ? `Sua tarefa agora é ler minuciosamente CADA LINHA da "TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE" fornecida abaixo (do início ao fim, sem ignorar nenhuma fala!) e construir uma "evolucao_completa" médica extremamente completa, fiel e detalhada, integrando 100% do que foi conversado na consulta com as notas rápidas, os exames anexados e os dados permanentes da evolução anterior.${isWhisperSource ? `
 
-ATENÇÃO ESPECIAL — TRANSCRIÇÃO GERADA POR WHISPER LOCAL (SEM RÓTULOS [MÉDICO]/[PACIENTE]):
-- A transcrição literal abaixo veio do motor local Whisper (português contínuo, sem etiquetas "[MÉDICO]:" ou "[PACIENTE]:").
+ATENÇÃO ESPECIAL — TRANSCRIÇÃO GERADA POR WHISPER LOCAL (CONFERIR INTERLOCUTORES):
+- Se alguma fala da transcrição do Whisper vier sem rótulo explícito de quem falou, use seu raciocínio clínico apurado para separar:
 - FILTRO OBRIGATÓRIO DE INTERFERÊNCIAS EXTERNAS: Como o Whisper transcreve qualquer voz próxima ao microfone sem distinguir timbre, IGNORE COMPLETAMENTE interrupções que não pertencem ao paciente atual — como alguém batendo na porta, recados de enfermeira/ACS/recepção, telefonemas, conversas paralelas de corredor ou comentários sobre outros pacientes/receitas de terceiros! Use a Evolução Anterior, as "#" e o contexto clínico do paciente atual para descartar qualquer assunto estranho ao atendimento; se houver interferência externa grave/longa que gere dúvida clínica, registre uma nota curta em "alertas_auditoria".
 - Use seu raciocínio clínico apurado para distinguir perfeitamente:
   1) O que são queixas, sintomas, história, controle domiciliar de PA/HGT, respostas negativas e relatos do PACIENTE/FAMILIAR -> coloque exclusivamente no SUBJETIVO.
@@ -1209,9 +1417,10 @@ ${isPrenatalTemplate ? `   - PADRÃO OBRIGATÓRIO DO HISTÓRICO OBSTÉTRICO (PAR
      * REGRA CRÍTICA ANTI-DUPLICAÇÃO DE VACINAS: Se uma vacina (como DTPA, DT/Antitetânica, VSR/VVSR, COVID/COVID19, Influenza ou Hepatite B) JÁ POSSUI DATA DE APLICAÇÃO na evolução anterior ou na consulta atual (ex.: "- DTPA: 26/10/2026"), é TERMINANTEMENTE PROIBIDO escrever outra linha "- DTPA: Pendente"! Substitua "Pendente" pela data real aplicada e mantenha apenas UMA linha para cada vacina!
    - ATUALIZAÇÃO OBRIGATÓRIA DE "# TOXO:" NO CABEÇALHO:
      * Se houver exame de Toxoplasmose (IgM e IgG), atualize obrigatoriamente a linha "# TOXO:" no cabeçalho informando se é Suscetível (IgG NR e IgM NR) ou Imune (IgG R e IgM NR) com a respectiva data.` : ''}
-   - REGRA ESTRITA DA "# MUC:" (MEDICAÇÕES QUE O PACIENTE JÁ TRAZIA EM USO ANTES DA CONSULTA — PROIBIDO INCLUIR PRESCRIÇÕES NOVAS DE HOJE!):
-     * Liste na "# MUC:" EXCLUSIVAMENTE as medicações contínuas que o paciente JÁ estava utilizando ao chegar na consulta de hoje (ou da última consulta, com nome + concentração + posologia exata).
-     * NÃO deixe linhas soltas com traço "- Omeprazol..." fora da "# MUC:", e É TERMINANTEMENTE PROIBIDO colocar na "# MUC:" medicações, cremes hidratantes, lavagens nasais ou itens prescritos pela primeira vez na "CONDUTA" de HOJE!
+   - REGRA ESTRITA E ATUALIZAÇÃO OBRIGATÓRIA DA "# MUC:" (MEDICAÇÕES CONTÍNUAS REALMENTE EM USO HOJE AO INICIAR A CONSULTA):
+     * Liste na "# MUC:" todas as medicações de uso contínuo que o paciente está utilizando AO CHEGAR nesta consulta (com nome + concentração + posologia exata), SEM medicações soltas em linhas "- Omeprazol...".
+     * ATUALIZAÇÃO OBRIGATÓRIA DA "# MUC:": Se na "CONDUTA ANTERIOR" da última evolução houve TROCA (ex.: trocou/substituiu/suspendeu remédio X e iniciou remédio Y), SUSPENSÃO definitiva de X, AJUSTE de dose ou INÍCIO de medicação contínua, OU se o médico/paciente disser no áudio/notas de hoje que já havia trocado ou ajustado uma medicação anteriormente (ex.: "troquei X por Y na consulta passada", "parou X e está tomando Y"), É TERMINANTEMENTE OBRIGATÓRIO atualizar "# MUC:" removendo a medicação antiga/suspensa (X) e mantendo/atualizando a nova (Y)!
+     * Continua proibido incluir na "# MUC:" prescrições agudas ou medicações iniciadas pela primeira vez apenas na "CONDUTA" de HOJE (ex.: antibiótico por 7 dias, sintomático se febre, creme hidratante prescrito hoje — estas ficam só na CONDUTA de hoje, e entrarão na # MUC na próxima consulta se forem contínuas).
 ${isPuericulturaTemplate ? `   - PUERICULTURA (ALIMENTAÇÃO APENAS NO SUBJETIVO):
      * Na Puericultura, NUNCA coloque "# Alimentação:" no cabeçalho "#" inicial! O tópico "Alimentação:" fica dentro do "SUBJETIVO".` : ''}
    - REGISTRO DO FAMILIAR / ACOMPANHANTE E PROIBIÇÃO DE CONTRADIÇÕES:
@@ -1358,7 +1567,7 @@ ${parsedPrev && !isTelessaudeTemplate ? `
      ${isPrenatalTemplate ? '3) No Pré-Natal, mantenha TODOS os "EXAMES LABORATORIAIS ANTERIORES" em EXAMES COMPLEMENTARES e TODAS as "ULTRASSONOGRAFIAS ANTERIORES" em ULTRASSONOGRAFIA, adicionando os exames novos de hoje e ordenando tudo em ordem cronológica (da data mais antiga para a mais recente), sem repetir títulos e sem duplicar a mesma data!' : '3) NÃO copie os exames da evolução anterior! Inclua em EXAMES COMPLEMENTARES apenas os exames novos avaliados hoje.'}
 
 === (A) CABEÇALHO "#" DA EVOLUÇÃO ANTERIOR ===
-${parsedPrev.headerLines && parsedPrev.headerLines.length > 0 ? `(MANTER EXATAMENTE ESTAS LINHAS "#" E SUB-LINHAS "-"!):\n${parsedPrev.headerText}` : (previousConsultationText ? `(EVOLUÇÃO ANTERIOR EM OUTRO FORMATO — EXTRAIR COMORBIDADES CRÔNICAS PARA "#", "# MUC:", "# Tabagista:" E "# Alergias:", MAS GERAR ESTRITAMENTE NO MODELO PADRÃO!):\n${previousConsultationText}` : 'Nenhum cabeçalho anterior.')}${parsedPrev.promotedFromAvaliacao && parsedPrev.promotedFromAvaliacao.length > 0 ? `\n\nPATOLOGIAS CRÔNICAS/IMPORTANTES DA AVALIAÇÃO ANTERIOR A INCLUIR NO CABEÇALHO "#":\n${parsedPrev.promotedFromAvaliacao.join('\n')}` : ''}
+${parsedPrev.headerLines && parsedPrev.headerLines.length > 0 ? `(MANTER COMORBIDADES "#" E SUB-LINHAS "-", ATUALIZANDO OBRIGATORIAMENTE "# MUC:" CONFORME AS TROCAS/SUSPENSÕES/AJUSTES DA CONDUTA ANTERIOR E O USO REAL RELATADO HOJE!):\n${parsedPrev.headerText}` : (previousConsultationText ? `(EVOLUÇÃO ANTERIOR EM OUTRO FORMATO — EXTRAIR COMORBIDADES CRÔNICAS PARA "#", "# MUC:", "# Tabagista:" E "# Alergias:", MAS GERAR ESTRITAMENTE NO MODELO PADRÃO!):\n${previousConsultationText}` : 'Nenhum cabeçalho anterior.')}${parsedPrev.mucChangeSummaryLines && parsedPrev.mucChangeSummaryLines.length > 0 ? `\n\n⚠️ MUDANÇAS DE MEDICAÇÃO DETECTADAS NA CONDUTA DA ÚLTIMA CONSULTA (REFLETIR OBRIGATORIAMENTE NA "# MUC:" DE HOJE, SEM MANTER MEDICAÇÃO TROCADA/SUSPENSA!):\n${parsedPrev.mucChangeSummaryLines.join('\n')}` : ''}${parsedPrev.promotedFromAvaliacao && parsedPrev.promotedFromAvaliacao.length > 0 ? `\n\nPATOLOGIAS CRÔNICAS/IMPORTANTES DA AVALIAÇÃO ANTERIOR A INCLUIR NO CABEÇALHO "#":\n${parsedPrev.promotedFromAvaliacao.join('\n')}` : ''}
 ${parsedPrev.unstructuredText ? `\nANOTAÇÕES DA EVOLUÇÃO ANTERIOR:\n${parsedPrev.unstructuredText}\n` : ''}
 ${isPrenatalTemplate ? `
 === (B) EXAMES ANTERIORES DO PRÉ-NATAL (MANTER TODOS EM ORDEM CRONOLÓGICA E ADICIONAR OS NOVOS!) ===
@@ -1630,7 +1839,7 @@ SUA TAREFA NESTE MODO:
 ${missionBlock}
 
 REGRAS CRÍTICAS INVIOLÁVEIS:
-1. EDIÇÃO 100% ADITIVA E NÃO DESTRUTIVA: NUNCA apague, encurte, resuma ou reescreva frases existentes da EVOLUÇÃO ATUAL, NUNCA altere o título "## ... ##", NUNCA altere nem expanda linhas "#" (# MUC:, # Tabagista:, # Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) e NUNCA apague edições manuais que o médico já fez! Apenas integre ou acrescente o que faltou na seção correta.
+1. EDIÇÃO 100% ADITIVA E NÃO DESTRUTIVA: NUNCA apague, encurte, resuma ou reescreva frases existentes da EVOLUÇÃO ATUAL, NUNCA altere o título "## ... ##", NUNCA apague comorbidades "#", "# Tabagista:", "# Alergias:", "# Histórico do parto", "# Triagem neonatal:", "# Vacinas:" nem edições manuais que o médico já fez! Sobre "# MUC:" / "Medicações em uso:": mantenha intacto, exceto se o médico pediu para corrigir medicação ou se a transcrição/notas confirmarem explicitamente troca/suspensão anterior que ainda constava errada no "# MUC:". Apenas integre ou acrescente o que faltou na seção correta.
 2. PROIBIÇÃO ABSOLUTA DE INVENTAR (ZERO ALUCINAÇÃO): Se algum tópico pedido${cleanQuery ? ` ("${cleanQuery}")` : ''} NÃO constar em nenhum lugar da transcrição literal, das notas rápidas, dos exames nem do Z-Score, JAMAIS invente! Liste o que não constava em "itens_nao_encontrados_no_audio". Se NADA novo existir para adicionar, defina "encontrou_informacao": false e devolva a EVOLUÇÃO ATUAL exatamente intacta em "evolucao_completa".
 3. FORMATAÇÃO CLÍNICA OFICIAL:
    - SUBJETIVO e OBJETIVO em linguagem semiológica formal (siglas padronizadas BEG, LOC, MUC, AP:, AC:, ABD:, MMII:; sem condutas médicas no SUBJETIVO).

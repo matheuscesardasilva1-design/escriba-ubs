@@ -2227,7 +2227,46 @@ body {
 .raw-transcript-body {
   margin-top: 8px;
   white-space: pre-wrap;
-  line-height: 1.6;
+  line-height: 1.65;
+}
+
+.tr-turn {
+  margin-bottom: 6px;
+}
+
+.tr-turn:last-child {
+  margin-bottom: 0;
+}
+
+.tr-tag {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 7px;
+  margin-right: 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  color: var(--text-main);
+  vertical-align: baseline;
+}
+
+.tr-tag-doc {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.tr-tag-pat {
+  background: var(--bg-card);
+  border-color: var(--border-strong);
+  color: var(--text-main);
+}
+
+.tr-tag-comp {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text-secondary);
 }
 
 /* --- DRAWERS SECUNDÁRIOS SILENCIOSOS: GERCON & APOIO CLÍNICO (ACHATADOS) --- */

@@ -2446,6 +2446,154 @@
       .trim();
   }
 
+  function normalizeTranscriptSpeakerLabels(rawText) {
+    let text = String(rawText || '').replace(/\r\n/g, '\n').trim();
+    if (!text) return '';
+    // Quebra falas caso venham coladas na mesma linha (com ou sem colchetes)
+    text = text
+      .replace(/([^\n])\s+(\[(?:M[ÉE]DICO|PACIENTE|ACOMPANHANTE)\]\s*:)/gi, '$1\n$2')
+      .replace(/([^\n.?!]*[.?!])\s+((?:M[ée]dic[oa]|Dr\.?|Dra\.?|Doutor(?:a)?|Paciente|Acompanhante|Familiar|Respons[áa]vel|Cuidador(?:a)?|M[ãa]e|Pai)\s*:)/gi, '$1\n$2');
+    const lines = text.split('\n').map(line => {
+      let l = line.trim();
+      if (!l) return '';
+      l = l
+        .replace(/^(?:[-•*]\s*)?(?:\*{1,2})?(?:\[\s*)?(?:M[ée]dic[oa]|Dr\.?|Dra\.?|Doutor(?:a)?)\s*(?:\]\s*)?\s*:\s*(?:\*{1,2})?\s*/i, '[MÉDICO]: ')
+        .replace(/^(?:[-•*]\s*)?(?:\*{1,2})?(?:\[\s*)?(?:Pac(?:iente)?)\s*(?:\]\s*)?\s*:\s*(?:\*{1,2})?\s*/i, '[PACIENTE]: ')
+        .replace(/^(?:[-•*]\s*)?(?:\*{1,2})?(?:\[\s*)?(?:Acompanhante|Familiar|Respons[áa]vel|Cuidador(?:a)?|M[ãa]e|Pai)\s*(?:\]\s*)?\s*:\s*(?:\*{1,2})?\s*/i, '[ACOMPANHANTE]: ');
+      return l;
+    });
+    return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function hasTranscriptSpeakerLabels(rawText) {
+    const norm = normalizeTranscriptSpeakerLabels(rawText);
+    if (!norm) return false;
+    const matches = norm.match(/(?:^|\n)\[(?:MÉDICO|PACIENTE|ACOMPANHANTE)\]:/gi) || [];
+    if (norm.length >= 900) return matches.length >= 2;
+    return matches.length >= 1;
+  }
+
+  function renderFormattedRawTranscript(el, rawText) {
+    if (!el) return;
+    const str = String(rawText || '').trim();
+    if (!str) {
+      el.textContent = '';
+      return;
+    }
+    const norm = normalizeTranscriptSpeakerLabels(str);
+    if (!/(?:^|\n)\[(?:MÉDICO|PACIENTE|ACOMPANHANTE)\]:/i.test(norm)) {
+      el.textContent = norm;
+      return;
+    }
+    const htmlLines = norm.split('\n').map(line => {
+      const t = line.trim();
+      if (!t) return '<div style="height:6px;"></div>';
+      const mDoc = t.match(/^\[MÉDICO\]:\s*(.*)$/i);
+      if (mDoc) {
+        return `<div class="tr-turn"><span class="tr-tag tr-tag-doc">Médico:</span><span>${escapeHtml(mDoc[1])}</span></div>`;
+      }
+      const mPat = t.match(/^\[PACIENTE\]:\s*(.*)$/i);
+      if (mPat) {
+        return `<div class="tr-turn"><span class="tr-tag tr-tag-pat">Paciente:</span><span>${escapeHtml(mPat[1])}</span></div>`;
+      }
+      const mComp = t.match(/^\[ACOMPANHANTE\]:\s*(.*)$/i);
+      if (mComp) {
+        return `<div class="tr-turn"><span class="tr-tag tr-tag-comp">Acompanhante:</span><span>${escapeHtml(mComp[1])}</span></div>`;
+      }
+      return `<div class="tr-turn">${escapeHtml(t)}</div>`;
+    });
+    el.innerHTML = htmlLines.join('');
+  }
+
+  async function attributeSpeakersToUnlabeledTranscript(rawTranscript, contextInfo = {}, apiKey = '', onProgressMilestone = null, cancelSignal = null) {
+    const cleaned = normalizeTranscriptSpeakerLabels(rawTranscript);
+    if (!cleaned || cleaned.length < 25) return cleaned;
+    if (hasTranscriptSpeakerLabels(cleaned)) return cleaned;
+    if (!apiKey) return cleaned;
+
+    if (onProgressMilestone) {
+      onProgressMilestone(57, '🗣️ Identificando falas do Médico e do Paciente na transcrição...');
+    }
+
+    // Divide em blocos de até ~9000 caracteres para nunca perder conteúdo nem bater teto de saída
+    const chunks = [];
+    let cursor = 0;
+    while (cursor < cleaned.length) {
+      let end = Math.min(cleaned.length, cursor + 9000);
+      if (end < cleaned.length) {
+        const nl = cleaned.lastIndexOf('\n', end);
+        const dot = cleaned.lastIndexOf('. ', end);
+        const cut = Math.max(nl, dot >= 0 ? dot + 1 : -1);
+        if (cut > cursor + 3000) end = cut + 1;
+      }
+      chunks.push(cleaned.slice(cursor, end).trim());
+      cursor = end;
+    }
+
+    const outChunks = [];
+    for (let idx = 0; idx < chunks.length; idx++) {
+      const origChunk = chunks[idx];
+      if (!origChunk) continue;
+      if (hasTranscriptSpeakerLabels(origChunk)) {
+        outChunks.push(origChunk);
+        continue;
+      }
+      const isMonoDictation = contextInfo?.templateId === 'ditado_tecnico';
+      const sysText = `Você é um editor médico especialista em diarização de consultas clínicas em português (SUS/APS).
+TAREFA ÚNICA: Receber uma transcrição literal sem rótulos de quem falou e apenas QUEBRAR EM FALAS prefixando CADA FALA obrigatoriamente com "[MÉDICO]: ", "[PACIENTE]: " ou "[ACOMPANHANTE]: ".
+REGRAS INVIOLÁVEIS:
+1. PROIBIDO resumir, corrigir para linguagem indireta ou apagar palavras: mantenha 100% de TODAS as palavras exatas do texto original, mudando APENAS quebras de linha e inserindo os rótulos "[MÉDICO]: ", "[PACIENTE]: " ou "[ACOMPANHANTE]: ".
+2. Distinga pelo papel clínico na conversa:
+   - "[MÉDICO]: " -> perguntas diagnósticas, explicações, interpretação de exames, descrição de exame físico, prescrições, receitas, doses, orientações e encaminhamentos${isMonoDictation ? ' (se for ditado contínuo do médico, use [MÉDICO]:)' : ''}.
+   - "[PACIENTE]: " -> queixas, relatos de sintomas, respostas às perguntas clínicas, histórico de uso dos remédios.
+   - "[ACOMPANHANTE]: " -> familiar, mãe, pai ou cuidador falando sobre o paciente.
+3. Responda APENAS com a transcrição etiquetada (sem markdown \`\`\`, sem explicações).`;
+
+      const body = {
+        contents: [{
+          role: 'user',
+          parts: [{ text: `${sysText}\n\n=== TRANSCRIÇÃO ORIGINAL (PRESERVAR 100% DAS PALAVRAS E IDENTIFICAR QUEM FALOU) ===\n${origChunk}` }]
+        }],
+        generationConfig: {
+          temperature: 0.0,
+          maxOutputTokens: 65536
+        }
+      };
+
+      try {
+        const res = await callGeminiWithFallbackAndRetry(body, apiKey, null, {
+          disableThinking: true,
+          allowGemmaFallback: true,
+          maxRounds: 1,
+          fastTimeoutMs: 45000,
+          overallTimeoutMs: 90000,
+          signal: cancelSignal
+        });
+        let candidate = extractGeminiCandidateText(res.responseJson)
+          .replace(/^```[a-z]*\s*/i, '')
+          .replace(/```\s*$/i, '')
+          .trim();
+        candidate = normalizeTranscriptSpeakerLabels(candidate);
+        const origWordsLen = origChunk.replace(/\s+/g, ' ').trim().length;
+        const candBodyLen = candidate
+          .replace(/\[(?:MÉDICO|PACIENTE|ACOMPANHANTE)\]:\s*/gi, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .length;
+        if (candidate && hasTranscriptSpeakerLabels(candidate) && candBodyLen >= Math.floor(origWordsLen * 0.85)) {
+          outChunks.push(candidate);
+        } else {
+          outChunks.push(origChunk);
+        }
+      } catch (diarizeErr) {
+        if (diarizeErr?.isUserCancelled || cancelSignal?.aborted) throw diarizeErr;
+        outChunks.push(origChunk);
+      }
+    }
+
+    return outChunks.join('\n\n').trim() || cleaned;
+  }
+
   function isStage1TranscriptComplete(c) {
     if (!c || c.forceCloudAudioTranscription) return false;
     const raw = String(c.rawTranscript || '').trim();
@@ -2903,7 +3051,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_112', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_113', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3798,7 +3946,7 @@
               );
             }
             const segBase64 = await blobToBase64(segItem.blob);
-            const segPrompt = `${baseVerbatimPrompt}\n\n[PARTE ${sIdx + 1} DE ${segmentedWavs.length} DESTA CONSULTA LONGA]: Transcreva 100% do áudio deste trecho do primeiro ao último segundo sem resumir nem pular falas.`;
+            const segPrompt = `${baseVerbatimPrompt}\n\n[PARTE ${sIdx + 1} DE ${segmentedWavs.length} DESTA CONSULTA LONGA]: Transcreva 100% do áudio deste trecho do primeiro ao último segundo sem resumir nem pular falas, iniciando TODA linha de fala com "[MÉDICO]: ", "[PACIENTE]: " ou "[ACOMPANHANTE]: ".`;
             const segBody = {
               contents: [{
                 role: 'user',
@@ -3888,7 +4036,7 @@
                 }
               }
             } else {
-              savedSegments[sIdx] = segText;
+              savedSegments[sIdx] = normalizeTranscriptSpeakerLabels(segText);
             }
             consultation._stage1Complete = false;
             consultation._stage1CompletedSegments = savedSegments;
@@ -3898,11 +4046,11 @@
               const partialFull = consultation.previousRawTranscript
                 ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${partialTranscript}`
                 : partialTranscript;
-              consultation.rawTranscript = fixBrazilianMedicationSpelling(partialFull);
+              consultation.rawTranscript = normalizeTranscriptSpeakerLabels(fixBrazilianMedicationSpelling(partialFull));
               if (state.activeConsultationId === consultation.id) {
                 const liveRawEl = document.getElementById('rawTranscriptText');
                 const liveRawSum = document.getElementById('rawTranscriptSummary');
-                if (liveRawEl) liveRawEl.textContent = consultation.rawTranscript;
+                if (liveRawEl) renderFormattedRawTranscript(liveRawEl, consultation.rawTranscript);
                 if (liveRawSum) {
                   const doneSegs = savedSegments.filter(s => s && String(s).trim().length >= 5).length;
                   liveRawSum.textContent = `Conferir registro literal parcial já salvo (${doneSegs}/${segmentedWavs.length} partes)`;
@@ -3919,6 +4067,7 @@
             verbatimTranscript = consultation.previousRawTranscript
               ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${combinedSegText}`
               : combinedSegText;
+            verbatimTranscript = normalizeTranscriptSpeakerLabels(verbatimTranscript);
             activeTranscriptionSource = 'gemini-cloud';
             consultation.transcriptionEngine = 'gemini-cloud';
             consultation.whisperModelUsed = '';
@@ -4031,9 +4180,11 @@
             }
 
             if (stage1Text && stage1Text.length >= 15) {
+              stage1Text = normalizeTranscriptSpeakerLabels(stage1Text);
               verbatimTranscript = consultation.previousRawTranscript
                 ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${stage1Text}`
                 : stage1Text;
+              verbatimTranscript = normalizeTranscriptSpeakerLabels(verbatimTranscript);
               activeTranscriptionSource = 'gemini-cloud';
               consultation.transcriptionEngine = 'gemini-cloud';
               consultation.whisperModelUsed = '';
@@ -4082,6 +4233,31 @@
 
     if (!verbatimTranscript && consultation.rawTranscript) {
       verbatimTranscript = consultation.rawTranscript;
+    }
+    if (verbatimTranscript && verbatimTranscript.trim().length >= 25) {
+      verbatimTranscript = normalizeTranscriptSpeakerLabels(verbatimTranscript);
+      if (!hasTranscriptSpeakerLabels(verbatimTranscript) && apiKey) {
+        try {
+          const labeled = await attributeSpeakersToUnlabeledTranscript(
+            verbatimTranscript,
+            { templateId: consultation.templateId, templateName: tpl.name },
+            apiKey,
+            onProgressMilestone,
+            cancelSignal
+          );
+          if (labeled && labeled !== verbatimTranscript) {
+            verbatimTranscript = labeled;
+            consultation.rawTranscript = fixBrazilianMedicationSpelling(verbatimTranscript);
+            await window.ScribeDB.saveConsultation(consultation);
+          }
+        } catch (speakerErr) {
+          if (speakerErr?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+            throw createUserCancelledError();
+          }
+        }
+      } else {
+        consultation.rawTranscript = fixBrazilianMedicationSpelling(verbatimTranscript);
+      }
     }
     if (!verbatimTranscript && hasAudioAttached) {
       await ensureGeminiAudioPartsPrepared();
@@ -4358,7 +4534,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
         expandParts.push({ text: `=== RASCUNHO ATUAL (FAZER APENAS INSERÇÕES CIRÚRGICAS DO QUE REALMENTE FALTOU, MANTENDO A ESTRUTURA EXATA) ===\n${finalEvolution}` });
         expandParts.push({
-          text: `REVISÃO CIRÚRGICA DE COMPLETUDE: Compare o rascunho acima com a transcrição completa e as Notas Rápidas do médico.${missingFactsHint}\nREGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e TODO o cabeçalho "#" (# MUC:, # Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) SEM alterar texto, SEM expandir frases e SEM adicionar parênteses explicativos nas "#"!\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, MUC...", "Peso:", "Comprimento:", "PC:", "IMC:", "AP:", "AC:", "ABD:", "Extremidades:", "Fontanelas normotensas", "Sem sinais de desidratação") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:", "Aparato Osteoarticular:", "Cabeça e Pescoço:", "Hidratação:" ou "Perímetro Cefálico (PC):"!\n3) Insira apenas queixas, negativos pertinentes, hábitos/alimentação, doses/posologias exatas (mg, mcg, ml, gotas, jatos) ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente Ortolani/Barlow, marcas comerciais inexistentes (ex.: cremes/fórmulas) nem sintomas negados pelo paciente (como febre).\nResponda em JSON válido com a chave "evolucao_completa".`
+          text: `REVISÃO CIRÚRGICA DE COMPLETUDE: Compare o rascunho acima com a transcrição completa e as Notas Rápidas do médico.${missingFactsHint}\nREGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:" / "Medicações em uso:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, MUC...", "Peso:", "Comprimento:", "PC:", "IMC:", "AP:", "AC:", "ABD:", "Extremidades:", "Fontanelas normotensas", "Sem sinais de desidratação") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:", "Aparato Osteoarticular:", "Cabeça e Pescoço:", "Hidratação:" ou "Perímetro Cefálico (PC):"!\n3) Insira apenas queixas, negativos pertinentes, hábitos/alimentação, doses/posologias exatas (mg, mcg, ml, gotas, jatos) ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente Ortolani/Barlow, marcas comerciais inexistentes (ex.: cremes/fórmulas) nem sintomas negados pelo paciente (como febre).\nResponda em JSON válido com a chave "evolucao_completa".`
         });
         const expandBody = {
           systemInstruction: medicalSystemInstruction,
@@ -6460,6 +6636,45 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           }
           return `${prefix}${updatedMuc}`;
         });
+      }
+
+      // Reconciliação determinística de "# MUC:" e "Medicações em uso:" com trocas/suspensões/inícios contínuos
+      // da CONDUTA ANTERIOR e com trocas prévias confirmadas no áudio/notas de hoje!
+      if (window.extractMucModificationDirectives && window.applyMucDirectivesToMucString) {
+        const spokenMucDir = window.extractMucModificationDirectives(`${rawTranscript || ''}\n${quickNotes || ''}`, { requirePastOrCurrentContext: true });
+        const prevMucDir = (parsedPrev && parsedPrev.prevMucDirectives)
+          ? parsedPrev.prevMucDirectives
+          : { replacements: [], suspensions: [], adjustments: [], continuousAdditions: [], hasChanges: false };
+        const combinedMucDirectives = {
+          replacements: [...(prevMucDir.replacements || []), ...(spokenMucDir.replacements || [])],
+          suspensions: [...(prevMucDir.suspensions || []), ...(spokenMucDir.suspensions || [])],
+          continuousAdditions: [...(prevMucDir.continuousAdditions || [])],
+          hasChanges: Boolean(prevMucDir.replacements?.length || prevMucDir.suspensions?.length || prevMucDir.continuousAdditions?.length || spokenMucDir.replacements?.length || spokenMucDir.suspensions?.length)
+        };
+
+        // Se # MUC: ficou em branco mas havia # MUC anterior preenchido (e paciente não negou medicações hoje), restaura base já atualizada
+        const prevMucHeaderLine = (parsedPrev && Array.isArray(parsedPrev.headerLines))
+          ? parsedPrev.headerLines.find(l => /^#\s*MUC\s*:/i.test(l) || /^Medica[çc][õo]es\s+em\s+uso\s*:/i.test(l))
+          : '';
+        if (prevMucHeaderLine) {
+          const prevMucValOnly = prevMucHeaderLine.replace(/^(?:#\s*MUC\s*:|Medica[çc][õo]es\s+em\s+uso\s*:)\s*/i, '').trim();
+          const normMucEvidence = `${rawTranscript || ''}\n${quickNotes || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          const deniesAllMucNow = /\b(?:nao\s+(?:toma|tomo|usa|uso|faz\s+uso\s+de)\s+(?:nenhum(?:a)?\s+)?(?:remedio|medicacao|medicamento)(?:\s+(?:continu|de\s+uso\s+continuo))?|nega\s+(?:muc|uso\s+de\s+medicac))/i.test(normMucEvidence);
+          if (prevMucValOnly && !deniesAllMucNow) {
+            if (/^#\s*MUC\s*:\s*$/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^#\s*MUC\s*:\s*$/im, `# MUC: ${prevMucValOnly}`);
+            } else if (/^Medica[çc][õo]es\s+em\s+uso\s*:\s*$/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^Medica[çc][õo]es\s+em\s+uso\s*:\s*$/im, `Medicações em uso: ${prevMucValOnly}`);
+            }
+          }
+        }
+
+        if (combinedMucDirectives.hasChanges) {
+          cleanHeader = cleanHeader.replace(/^(#\s*MUC\s*:\s*|Medica[çc][õo]es\s+em\s+uso\s*:\s*)(.*)$/im, (_, prefix, curVal) => {
+            const reconciled = window.applyMucDirectivesToMucString(curVal, combinedMucDirectives);
+            return reconciled ? `${prefix.replace(/\s*$/, ' ')}${reconciled}` : prefix.trimEnd();
+          });
+        }
       }
 
       // Remove promoção automática de diagnósticos da consulta ATUAL para as "#" (evita poluir com hipovitaminoses e problemas novos do dia)
@@ -10038,7 +10253,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       ).trim();
 
       if (bestRawTranscript) {
-        rawTextEl.textContent = bestRawTranscript;
+        renderFormattedRawTranscript(rawTextEl, bestRawTranscript);
         if (rawSummaryEl) {
           if (consult._stage1Complete === false && Array.isArray(consult._stage1CompletedSegments) && consult._stage1CompletedSegments.length > 0) {
             const doneCount = consult._stage1CompletedSegments.filter(s => s && String(s).trim().length >= 5).length;
