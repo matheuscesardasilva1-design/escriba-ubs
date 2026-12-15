@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=20261202_111" />
+  <link rel="stylesheet" href="styles.css?v=20261202_112" />
   <script>
     (function() {
       try {
@@ -62,7 +62,7 @@
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </span>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-111</span>
+      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-112</span>
     </button>
 
     <nav class="nav-tabs">
@@ -762,11 +762,11 @@
         <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadAudio" style="display: none;">
           Arquivo
         </button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnReprocessConsultation" title="Reprocessar">
+        <button type="button" class="btn btn-secondary btn-sm" id="btnReprocessConsultation" title="Reorganizar evolução rapidamente usando a transcrição já salva (ou retomar de onde parou)">
           Atualizar
         </button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnRetranscribeWithGemini" style="display: none;" title="Reprocessar diretamente na nuvem (Gemini)">
-          Reprocessar na nuvem
+        <button type="button" class="btn btn-secondary btn-sm" id="btnRetranscribeWithGemini" style="display: none;" title="Ouvir e transcrever novamente o áudio bruto do zero na nuvem">
+          Re-transcrever áudio
         </button>
         <button type="button" class="btn btn-secondary btn-sm" id="btnRestorePrevVersion" style="display: none;" title="Restaurar versão anterior da evolução">
           Versão anterior
@@ -870,9 +870,30 @@
       <!-- EDITOR DA EVOLUÇÃO -->
       <textarea id="mainEvolutionEditor" class="evolution-editor" aria-label="Editor da evolução clínica SOAP" placeholder="A evolução estruturada aparecerá aqui"></textarea>
 
+      <!-- BUSCA CIRÚRGICA NA TRANSCRIÇÃO PARA COMPLETAR O QUE FALTOU -->
+      <div id="missingInfoFinderBar" class="missing-finder-bar">
+        <div class="missing-finder-row">
+          <input
+            type="text"
+            id="missingInfoQueryInput"
+            class="input-text missing-finder-input"
+            aria-label="Escrever o que faltou para buscar na transcrição"
+            placeholder="Faltou algo? Escreva o que buscar na transcrição (ex.: dor no joelho, exame físico, receita, atestado)..."
+            autocomplete="off"
+          />
+          <button type="button" class="btn btn-primary btn-sm" id="btnSearchMissingTargeted" title="Procurar o assunto digitado na transcrição literal e inserir na evolução">
+            Buscar e completar
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnSearchAllMissingAuto" title="Comparar toda a transcrição literal com a evolução atual e completar tudo que ficou de fora">
+            Vasculhar tudo que faltou
+          </button>
+        </div>
+        <div id="missingInfoStatusMsg" class="missing-finder-status" style="display: none;" role="status" aria-live="polite"></div>
+      </div>
+
       <!-- REGISTRO BRUTO EM GAVETA DISCRETA -->
       <details id="rawTranscriptBox" class="transcript-details">
-        <summary>Conferir registro literal completo</summary>
+        <summary id="rawTranscriptSummary">Conferir registro literal completo</summary>
         <div id="rawTranscriptText" class="raw-transcript-body"></div>
       </details>
 
@@ -1320,9 +1341,9 @@
   <div class="toast" id="toastNotification" role="status" aria-live="polite"></div>
 
   <!-- SCRIPTS -->
-  <script src="templates.js?v=20261202_111"></script>
-  <script src="zscore.js?v=20261202_111"></script>
-  <script src="db.js?v=20261202_111"></script>
-  <script src="app.js?v=20261202_111"></script>
+  <script src="templates.js?v=20261202_112"></script>
+  <script src="zscore.js?v=20261202_112"></script>
+  <script src="db.js?v=20261202_112"></script>
+  <script src="app.js?v=20261202_112"></script>
 </body>
 </html>

@@ -1409,6 +1409,7 @@
           if (currentPosteriorFlag) existing.isPosteriorRecord = true;
           if (currentPosteriorDate) existing.posteriorDateStr = currentPosteriorDate;
           await window.ScribeDB.deleteAudioChunksOnly(consultId);
+          existing._stage1Complete = false;
           existing._stage1CompletedSegments = [];
           existing._stage1AudioSignature = '';
           existing.status = 'recording';
@@ -2319,8 +2320,11 @@
         }).join('');
       }
       if (editor) {
+        editor.readOnly = true;
         editor.value = `[${pct}%] ${stageText.replace(/^[^\wÀ-ÿ]+\s*/, '')}\nTempo decorrido: ${progressObj.elapsedSec || 0}s${modelSuffix}\n\nA evolução estruturada aparecerá automaticamente ao concluir.`;
       }
+      const finderBar = document.getElementById('missingInfoFinderBar');
+      if (finderBar) finderBar.style.display = 'none';
     }
   }
 
@@ -2431,6 +2435,37 @@
       : `🛑 Transcrição de "${c.patientLabel}" cancelada — áudio permanece salvo!`);
   }
 
+  const STAGE1_SILENCE_SENTINEL = '__SILENCE_SEGMENT__';
+
+  function joinStage1SegmentsText(segments) {
+    if (!Array.isArray(segments)) return '';
+    return segments
+      .map(s => (s === STAGE1_SILENCE_SENTINEL ? '' : String(s || '').trim()))
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+  }
+
+  function isStage1TranscriptComplete(c) {
+    if (!c || c.forceCloudAudioTranscription) return false;
+    const raw = String(c.rawTranscript || '').trim();
+    const prev = String(c.previousRawTranscript || '').trim();
+    if (raw.length < 30 || (prev && raw.length <= prev.length + 20)) return false;
+    if (c._stage1Complete === false) return false;
+    if (Array.isArray(c._stage1CompletedSegments) && c._stage1CompletedSegments.length > 0) {
+      return c._stage1CompletedSegments.every(s => s && String(s).trim().length >= 5);
+    }
+    return true;
+  }
+
+  function isAutoResumableQueueError(err) {
+    if (!err || err.isUserCancelled) return false;
+    const msg = String(err.message || err || '');
+    if (!msg) return false;
+    if (/Credencial de API inv|Cota di[áa]ria atingida|cancelad[oa]\s+pel[oa]\s+m[ée]dic/i.test(msg)) return false;
+    return /503|429|limite|limit|quota|timeout|tempo\s+limite|interrompida\s+na\s+parte|fala\s+aud[íi]vel|vazia\s+ou\s+incompleta|estrutura\s+cl[íi]nica|network|fetch|conex|high\s+demand|overloaded|unavailable|tentando\s+retomar/i.test(msg);
+  }
+
   // --- FILA ASSÍNCRONA EM SEGUNDO PLANO ---
   async function processQueueInBackground() {
     if (state.queueRunning) return;
@@ -2536,26 +2571,65 @@
         }, 1000);
 
         try {
-          const result = await processSingleConsultationWithGemini(nextItem, apiKey, (milestonePct, customStage, modelInfo) => {
-            if (cancelledConsultIds.has(nextItem.id) || activeProcessingAbortController?.signal?.aborted) return;
-            const prevPct = state.activeProcessingProgress?.percent || 0;
-            const currentPct = (milestonePct !== null && milestonePct !== undefined)
-              ? Math.max(prevPct, milestonePct)
-              : prevPct;
-            const resolvedCustomStage = (customStage !== null && customStage !== undefined)
-              ? customStage
-              : (state.activeProcessingProgress?.customStageLabel || '');
-            updateLiveProcessingUI({
-              consultId: nextItem.id,
-              patientLabel: nextItem.patientLabel,
-              percent: currentPct,
-              stageLabel: resolvedCustomStage || getStageDescriptionForPercent(currentPct),
-              customStageLabel: resolvedCustomStage,
-              elapsedSec: Math.floor(elapsedSec),
-              extraQueueCount,
-              modelStatus: modelInfo !== undefined ? modelInfo : (state.activeProcessingProgress?.modelStatus || '')
-            });
-          }, activeProcessingAbortController.signal);
+          const MAX_IN_QUEUE_AUTO_RESUMES = 3;
+          const AUTO_RESUME_DELAYS_SEC = [6, 12, 20];
+          let result = null;
+          for (let resumeAttempt = 0; ; resumeAttempt++) {
+            try {
+              result = await processSingleConsultationWithGemini(nextItem, apiKey, (milestonePct, customStage, modelInfo) => {
+                if (cancelledConsultIds.has(nextItem.id) || activeProcessingAbortController?.signal?.aborted) return;
+                const prevPct = state.activeProcessingProgress?.percent || 0;
+                const currentPct = (milestonePct !== null && milestonePct !== undefined)
+                  ? Math.max(prevPct, milestonePct)
+                  : prevPct;
+                const resolvedCustomStage = (customStage !== null && customStage !== undefined)
+                  ? customStage
+                  : (state.activeProcessingProgress?.customStageLabel || '');
+                updateLiveProcessingUI({
+                  consultId: nextItem.id,
+                  patientLabel: nextItem.patientLabel,
+                  percent: currentPct,
+                  stageLabel: resolvedCustomStage || getStageDescriptionForPercent(currentPct),
+                  customStageLabel: resolvedCustomStage,
+                  elapsedSec: Math.floor(elapsedSec),
+                  extraQueueCount,
+                  modelStatus: modelInfo !== undefined ? modelInfo : (state.activeProcessingProgress?.modelStatus || '')
+                });
+              }, activeProcessingAbortController.signal);
+              break;
+            } catch (attemptErr) {
+              if (attemptErr?.isUserCancelled || cancelledConsultIds.has(nextItem.id) || activeProcessingAbortController?.signal?.aborted) {
+                throw attemptErr;
+              }
+              if (resumeAttempt >= MAX_IN_QUEUE_AUTO_RESUMES || !isAutoResumableQueueError(attemptErr)) {
+                throw attemptErr;
+              }
+              // Recarrega checkpoints já gravados (partes concluídas da Etapa 1 ou transcrição pronta) para continuar exatamente de onde parou!
+              const freshCheckpoint = await window.ScribeDB.getConsultation(nextItem.id).catch(() => null);
+              if (freshCheckpoint) {
+                Object.assign(nextItem, freshCheckpoint);
+              }
+              const waitSec = AUTO_RESUME_DELAYS_SEC[resumeAttempt] || 15;
+              const prevPct = state.activeProcessingProgress?.percent || 15;
+              pushTechnicalError('queue-auto-resume', `Tentativa ${resumeAttempt + 1}/${MAX_IN_QUEUE_AUTO_RESUMES}: ${attemptErr.message || attemptErr}`);
+              for (let rem = waitSec; rem >= 1; rem--) {
+                if (cancelledConsultIds.has(nextItem.id) || activeProcessingAbortController?.signal?.aborted) {
+                  throw createUserCancelledError();
+                }
+                updateLiveProcessingUI({
+                  consultId: nextItem.id,
+                  patientLabel: nextItem.patientLabel,
+                  percent: prevPct,
+                  stageLabel: `Oscilação temporária — retomando automaticamente de onde parou em ${rem}s (${resumeAttempt + 1}/${MAX_IN_QUEUE_AUTO_RESUMES})...`,
+                  customStageLabel: `Retomando automaticamente em ${rem}s (${resumeAttempt + 1}/${MAX_IN_QUEUE_AUTO_RESUMES})...`,
+                  elapsedSec: Math.floor(elapsedSec),
+                  extraQueueCount,
+                  modelStatus: ''
+                });
+                await sleepWithSignal(1000, activeProcessingAbortController.signal);
+              }
+            }
+          }
           if (procInterval) clearInterval(procInterval);
           if (cancelledConsultIds.has(nextItem.id) || activeProcessingAbortController?.signal?.aborted) {
             throw createUserCancelledError();
@@ -2572,6 +2646,7 @@
           });
 
           nextItem.status = 'done';
+          nextItem._stage1Complete = true;
           delete nextItem._preReprocessSnapshot;
           // REDE DE SEGURANÇA: guarda a versão anterior da evolução (últimas 3) antes de sobrescrever,
           // para o médico poder restaurar com 1 clique caso algo saia errado.
@@ -2598,6 +2673,9 @@
           nextItem.modelUsed = result.modelUsed || '';
           nextItem.updatedAt = Date.now();
           await window.ScribeDB.saveConsultation(nextItem);
+          if (state.activeConsultationId === nextItem.id) {
+            await renderActiveConsultationView(nextItem);
+          }
 
           addDailyTokenUsage(result.tokensUsed || 0);
           const qBadge = document.getElementById('queueTotalBadge');
@@ -2651,6 +2729,10 @@
           } else {
             console.error('Erro ao processar consulta na fila:', err);
             pushTechnicalError('queue-process', `${nextItem.templateId || 'geral'}: ${err?.message || err}`);
+            if (nextItem._preReprocessSnapshot) {
+              nextItem.rawTranscript = nextItem.rawTranscript || nextItem._preReprocessSnapshot.rawTranscript || '';
+              nextItem.evolutionText = nextItem.evolutionText || nextItem._preReprocessSnapshot.evolutionText || '';
+            }
             nextItem.status = 'error';
             nextItem.errorMessage = err.message || 'Falha na conexão ou limite da API';
             nextItem.updatedAt = Date.now();
@@ -2670,13 +2752,10 @@
               document.getElementById('btnBannerRetryNow')?.addEventListener('click', async () => {
                 nextItem.status = 'queued';
                 nextItem.errorMessage = '';
-                // Preserva a transcrição já concluída da Etapa 1 (Whisper ou Gemini) para não re-transcrever 40 min de áudio à toa em erro temporário da Etapa 2!
-                const hasFreshStage1Transcript = Boolean(
-                  nextItem.rawTranscript
-                  && nextItem.rawTranscript.trim().length >= 30
-                  && nextItem.rawTranscript.trim() !== String(nextItem.previousRawTranscript || '').trim()
-                );
-                if (nextItem.chunkCount > 0 && !hasFreshStage1Transcript) {
+                // Preserva a transcrição já concluída da Etapa 1 (Whisper ou Gemini) ou checkpoints parciais!
+                const hasFreshStage1Transcript = isStage1TranscriptComplete(nextItem);
+                const hasPartialCheckpoints = Array.isArray(nextItem._stage1CompletedSegments) && nextItem._stage1CompletedSegments.some(Boolean);
+                if (nextItem.chunkCount > 0 && !hasFreshStage1Transcript && !hasPartialCheckpoints) {
                   if (nextItem.previousRawTranscript && nextItem.previousRawTranscript.length >= 50) {
                     nextItem.previousEvolutionText = '';
                   }
@@ -2824,7 +2903,7 @@
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261202_111', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261202_112', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -3578,15 +3657,9 @@
 
     // Se a Etapa 1 já foi concluída anteriormente para este áudio (ex.: Etapa 1 ok, Etapa 2 deu 503 temporário e está retentando),
     // reaproveita a transcrição salva e pula direto para a Etapa 2 — economiza tempo e cota!
-    const existingSavedRaw = String(consultation.rawTranscript || '').trim();
-    const existingPrevRaw = String(consultation.previousRawTranscript || '').trim();
-    const hasAlreadyCompletedStage1 = Boolean(
-      !consultation.forceCloudAudioTranscription
-      && existingSavedRaw.length >= 30
-      && (!existingPrevRaw || existingSavedRaw.length > existingPrevRaw.length + 20)
-    );
+    const hasAlreadyCompletedStage1 = isStage1TranscriptComplete(consultation);
     if (hasAlreadyCompletedStage1) {
-      verbatimTranscript = existingSavedRaw;
+      verbatimTranscript = String(consultation.rawTranscript || '').trim();
       if (onProgressMilestone) {
         onProgressMilestone(58, '⚡ Transcrição já pronta! Pulando direto para organização clínica (Etapa 2/2)...');
       }
@@ -3621,6 +3694,7 @@
         consultation.transcriptionEngine = 'whisper-local';
         consultation.whisperModelUsed = whisperRes.modelLabel;
         consultation.forceCloudAudioTranscription = false;
+        consultation._stage1Complete = true;
         consultation.rawTranscript = fixBrazilianMedicationSpelling(verbatimTranscript);
         await window.ScribeDB.saveConsultation(consultation);
         return true;
@@ -3690,6 +3764,7 @@
             ? [...consultation._stage1CompletedSegments]
             : new Array(segmentedWavs.length).fill('');
 
+          let madeNetworkCallInPrevSeg = false;
           for (let sIdx = 0; sIdx < segmentedWavs.length; sIdx++) {
             checkCancelled();
             const segItem = segmentedWavs[sIdx];
@@ -3702,6 +3777,7 @@
             }
             if (typeof segItem.rms === 'number' && segItem.rms < 0.0003 && (segItem.activeSpeechSec || 0) < 3) {
               savedSegments[sIdx] = SILENCE_SEGMENT_SENTINEL;
+              consultation._stage1Complete = false;
               consultation._stage1CompletedSegments = savedSegments;
               consultation._stage1AudioSignature = stage1AudioSignature;
               await window.ScribeDB.saveConsultation(consultation);
@@ -3710,6 +3786,10 @@
               }
               continue;
             }
+            if (madeNetworkCallInPrevSeg) {
+              await sleepWithSignal(1200, cancelSignal);
+            }
+            madeNetworkCallInPrevSeg = true;
             failedSegmentNum = sIdx + 1;
             if (onProgressMilestone) {
               onProgressMilestone(
@@ -3810,16 +3890,29 @@
             } else {
               savedSegments[sIdx] = segText;
             }
+            consultation._stage1Complete = false;
             consultation._stage1CompletedSegments = savedSegments;
             consultation._stage1AudioSignature = stage1AudioSignature;
+            const partialTranscript = joinStage1SegmentsText(savedSegments);
+            if (partialTranscript) {
+              const partialFull = consultation.previousRawTranscript
+                ? `${consultation.previousRawTranscript}\n\n--- CONTINUAÇÃO DO ATENDIMENTO ---\n${partialTranscript}`
+                : partialTranscript;
+              consultation.rawTranscript = fixBrazilianMedicationSpelling(partialFull);
+              if (state.activeConsultationId === consultation.id) {
+                const liveRawEl = document.getElementById('rawTranscriptText');
+                const liveRawSum = document.getElementById('rawTranscriptSummary');
+                if (liveRawEl) liveRawEl.textContent = consultation.rawTranscript;
+                if (liveRawSum) {
+                  const doneSegs = savedSegments.filter(s => s && String(s).trim().length >= 5).length;
+                  liveRawSum.textContent = `Conferir registro literal parcial já salvo (${doneSegs}/${segmentedWavs.length} partes)`;
+                }
+              }
+            }
             await window.ScribeDB.saveConsultation(consultation);
           }
 
-          const combinedSegText = savedSegments
-            .map(s => (s === SILENCE_SEGMENT_SENTINEL ? '' : String(s || '').trim()))
-            .filter(Boolean)
-            .join('\n\n')
-            .trim();
+          const combinedSegText = joinStage1SegmentsText(savedSegments);
           consultation._stage1CompletedSegments = [];
           consultation._stage1AudioSignature = '';
           if (combinedSegText.length >= 15) {
@@ -3830,6 +3923,7 @@
             consultation.transcriptionEngine = 'gemini-cloud';
             consultation.whisperModelUsed = '';
             consultation.forceCloudAudioTranscription = false;
+            consultation._stage1Complete = true;
             consultation.rawTranscript = fixBrazilianMedicationSpelling(verbatimTranscript);
             await window.ScribeDB.saveConsultation(consultation);
           } else {
@@ -3944,6 +4038,7 @@
               consultation.transcriptionEngine = 'gemini-cloud';
               consultation.whisperModelUsed = '';
               consultation.forceCloudAudioTranscription = false;
+              consultation._stage1Complete = true;
               // Salva imediatamente a transcrição literal completa no banco de dados local!
               consultation.rawTranscript = fixBrazilianMedicationSpelling(verbatimTranscript);
               await window.ScribeDB.saveConsultation(consultation);
@@ -3973,9 +4068,12 @@
               }
             }
 
-            // Atendimento continuado: se ainda ficou sem transcrição, preserva a evolução anterior intacta
-            if (!verbatimTranscript && (consultation.previousRawTranscript || consultation.previousEvolutionText)) {
-              throw new Error('Não foi possível transcrever a continuação agora. A evolução anterior foi preservada — clique em "Atualizar" para tentar novamente.');
+            // Atendimento continuado ou gravação comum sem transcrição: preserva dados anteriores e aciona retomada automática
+            if (!verbatimTranscript) {
+              if (consultation.previousRawTranscript || consultation.previousEvolutionText) {
+                throw new Error('Não foi possível transcrever a continuação agora. A evolução anterior foi preservada — tentando retomar automaticamente.');
+              }
+              throw stage1Err;
             }
           }
         }
@@ -4110,6 +4208,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       preferFullModel: true,
       disableThinking: isFreeDictation,
       thinkingBudget: stage2ThinkingBudget || undefined,
+      fastTimeoutMs: 95000,
+      overallTimeoutMs: 210000,
       signal: cancelSignal
     });
     const { responseJson, modelUsed, keyIndex: stage2KeyIndex, keysTotal: stage2KeysTotal } = stage2Res;
@@ -4134,9 +4234,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     // (mas sem ser o alerta de áudio sem conteúdo clínico), faz uma passagem rápida de estruturação!
     const isNonClinicalWarning = /Áudio sem conteúdo de consulta médica/i.test(finalEvolution);
     const looksLikeStructuredEvolution = isNonClinicalWarning
-      || (isFreeDictation && finalEvolution.length >= 15)
-      || (/(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(finalEvolution)
-        && !/^\[(?:MÉDICO|PACIENTE)\]:/i.test(finalEvolution));
+      || (finalEvolution.length >= 15 && isFreeDictation)
+      || (finalEvolution.length >= 20
+        && /(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(finalEvolution)
+        && !/^\[(?:MÉDICO|PACIENTE)\]:/i.test(finalEvolution)
+        && !/^\s*\{\s*"(?:transcricao_literal|sintese_clinica|evolucao_completa)"/i.test(finalEvolution));
 
     if (!looksLikeStructuredEvolution && (transcriptCandidate || finalEvolution || rawText)) {
       const sourceDialogue = transcriptCandidate || finalEvolution || rawText;
@@ -4187,8 +4289,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       } catch (_) {}
     }
 
-    if (!finalEvolution) {
-      finalEvolution = rawText;
+    if (!finalEvolution || finalEvolution.trim().length < 20 || /^\s*\{\s*"(?:transcricao_literal|sintese_clinica|evolucao_completa)"/i.test(finalEvolution)) {
+      throw new Error('O modelo retornou estrutura clínica vazia ou incompleta na Etapa 2 — tentando novamente...');
     }
 
     // AUDITORIA AUTOMÁTICA DE COMPLETUDE E COBERTURA DOS 3 TERÇOS (INÍCIO, MEIO E FIM):
@@ -4275,7 +4377,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { preferFullModel: true, thinkingBudget: 1024, signal: cancelSignal });
+          }, { preferFullModel: true, thinkingBudget: 1024, fastTimeoutMs: 95000, overallTimeoutMs: 210000, signal: cancelSignal });
           const expandRaw = extractGeminiCandidateText(expandRes.responseJson);
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
           if (expandParsed.evolucao_completa && /(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(expandParsed.evolucao_completa)) {
@@ -4294,8 +4396,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             const expandedCov = evaluateTranscriptCoverage(auditTranscript, candidateEvo, auditQuickNotes);
             const hasFormattingRegression = /\b(?:Aparato\s+Respirat|Aparato\s+Cardiovasc|Aparato\s+Osteoarticular)\b/i.test(candidateEvo);
             const improvedNotes = expandedCov.missingFromNotesCount < cov.missingFromNotesCount;
-            const significantlyImproved = (cov.totalMissingCount - expandedCov.totalMissingCount) >= 2;
-            if (!hasFormattingRegression && (improvedNotes || significantlyImproved || (tooShortForTranscript && candidateEvo.length > finalEvolution.length) || hitMaxTokens)) {
+            const improvedCoverage = expandedCov.totalMissingCount < cov.totalMissingCount;
+            const addedClinicalDetailSafely = candidateEvo.length >= finalEvolution.length + 50
+              && expandedCov.totalMissingCount <= cov.totalMissingCount;
+            if (!hasFormattingRegression && (improvedNotes || improvedCoverage || addedClinicalDetailSafely || (tooShortForTranscript && candidateEvo.length > finalEvolution.length) || hitMaxTokens)) {
               finalEvolution = candidateEvo;
             }
             totalTokensUsed += expandRes.responseJson?.usageMetadata?.totalTokenCount || 0;
@@ -5070,7 +5174,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     if (parsedStripped) return parsedStripped;
 
     // 4. Extração direta campo a campo ancorada nas chaves conhecidas do schema JSON
-    const jsonKeyBoundary = '(?:"(?:codigos_cid_ciap|especialidade_sugerida_encaminhamento|alertas_auditoria|sintese_clinica_interna|transcricao_literal_do_audio|evolucao_completa)"\\s*:)';
+    const jsonKeyBoundary = '(?:"(?:codigos_cid_ciap|especialidade_sugerida_encaminhamento|alertas_auditoria|sintese_clinica_interna|transcricao_literal_do_audio|evolucao_completa|encontrou_informacao|resumo_do_que_foi_adicionado|itens_nao_encontrados_no_audio)"\\s*:)';
     const decodeCaptured = (raw) => String(raw || '')
       .replace(/\\n/g, '\n')
       .replace(/\\r/g, '')
@@ -5113,11 +5217,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     const evo = extractField('evolucao_completa');
     const trans = extractField('transcricao_literal_do_audio');
-    if (evo || trans) {
+    const foundBoolMatch = cleaned.match(/"encontrou_informacao"\s*:\s*(true|false)/i);
+    if (evo || trans || foundBoolMatch) {
       return {
         transcricao_literal_do_audio: trans,
         evolucao_completa: evo,
-        especialidade_sugerida_encaminhamento: extractField('especialidade_sugerida_encaminhamento')
+        especialidade_sugerida_encaminhamento: extractField('especialidade_sugerida_encaminhamento'),
+        encontrou_informacao: foundBoolMatch ? (foundBoolMatch[1].toLowerCase() === 'true') : undefined,
+        resumo_do_que_foi_adicionado: extractField('resumo_do_que_foi_adicionado')
       };
     }
 
@@ -9327,12 +9434,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         c.autoRetryCount = tries + 1;
         c.status = 'queued';
         c.errorMessage = '';
-        const hasFreshStage1 = Boolean(
-          c.rawTranscript
-          && c.rawTranscript.trim().length >= 30
-          && c.rawTranscript.trim() !== String(c.previousRawTranscript || '').trim()
-        );
-        if (c.chunkCount > 0 && !hasFreshStage1) {
+        const hasFreshStage1 = isStage1TranscriptComplete(c);
+        const hasPartialCheckpoints = Array.isArray(c._stage1CompletedSegments) && c._stage1CompletedSegments.some(Boolean);
+        if (c.chunkCount > 0 && !hasFreshStage1 && !hasPartialCheckpoints) {
           if (c.previousRawTranscript && c.previousRawTranscript.length >= 50) {
             c.previousEvolutionText = '';
           }
@@ -9406,7 +9510,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (c.status === 'error') {
         c.status = 'queued';
         c.errorMessage = '';
-        if (c.chunkCount > 0) {
+        const hasFreshStage1 = isStage1TranscriptComplete(c);
+        const hasPartialCheckpoints = Array.isArray(c._stage1CompletedSegments) && c._stage1CompletedSegments.some(Boolean);
+        if (c.chunkCount > 0 && !hasFreshStage1 && !hasPartialCheckpoints) {
           if (c.previousRawTranscript && c.previousRawTranscript.length >= 50) {
             c.previousEvolutionText = '';
           }
@@ -9758,6 +9864,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         copilotState.modal.history = [];
         renderCopilotMessages('modal');
       }
+      const finderQueryEl = document.getElementById('missingInfoQueryInput');
+      const finderStatusEl = document.getElementById('missingInfoStatusMsg');
+      if (finderQueryEl) finderQueryEl.value = '';
+      if (finderStatusEl) {
+        finderStatusEl.style.display = 'none';
+        finderStatusEl.className = 'missing-finder-status';
+        finderStatusEl.textContent = '';
+      }
     }
     refreshCopilotContextSummaries('modal', consult);
 
@@ -9877,11 +9991,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     const editor = document.getElementById('mainEvolutionEditor');
     const modalProgressBox = document.getElementById('modalLiveProgressBox');
+    const finderBar = document.getElementById('missingInfoFinderBar');
     if (consult.status === 'uploading' || consult.status === 'queued') {
       const isCurrentActive = state.activeProcessingProgress && state.activeProcessingProgress.consultId === consult.id;
       const pct = isCurrentActive ? Math.round(state.activeProcessingProgress.percent || 5) : (consult.status === 'uploading' ? 5 : 0);
       const stage = isCurrentActive ? state.activeProcessingProgress.stageLabel : '⏳ Aguardando na fila para transcrever e organizar...';
       if (modalProgressBox) modalProgressBox.style.display = 'block';
+      if (finderBar) finderBar.style.display = 'none';
+      if (editor) editor.readOnly = true;
       if (isCurrentActive) {
         updateLiveProcessingUI(state.activeProcessingProgress);
       } else {
@@ -9891,21 +10008,54 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (modalStage) modalStage.textContent = stage;
         if (modalPct) modalPct.textContent = `${pct}%`;
         if (modalFill) modalFill.style.width = `${pct}%`;
-        editor.value = `⏳ [${pct}% CONCLUÍDO] ${stage}\n\nAguarde alguns instantes — a evolução organizada aparecerá nesta tela automaticamente assim que chegar em 100% (não é necessário clicar em Atualizar).`;
+        if (editor) {
+          editor.value = `⏳ [${pct}% CONCLUÍDO] ${stage}\n\nAguarde alguns instantes — a evolução organizada aparecerá nesta tela automaticamente assim que chegar em 100% (não é necessário clicar em Atualizar).`;
+        }
       }
     } else {
       if (modalProgressBox) modalProgressBox.style.display = 'none';
-      editor.value = consult.evolutionText || '';
+      if (editor) {
+        editor.readOnly = false;
+        editor.value = consult.evolutionText || '';
+      }
+      if (finderBar) {
+        const hasEvoToComplete = Boolean(consult.status === 'done' || (consult.evolutionText && consult.evolutionText.trim().length >= 20));
+        finderBar.style.display = hasEvoToComplete ? 'block' : 'none';
+      }
     }
-    updateVdPendenciesConvertButtonVisibility(editor.value);
+    updateVdPendenciesConvertButtonVisibility(editor ? editor.value : '');
 
     const rawBox = document.getElementById('rawTranscriptBox');
     const rawTextEl = document.getElementById('rawTranscriptText');
+    const rawSummaryEl = document.getElementById('rawTranscriptSummary');
     if (rawBox && rawTextEl) {
-      if (consult.rawTranscript) {
-        rawTextEl.textContent = consult.rawTranscript;
+      const segmentsPartialText = joinStage1SegmentsText(consult._stage1CompletedSegments);
+      const bestRawTranscript = String(
+        consult.rawTranscript
+        || (consult._preReprocessSnapshot && consult._preReprocessSnapshot.rawTranscript)
+        || segmentsPartialText
+        || ''
+      ).trim();
+
+      if (bestRawTranscript) {
+        rawTextEl.textContent = bestRawTranscript;
+        if (rawSummaryEl) {
+          if (consult._stage1Complete === false && Array.isArray(consult._stage1CompletedSegments) && consult._stage1CompletedSegments.length > 0) {
+            const doneCount = consult._stage1CompletedSegments.filter(s => s && String(s).trim().length >= 5).length;
+            rawSummaryEl.textContent = `Conferir registro literal parcial já salvo (${doneCount}/${consult._stage1CompletedSegments.length} partes)`;
+          } else {
+            rawSummaryEl.textContent = 'Conferir registro literal completo';
+          }
+        }
       } else {
-        rawTextEl.textContent = 'Transcrição literal disponível nos novos atendimentos gravados.';
+        if (rawSummaryEl) rawSummaryEl.textContent = 'Conferir registro literal completo';
+        if (consult.status === 'uploading' || consult.status === 'queued') {
+          rawTextEl.textContent = 'Transcrição em andamento — o diálogo completo aparecerá aqui assim que a Etapa 1 concluir.';
+        } else if (!consult.chunkCount && ((consult.quickNotes && consult.quickNotes.trim()) || (consult.preTranscribedExamsText && consult.preTranscribedExamsText.trim()))) {
+          rawTextEl.textContent = 'Atendimento gerado a partir de anotações rápidas / exames anexados (sem áudio gravado).';
+        } else {
+          rawTextEl.textContent = 'Transcrição literal indisponível neste registro (clique em "Re-transcrever áudio" acima se o áudio ainda estiver salvo).';
+        }
       }
     }
 
@@ -10493,7 +10643,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const recent = all.slice(0, 50);
       const syncItems = [];
 
+      const syncNowMs = Date.now();
       for (const c of recent) {
+        const ageMs = syncNowMs - (c.updatedAt || c.createdAt || syncNowMs);
+        const keepFullRawForSync = !(c.evolvedInPEC && ageMs > 48 * 3600 * 1000);
         const copy = {
           id: c.id,
           patientLabel: c.patientLabel,
@@ -10512,7 +10665,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           zScoreSummary: c.zScoreSummary || '',
           evolutionText: c.evolutionText || '',
           cidCiapCodes: c.cidCiapCodes || [],
-          rawTranscript: c.rawTranscript || '',
+          rawTranscript: keepFullRawForSync ? (c.rawTranscript || '') : '',
+          _stage1Complete: Boolean(c._stage1Complete),
+          isPosteriorRecord: Boolean(c.isPosteriorRecord),
+          posteriorDateStr: c.posteriorDateStr || '',
           vdVisitDate: c.vdVisitDate || '',
           patientAge: c.patientAge || '',
           patientSex: c.patientSex || '',
@@ -10557,6 +10713,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const totalChunks = Math.ceil(encryptedData.length / CHUNK_SIZE) || 1;
 
       for (let i = 0; i < totalChunks; i++) {
+        if (i > 0 && i % 4 === 0) {
+          await sleep(220);
+        }
         const chunkText = encryptedData.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
         const msgBody = JSON.stringify({
           syncBatchId,
@@ -11465,6 +11624,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       c.previousEvolutionText = c.evolutionText || c.previousEvolutionText || '';
       c.previousRawTranscript = c.rawTranscript || c.previousRawTranscript || '';
       c.rawTranscript = c.previousRawTranscript || '';
+      c._stage1Complete = false;
+      c._stage1CompletedSegments = [];
+      c._stage1AudioSignature = '';
       await window.ScribeDB.deleteAudioChunksOnly(c.id);
       c.chunkCount = 0;
       c.audioBytes = 0;
@@ -11675,11 +11837,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     });
 
     document.getElementById('mainEvolutionEditor')?.addEventListener('input', async (e) => {
-      updateVdPendenciesConvertButtonVisibility(e.target.value);
+      if (e.target.readOnly) return;
+      const val = e.target.value || '';
+      if (/^(?:⏳\s*\[\d+%|\[(?:\d+)%\])/.test(val.trim())) return;
+      updateVdPendenciesConvertButtonVisibility(val);
       if (!state.activeConsultationId) return;
       const c = await window.ScribeDB.getConsultation(state.activeConsultationId);
       if (c) {
-        c.evolutionText = e.target.value;
+        if (c.status === 'uploading' || c.status === 'queued') return;
+        c.evolutionText = val;
         await window.ScribeDB.saveConsultation(c);
         flashDiskSaveIndicator('✓ Salvo localmente');
         refreshCopilotContextSummaries('modal', c);
@@ -11846,20 +12012,26 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           evolutionText: c.evolutionText || '',
           previousEvolutionText: c.previousEvolutionText || ''
         };
+        const stage1AlreadyComplete = isStage1TranscriptComplete(c);
         const wasErrorRetryWithCheckpoint = c.status === 'error'
           && Array.isArray(c._stage1CompletedSegments)
           && c._stage1CompletedSegments.some(Boolean);
         c.status = 'queued';
         c.errorMessage = '';
-        if (hasAnyAudioSource) {
-          // Atendimento CONTINUADO: o áudio salvo contém só a última parte. As partes anteriores vivem em
-          // previousRawTranscript (transcrição cumulativa). Preserva essa base e reestrutura TUDO junto,
-          // sem fusão com a evolução antiga (evita perder exame físico/quadro das partes anteriores).
+        if (stage1AlreadyComplete) {
+          // Transcrição literal completa já existe: pula a re-transcrição lenta de áudio e reorganiza direto na Etapa 2!
+          c._stage1Complete = true;
+          if (c.previousRawTranscript && c.previousRawTranscript.length >= 50
+            && String(c.rawTranscript || '').includes(c.previousRawTranscript.slice(0, 50))) {
+            c.previousEvolutionText = '';
+          }
+        } else if (hasAnyAudioSource) {
+          // Atendimento sem transcrição completa ou erro parcial: preserva checkpoints/partes anteriores e transcreve o que faltou
           if (c.previousRawTranscript && c.previousRawTranscript.length >= 50) {
             c.previousEvolutionText = '';
           }
-          c.rawTranscript = c.previousRawTranscript || '';
           if (!wasErrorRetryWithCheckpoint) {
+            c.rawTranscript = c.previousRawTranscript || '';
             c._stage1CompletedSegments = [];
             c._stage1AudioSignature = '';
           }
@@ -11868,9 +12040,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         await refreshQueueSidebar();
         await renderActiveConsultationView(c);
         processQueueInBackground();
-        showToast(hasAnyAudioSource
-          ? `🔄 Reprocessando áudio de "${c.patientLabel}" em ${c.templateName || 'Consulta Geral (SOAP)'}...`
-          : `🔄 Reorganizando "${c.patientLabel}" a partir da transcrição salva (áudio não está neste PC)...`);
+        showToast(stage1AlreadyComplete
+          ? `🔄 Reorganizando "${c.patientLabel}" em ${c.templateName || 'Consulta Geral (SOAP)'} pela transcrição já salva...`
+          : (hasAnyAudioSource
+            ? `🔄 Transcrevendo áudio de "${c.patientLabel}" em ${c.templateName || 'Consulta Geral (SOAP)'}...`
+            : `🔄 Reorganizando "${c.patientLabel}" a partir da transcrição salva...`));
       }
     };
 
@@ -11917,6 +12091,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       c.forceCloudAudioTranscription = true;
       c.status = 'queued';
       c.errorMessage = '';
+      c._stage1Complete = false;
       c._stage1CompletedSegments = [];
       c._stage1AudioSignature = '';
       if (c.previousRawTranscript && c.previousRawTranscript.length >= 50) {
@@ -12311,6 +12486,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     // Assistente Clínico APS (Dúvidas e condutas — folha atual e modal)
     bindClinicalCopilotEvents();
+    // Busca cirúrgica na transcrição para completar o que faltou
+    bindMissingInfoFinderEvents();
   }
 
   let bugReportContextConsultId = null;
@@ -13006,6 +13183,263 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       document.getElementById(id)?.addEventListener('change', () => {
         refreshCopilotContextSummaries('live');
       });
+    });
+  }
+
+  let isCompletingMissingInfo = false;
+
+  async function completeMissingInfoFromTranscript(isAutoScan = false) {
+    if (isCompletingMissingInfo) return;
+    if (!state.activeConsultationId) return;
+
+    const apiKey = getSavedApiKey();
+    if (!apiKey) {
+      openApiKeyModal();
+      return;
+    }
+
+    const queryEl = document.getElementById('missingInfoQueryInput');
+    const btnTargeted = document.getElementById('btnSearchMissingTargeted');
+    const btnAuto = document.getElementById('btnSearchAllMissingAuto');
+    const statusEl = document.getElementById('missingInfoStatusMsg');
+    const editor = document.getElementById('mainEvolutionEditor');
+
+    const userQuery = isAutoScan ? '' : String(queryEl?.value || '').trim();
+    if (!isAutoScan && !userQuery) {
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.className = 'missing-finder-status is-not-found';
+        statusEl.textContent = 'Digite o assunto que faltou (ex.: dor no joelho, receita, atestado) ou clique em "Vasculhar tudo que faltou".';
+      }
+      queryEl?.focus();
+      return;
+    }
+
+    const consult = await window.ScribeDB.getConsultation(state.activeConsultationId);
+    if (!consult) return;
+    if (consult.status === 'uploading' || consult.status === 'queued') {
+      showToast('Aguarde o processamento atual concluir antes de completar.', 'warn');
+      return;
+    }
+
+    const currentEvolutionText = String((editor && editor.value) || consult.evolutionText || '').trim();
+    const availableTranscript = String(
+      consult.rawTranscript
+      || (consult._preReprocessSnapshot && consult._preReprocessSnapshot.rawTranscript)
+      || joinStage1SegmentsText(consult._stage1CompletedSegments)
+      || ''
+    ).trim();
+
+    if (!availableTranscript && !String(consult.quickNotes || '').trim() && !String(consult.preTranscribedExamsText || '').trim()) {
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.className = 'missing-finder-status is-not-found';
+        statusEl.textContent = 'Este atendimento não possui transcrição literal nem anotações salvas neste computador. Clique em "Re-transcrever áudio" acima se o áudio original estiver disponível.';
+      }
+      return;
+    }
+
+    if (typeof window.buildSurgicalCompletionPrompt !== 'function') {
+      showToast('Função de busca na transcrição indisponível. Recarregue a página.', 'error');
+      return;
+    }
+
+    isCompletingMissingInfo = true;
+    const origTargetedLabel = btnTargeted ? btnTargeted.textContent : 'Buscar e completar';
+    const origAutoLabel = btnAuto ? btnAuto.textContent : 'Vasculhar tudo que faltou';
+    if (btnTargeted) {
+      btnTargeted.disabled = true;
+      if (!isAutoScan) btnTargeted.textContent = 'Buscando...';
+    }
+    if (btnAuto) {
+      btnAuto.disabled = true;
+      if (isAutoScan) btnAuto.textContent = 'Vasculhando...';
+    }
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.className = 'missing-finder-status';
+      statusEl.textContent = userQuery
+        ? `Procurando "${userQuery}" na transcrição literal e inserindo na evolução...`
+        : 'Vasculhando 100% da transcrição literal em busca de informações omitidas...';
+    }
+
+    try {
+      const tpl = state.templates[consult.templateId] || window.DEFAULT_TEMPLATES[consult.templateId] || window.DEFAULT_TEMPLATES.geral;
+      const prompt = window.buildSurgicalCompletionPrompt({
+        currentEvolutionText,
+        rawTranscript: availableTranscript,
+        quickNotes: consult.quickNotes || '',
+        preTranscribedExamsText: consult.preTranscribedExamsText || '',
+        zScoreSummary: consult.zScoreSummary || '',
+        template: tpl,
+        userQuery
+      });
+
+      const body = {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.1,
+          maxOutputTokens: 65536,
+          responseMimeType: 'application/json'
+        }
+      };
+
+      const { responseJson } = await callGeminiWithFallbackAndRetry(body, apiKey, null, {
+        preferFullModel: true,
+        allowGemmaFallback: true,
+        thinkingBudget: 1024,
+        fastTimeoutMs: 90000,
+        overallTimeoutMs: 180000
+      });
+
+      addDailyTokenUsage(responseJson?.usageMetadata?.totalTokenCount || 900);
+      const rawReply = extractGeminiCandidateText(responseJson);
+      const parsed = parseGeminiEvolutionResponse(rawReply);
+
+      const unfoundItems = Array.isArray(parsed.itens_nao_encontrados_no_audio)
+        ? parsed.itens_nao_encontrados_no_audio.map(x => String(x || '').trim()).filter(Boolean)
+        : [];
+      const summaryMsg = String(parsed.resumo_do_que_foi_adicionado || '').trim();
+
+      if (parsed.encontrou_informacao === false || !parsed.evolucao_completa || String(parsed.evolucao_completa).trim().length < 20) {
+        if (statusEl) {
+          statusEl.style.display = 'block';
+          statusEl.className = 'missing-finder-status is-not-found';
+          statusEl.textContent = summaryMsg || (userQuery
+            ? `Não foi encontrada menção sobre "${userQuery}" na transcrição literal ou anotações (nada foi inventado).`
+            : 'Nenhuma informação adicional encontrada na transcrição literal para acrescentar.');
+        }
+        return;
+      }
+
+      let candidateEvo = String(parsed.evolucao_completa || '').trim();
+      // Protege cabeçalho ## e linhas # se o modelo os omitiu acidentalmente
+      const prevSubjSplit = currentEvolutionText.match(/^([\s\S]*?)((?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO\b[\s\S]*)$/i);
+      const candSubjSplit = candidateEvo.match(/^([\s\S]*?)((?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO\b[\s\S]*)$/i);
+      if (prevSubjSplit && candSubjSplit) {
+        const prevHeader = prevSubjSplit[1].trim();
+        const candHeader = candSubjSplit[1].trim();
+        const hasHashLines = (s) => /(?:^|\n)\s*#(?![#])\s*\S/.test(s);
+        if (hasHashLines(prevHeader) && !hasHashLines(candHeader)) {
+          candidateEvo = `${prevHeader}\n\n${candSubjSplit[2].trimStart()}`;
+        }
+      }
+
+      const { cleanText, codes } = cleanAndExtractCidFromEvolution(
+        candidateEvo,
+        consult.cidCiapCodes || [],
+        consult.templateId,
+        consult.previousConsultationText || '',
+        consult.soapSubtypeHeader || '',
+        consult.patientAge || '',
+        consult.patientSex || '',
+        availableTranscript,
+        consult.vdVisitDate || '',
+        consult.quickNotes || '',
+        consult.zScoreSummary || '',
+        Boolean(consult.examFileCount > 0 || consult.preTranscribedExamsText),
+        consult.preTranscribedExamsText || '',
+        Boolean(consult.isPosteriorRecord),
+        consult.posteriorDateStr || ''
+      );
+
+      // Segurança anti-truncamento: nunca substitui por texto encurtado acidentalmente
+      if (currentEvolutionText.length >= 120 && cleanText.trim().length < Math.floor(currentEvolutionText.length * 0.85)) {
+        if (statusEl) {
+          statusEl.style.display = 'block';
+          statusEl.className = 'missing-finder-status is-not-found';
+          statusEl.textContent = 'A atualização retornou mais curta que a evolução atual e foi descartada por segurança para não apagar dados. Tente especificar melhor o item buscado.';
+        }
+        return;
+      }
+
+      if (cleanText.trim() === currentEvolutionText.trim()) {
+        if (statusEl) {
+          statusEl.style.display = 'block';
+          statusEl.className = 'missing-finder-status is-not-found';
+          statusEl.textContent = summaryMsg || 'Os fatos encontrados na transcrição já constavam integralmente nesta evolução.';
+        }
+        return;
+      }
+
+      // Salva backup antes de aplicar no editor
+      const prevBackups = Array.isArray(consult.evolutionBackups) ? consult.evolutionBackups : [];
+      if (currentEvolutionText.length >= 20) {
+        consult.evolutionBackups = [{ at: Date.now(), text: currentEvolutionText }, ...prevBackups].slice(0, 5);
+      }
+      consult.evolutionText = cleanText;
+      consult.cidCiapCodes = Array.isArray(codes) ? codes : (consult.cidCiapCodes || []);
+      consult.soapParts = {
+        subjetivo: extractSectionFromText(cleanText, 'subjetivo'),
+        objetivo: extractSectionFromText(cleanText, 'objetivo'),
+        exames: extractSectionFromText(cleanText, 'exames'),
+        avaliacao: extractSectionFromText(cleanText, 'avaliacao'),
+        conduta: extractSectionFromText(cleanText, 'conduta'),
+        plano: extractSectionFromText(cleanText, 'plano')
+      };
+      consult.auditAlerts = getActiveAuditAlertsForEvolution(cleanText, consult.templateId);
+      consult.updatedAt = Date.now();
+      await window.ScribeDB.saveConsultation(consult);
+
+      if (editor) editor.value = cleanText;
+      updateVdPendenciesConvertButtonVisibility(cleanText);
+      const btnRestoreVer = document.getElementById('btnRestorePrevVersion');
+      if (btnRestoreVer) btnRestoreVer.style.display = 'inline-flex';
+
+      const auditBox = document.getElementById('auditAlertsBox');
+      if (auditBox) {
+        if (consult.auditAlerts && consult.auditAlerts.length > 0) {
+          auditBox.style.display = 'block';
+          auditBox.innerHTML = `<strong>⚠️ Revisão de Campos Obrigatórios:</strong> ${consult.auditAlerts.map(a => `<span class="audit-tag" style="background:#fee2e2;border:1px solid #ef4444;color:#991b1b;font-weight:700;">${escapeHtml(a)}</span>`).join(' ')}`;
+        } else {
+          auditBox.style.display = 'none';
+        }
+      }
+
+      refreshCopilotContextSummaries('modal', consult);
+      await refreshQueueSidebar();
+
+      if (unfoundItems.length === 0 && queryEl && !isAutoScan) {
+        queryEl.value = '';
+      }
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.className = 'missing-finder-status is-found';
+        const missingNote = unfoundItems.length > 0 ? ` Não encontrado no áudio: ${unfoundItems.join(', ')}.` : '';
+        statusEl.textContent = `${summaryMsg || 'Informações encontradas e inseridas na evolução.'}${missingNote} Use "Versão anterior" acima se quiser desfazer.`;
+      }
+      showToast('Evolução atualizada com os dados encontrados na transcrição!', 'success');
+    } catch (err) {
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.className = 'missing-finder-status is-not-found';
+        statusEl.textContent = `Não foi possível concluir a busca agora: ${err?.message || 'falha de conexão'}`;
+      }
+    } finally {
+      isCompletingMissingInfo = false;
+      if (btnTargeted) {
+        btnTargeted.disabled = false;
+        btnTargeted.textContent = origTargetedLabel;
+      }
+      if (btnAuto) {
+        btnAuto.disabled = false;
+        btnAuto.textContent = origAutoLabel;
+      }
+    }
+  }
+
+  function bindMissingInfoFinderEvents() {
+    document.getElementById('btnSearchMissingTargeted')?.addEventListener('click', () => {
+      completeMissingInfoFromTranscript(false);
+    });
+    document.getElementById('btnSearchAllMissingAuto')?.addEventListener('click', () => {
+      completeMissingInfoFromTranscript(true);
+    });
+    document.getElementById('missingInfoQueryInput')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        completeMissingInfoFromTranscript(false);
+      }
     });
   }
 

@@ -1569,3 +1569,85 @@ ${dadosExtrasRegulacao ? `\nDados adicionais informados: ${dadosExtrasRegulacao}
 
 Responda APENAS com o texto final melhorado do encaminhamento (sem markdown \`\`\`, sem comentários extras).`;
 };
+
+// ============================================================================
+// BUSCA CIRÚRGICA E INCLUSÃO ADITIVA NA TRANSCRIÇÃO LITERAL (SEM REESCREVER)
+// ============================================================================
+window.buildSurgicalCompletionPrompt = function({
+  currentEvolutionText = '',
+  rawTranscript = '',
+  quickNotes = '',
+  preTranscribedExamsText = '',
+  zScoreSummary = '',
+  template = null,
+  userQuery = ''
+} = {}) {
+  const cleanQuery = String(userQuery || '').trim();
+  const cleanTranscript = String(rawTranscript || '').trim();
+  const cleanNotes = String(quickNotes || '').trim();
+  const cleanExams = String(preTranscribedExamsText || '').trim();
+  const cleanZScore = String(zScoreSummary || '').trim();
+  const tplName = (template && template.name) ? template.name : 'Consulta Geral (SOAP)';
+
+  // Ancoragem determinística por terços (INÍCIO, MEIO, FINAL) para transcrições longas sem âncoras
+  let transcriptForPrompt = cleanTranscript;
+  if (cleanTranscript.length >= 2400 && !/===\s*IN[ÍI]CIO DO ATENDIMENTO/i.test(cleanTranscript)) {
+    const p1 = Math.floor(cleanTranscript.length / 3);
+    const p2 = Math.floor((cleanTranscript.length * 2) / 3);
+    const cut1 = cleanTranscript.indexOf('\n', p1) > 0 && cleanTranscript.indexOf('\n', p1) < p1 + 350 ? cleanTranscript.indexOf('\n', p1) : p1;
+    const cut2 = cleanTranscript.indexOf('\n', p2) > 0 && cleanTranscript.indexOf('\n', p2) < p2 + 350 ? cleanTranscript.indexOf('\n', p2) : p2;
+    transcriptForPrompt = [
+      '=== INÍCIO DO ATENDIMENTO ===',
+      cleanTranscript.slice(0, cut1).trim(),
+      '=== MEIO DO ATENDIMENTO ===',
+      cleanTranscript.slice(cut1, cut2).trim(),
+      '=== FINAL DO ATENDIMENTO ===',
+      cleanTranscript.slice(cut2).trim()
+    ].join('\n');
+  }
+
+  const missionBlock = cleanQuery
+    ? `MODO BUSCA DIRECIONADA — O MÉDICO PEDIU PARA PROCURAR ESPECIFICAMENTE:
+"${cleanQuery}"
+
+SUA TAREFA NESTE MODO:
+1. Leia 100% da transcrição literal completa (INÍCIO, MEIO e FINAL), além das Notas Rápidas, Exames e Z-Score abaixo.
+2. Procure TUDO o que tenha relação direta ou indireta com "${cleanQuery}" (queixas, perguntas, respostas do paciente, exame físico realmente feito, resultados de exames, diagnósticos, prescrições/doses, encaminhamentos, atestados, orientações ou plano futuro).
+3. Insira as informações encontradas nos locais exatos das seções corretas da evolução atual (SUBJETIVO, OBJETIVO, EXAMES COMPLEMENTARES, AVALIAÇÃO, CONDUTA ou PLANO).`
+    : `MODO VARREDURA COMPLETA — VASCULHAR 100% DA TRANSCRIÇÃO PARA RESGATAR QUALQUER INFORMAÇÃO OMITIDA:
+
+SUA TAREFA NESTE MODO:
+1. Compare passo a passo a EVOLUÇÃO ATUAL com 100% da TRANSCRIÇÃO LITERAL (INÍCIO, MEIO e FINAL), Notas Rápidas, Exames e Z-Score.
+2. Identifique TODA queixa principal ou secundária, sintoma negado relevante, dado de história/hábito/contexto familiar, exame físico realmente avaliado, resultado de exame, diagnóstico/problema, medicação com dose/posologia, solicitação de exame, encaminhamento, atestado/declaração, orientação ou item de plano futuro que tenha ficado de fora ou incompleto.
+3. Insira cirurgicamente apenas o que realmente faltou nos blocos corretos da evolução atual.`;
+
+  const clinicalNotesBlock = cleanNotes ? `\n=== ANOTAÇÕES RÁPIDAS DO MÉDICO HOJE ===\n${cleanNotes}\n` : '';
+  const examsBlock = cleanExams ? `\n=== EXAMES PRÉ-TRANSCRITOS / ANEXADOS ===\n${cleanExams}\n` : '';
+  const zScoreBlock = cleanZScore ? `\n=== ANTROPOMETRIA / Z-SCORE DIGITADOS ===\n${cleanZScore}\n` : '';
+
+  return `Você é um Médico de Família e Comunidade revisando a evolução de prontuário (PEC / e-SUS) no modelo "${tplName}".
+
+${missionBlock}
+
+REGRAS CRÍTICAS INVIOLÁVEIS:
+1. EDIÇÃO 100% ADITIVA E NÃO DESTRUTIVA: NUNCA apague, encurte, resuma ou reescreva frases existentes da EVOLUÇÃO ATUAL, NUNCA altere o título "## ... ##", NUNCA altere nem expanda linhas "#" (# MUC:, # Tabagista:, # Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) e NUNCA apague edições manuais que o médico já fez! Apenas integre ou acrescente o que faltou na seção correta.
+2. PROIBIÇÃO ABSOLUTA DE INVENTAR (ZERO ALUCINAÇÃO): Se algum tópico pedido${cleanQuery ? ` ("${cleanQuery}")` : ''} NÃO constar em nenhum lugar da transcrição literal, das notas rápidas, dos exames nem do Z-Score, JAMAIS invente! Liste o que não constava em "itens_nao_encontrados_no_audio". Se NADA novo existir para adicionar, defina "encontrou_informacao": false e devolva a EVOLUÇÃO ATUAL exatamente intacta em "evolucao_completa".
+3. FORMATAÇÃO CLÍNICA OFICIAL:
+   - SUBJETIVO e OBJETIVO em linguagem semiológica formal (siglas padronizadas BEG, LOC, MUC, AP:, AC:, ABD:, MMII:; sem condutas médicas no SUBJETIVO).
+   - CONDUTA em 1ª pessoa médica (Prescrevo, Solicito, Encaminho, Oriento, Forneço, Renovo, Agendo), cada conduta em linha própria sem numeração nem traço "- ".
+   - Títulos das seções SOAP limpos em MAIÚSCULAS sozinhos na linha (SUBJETIVO, OBJETIVO, EXAMES COMPLEMENTARES, AVALIAÇÃO, CONDUTA, PLANO — sem **, sem #, sem numeração).
+
+=== EVOLUÇÃO ATUAL NO EDITOR (PRESERVAR INTEGRALMENTE E APENAS COMPLETAR) ===
+${currentEvolutionText}
+
+=== TRANSCRIÇÃO LITERAL COMPLETA DA CONSULTA ===
+${transcriptForPrompt || '(Sem transcrição literal disponível — consultar apenas notas e exames abaixo.)'}
+${clinicalNotesBlock}${examsBlock}${zScoreBlock}
+RESPONDA ESTRITAMENTE EM JSON VÁLIDO PURO COM ESTA ESTRUTURA:
+{
+  "encontrou_informacao": true,
+  "resumo_do_que_foi_adicionado": "Frase objetiva descrevendo exatamente o que foi encontrado na transcrição e em quais seções foi inserido (ou avisando se não havia nada sobre o assunto na gravação)",
+  "itens_nao_encontrados_no_audio": [],
+  "evolucao_completa": "Evolução completa preservando todo o texto anterior + inserções cirúrgicas do que faltava"
+}`;
+};
