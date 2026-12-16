@@ -269,11 +269,48 @@ window.ScribeDB = (function() {
     });
   }
 
+  async function getSavedAudioSummaryByConsultation() {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('audio_chunks', 'readonly');
+      const store = tx.objectStore('audio_chunks');
+      const summary = {};
+      const req = store.openCursor();
+      req.onsuccess = (e) => {
+        const cursor = e.target.result;
+        if (!cursor) {
+          resolve(summary);
+          return;
+        }
+        const rec = cursor.value;
+        const size = rec && rec.blob ? (rec.blob.size || 0) : (rec && rec.size ? rec.size : 0);
+        if (rec && rec.consultationId && rec.blob && size > 0) {
+          if (!summary[rec.consultationId]) {
+            summary[rec.consultationId] = {
+              chunkCount: 0,
+              totalBytes: 0,
+              mimeType: rec.mimeType || rec.blob.type || 'audio/webm'
+            };
+          }
+          summary[rec.consultationId].chunkCount++;
+          summary[rec.consultationId].totalBytes += size;
+        }
+        cursor.continue();
+      };
+      req.onerror = (e) => reject(e.target.error);
+    });
+  }
+
   async function getStorageStats() {
     const all = await getAllConsultations();
+    const audioMap = await getSavedAudioSummaryByConsultation();
     let totalAudioBytes = 0;
+    let savedRecordingsCount = 0;
     for (const c of all) {
-      totalAudioBytes += (c.audioBytes || 0);
+      if (audioMap[c.id]) {
+        savedRecordingsCount++;
+        totalAudioBytes += audioMap[c.id].totalBytes;
+      }
     }
     let quota = null;
     if (navigator.storage && navigator.storage.estimate) {
@@ -283,6 +320,7 @@ window.ScribeDB = (function() {
     }
     return {
       consultationCount: all.length,
+      savedRecordingsCount,
       totalAudioBytes,
       totalAudioMB: (totalAudioBytes / (1024 * 1024)).toFixed(1),
       quota
@@ -332,6 +370,7 @@ window.ScribeDB = (function() {
     autoCleanupOldAudio,
     clearAllData,
     getStorageStats,
+    getSavedAudioSummaryByConsultation,
     selectPhysicalFolder,
     saveBackupToPhysicalFolder,
     hasPhysicalFolder: () => !!diskFolderHandle

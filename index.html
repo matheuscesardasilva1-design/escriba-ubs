@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=20261202_115" />
+  <link rel="stylesheet" href="styles.css?v=20261202_116" />
   <script>
     (function() {
       try {
@@ -62,7 +62,7 @@
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </span>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-115</span>
+      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-116</span>
     </button>
 
     <nav class="nav-tabs">
@@ -200,6 +200,7 @@
             <span>Registro posterior</span>
           </label>
           <input type="date" id="posteriorDateInput" class="input-text input-date-compact" aria-label="Data real do atendimento" style="display: none;" title="Data real do atendimento (opcional)" />
+          <input type="time" id="posteriorTimeInput" class="input-text input-time-compact" aria-label="Horário real do atendimento" style="display: none;" title="Horário real do atendimento (opcional)" />
         </div>
         <div class="sheet-header-right">
           <span id="diskSaveIndicator" class="disk-indicator">Salvo localmente</span>
@@ -674,6 +675,9 @@
           Sincronizar outro PC
         </button>
         <span class="tabular disk-usage-text" id="diskUsageBadge">0.0 MB</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnOpenSavedRecordingsModal" title="Ver todas as gravações de áudio salvas neste computador">
+          Gravações salvas (0)
+        </button>
         <button type="button" class="btn btn-secondary btn-sm" id="btnSelectDiskFolder">
           Pasta backup
         </button>
@@ -716,6 +720,7 @@
           <option value="all">Todos (30 dias)</option>
           <option value="pending_pec">Falta evoluir</option>
           <option value="done_pec">Já evoluídos</option>
+          <option value="with_audio">Com gravação salva</option>
         </select>
       </div>
 
@@ -765,8 +770,8 @@
         <button type="button" class="btn btn-secondary btn-sm" id="btnReprocessConsultation" title="Reorganizar evolução rapidamente usando a transcrição já salva (ou retomar de onde parou)">
           Atualizar
         </button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnRetranscribeWithGemini" style="display: none;" title="Ouvir e transcrever novamente o áudio bruto do zero na nuvem">
-          Re-transcrever áudio
+        <button type="button" class="btn btn-secondary btn-sm" id="btnRetranscribeWithGemini" style="display: inline-flex;" title="Ouvir e transcrever novamente a gravação do zero na nuvem">
+          Retranscrever áudio
         </button>
         <button type="button" class="btn btn-secondary btn-sm" id="btnRestorePrevVersion" style="display: none;" title="Restaurar versão anterior da evolução">
           Versão anterior
@@ -820,6 +825,7 @@
             <span>Registro posterior</span>
           </label>
           <input type="date" id="modalPosteriorDateInput" class="input-text input-date-compact" autocomplete="off" aria-label="Data real do atendimento" title="Data real do atendimento (opcional)" style="display: none;" />
+          <input type="time" id="modalPosteriorTimeInput" class="input-text input-time-compact" autocomplete="off" aria-label="Horário real do atendimento" title="Horário real do atendimento (opcional)" style="display: none;" />
         </div>
 
         <button type="button" class="btn btn-primary btn-sm" id="btnReprocessWithNewTemplate" title="Reorganizar no formato selecionado">
@@ -1295,6 +1301,22 @@
     </div>
   </div>
 
+  <!-- MODAL: GRAVAÇÕES SALVAS NO COMPUTADOR -->
+  <div class="modal-backdrop" id="savedRecordingsModal" role="dialog" aria-modal="true" aria-label="Gravações salvas neste computador">
+    <div class="modal-card modal-card-lg">
+      <div class="modal-header">
+        <h3>Gravações salvas neste computador</h3>
+        <button type="button" class="btn-close-x" id="btnCloseSavedRecordingsModal" aria-label="Fechar">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="savedRecordingsSummary" class="saved-rec-summary">
+        Carregando gravações salvas no disco local do navegador...
+      </div>
+      <div id="savedRecordingsList" class="saved-rec-list"></div>
+    </div>
+  </div>
+
   <!-- MODAL: REPORTAR BUG (LGPD-SAFE) -->
   <div class="modal-backdrop" id="bugReportModal" role="dialog" aria-modal="true" aria-label="Reportar problema técnico">
     <div class="modal-card modal-card-md">
@@ -1347,9 +1369,9 @@
   <div class="toast" id="toastNotification" role="status" aria-live="polite"></div>
 
   <!-- SCRIPTS -->
-  <script src="templates.js?v=20261202_115"></script>
-  <script src="zscore.js?v=20261202_115"></script>
-  <script src="db.js?v=20261202_115"></script>
-  <script src="app.js?v=20261202_115"></script>
+  <script src="templates.js?v=20261202_116"></script>
+  <script src="zscore.js?v=20261202_116"></script>
+  <script src="db.js?v=20261202_116"></script>
+  <script src="app.js?v=20261202_116"></script>
 </body>
 </html>

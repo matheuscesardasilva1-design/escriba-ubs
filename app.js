@@ -966,6 +966,7 @@
   function getPosteriorRecordFormState() {
     const chk = document.getElementById('chkPosteriorRecord');
     const dateEl = document.getElementById('posteriorDateInput');
+    const timeEl = document.getElementById('posteriorTimeInput');
     const isPosteriorRecord = Boolean(chk && chk.checked);
     let posteriorDateStr = '';
     const raw = dateEl ? dateEl.value.trim() : '';
@@ -973,16 +974,27 @@
       const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
       posteriorDateStr = m ? `${m[3]}/${m[2]}/${m[1]}` : raw;
     }
-    return { isPosteriorRecord, posteriorDateStr };
+    let posteriorTimeStr = '';
+    const rawTime = timeEl ? timeEl.value.trim() : '';
+    if (rawTime) {
+      const tm = rawTime.match(/^(\d{1,2}):(\d{2})/);
+      posteriorTimeStr = tm ? `${tm[1].padStart(2, '0')}:${tm[2]}` : rawTime;
+    }
+    return { isPosteriorRecord, posteriorDateStr, posteriorTimeStr };
   }
 
   function resetPosteriorFormInputs() {
     const chk = document.getElementById('chkPosteriorRecord');
     const dateEl = document.getElementById('posteriorDateInput');
+    const timeEl = document.getElementById('posteriorTimeInput');
     if (chk) chk.checked = false;
     if (dateEl) {
       dateEl.value = '';
       dateEl.style.display = 'none';
+    }
+    if (timeEl) {
+      timeEl.value = '';
+      timeEl.style.display = 'none';
     }
   }
 
@@ -1007,17 +1019,19 @@
   // Normaliza deterministicamente o "REGISTRO POSTERIOR" nos títulos "## ... ##" do topo da evolução:
   // remove QUALQUER tag colocada pela IA (duplicadas, malformadas, linha extra "## REGISTRO POSTERIOR DE ATENDIMENTO ##")
   // e, somente se isOn, recoloca UMA única vez no título principal.
-  function applyPosteriorHeaderToEvolution(txt, isOn, dateStr = '') {
+  function applyPosteriorHeaderToEvolution(txt, isOn, dateStr = '', timeStr = '') {
     const text = String(txt || '');
     if (!text.trim()) return text;
+    const POSTERIOR_JUSTIFICATION = 'Registro posterior realizado devido ao alto volume de atendimentos na UBS.';
+    const JUSTIF_LINE_RE = /^[ \t]*Registro\s+posterior\s+realizado\s+(?:devido\s+ao|por\s+conta\s+do)\s+alto\s+volume\s+de\s+atendimentos\s+na\s+UBS\.?[ \t]*\n?/gim;
     const subjIdx = text.search(/(?:^|\n)[ \t]*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b/i);
     let cut = subjIdx;
     if (cut < 0) {
-      const firstLines = text.match(/^(?:[^\n]*\n){0,3}/);
+      const firstLines = text.match(/^(?:[^\n]*\n){0,4}/);
       cut = firstLines ? firstLines[0].length : 0;
     }
-    let head = text.slice(0, cut);
-    const body = text.slice(cut);
+    let head = text.slice(0, cut).replace(JUSTIF_LINE_RE, '');
+    const body = text.slice(cut).replace(/^\s*Registro\s+posterior\s+realizado\s+(?:devido\s+ao|por\s+conta\s+do)\s+alto\s+volume\s+de\s+atendimentos\s+na\s+UBS\.?[ \t]*\n*/i, '');
     const POST_RE = /\s*[-–—]?\s*REGISTRO\s+POSTERIOR(?:\s+DE\s+ATENDIMENTO)?(?:\s*\([^)\n]*\))?/gi;
 
     head = head.split('\n').map(line => {
@@ -1030,11 +1044,20 @@
     head = head.replace(/^(?:[ \t]*\n)+/, '');
 
     if (isOn) {
-      const suffix = ` - REGISTRO POSTERIOR${dateStr ? ` (${dateStr})` : ''}`;
+      const cleanDate = String(dateStr || '').trim();
+      const cleanTime = String(timeStr || '').trim();
+      const dateTimeTag = (cleanDate && cleanTime)
+        ? `${cleanDate} às ${cleanTime}`
+        : (cleanDate || (cleanTime ? `às ${cleanTime}` : ''));
+      const suffix = ` - REGISTRO POSTERIOR${dateTimeTag ? ` (${dateTimeTag})` : ''}`;
       if (/^[ \t]*##[^\n]*##[ \t]*$/m.test(head)) {
-        head = head.replace(/^([ \t]*##[ \t]*)([^\n]*?)([ \t]*##[ \t]*)$/m, (f, a, inner) => `## ${inner.trim()}${suffix} ##`);
+        head = head.replace(/^([ \t]*##[ \t]*)([^\n]*?)([ \t]*##[ \t]*)$/m, (f, a, inner) => `## ${inner.trim()}${suffix} ##\n${POSTERIOR_JUSTIFICATION}`);
+        head = head.replace(new RegExp(`(${POSTERIOR_JUSTIFICATION.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\$&')})\\n(?![ \\t]*\\n)`, 'm'), '$1\n\n');
       } else {
-        head = `## REGISTRO POSTERIOR DE ATENDIMENTO${dateStr ? ` (${dateStr})` : ''} ##\n\n${head}`;
+        head = `## REGISTRO POSTERIOR DE ATENDIMENTO${dateTimeTag ? ` (${dateTimeTag})` : ''} ##\n${POSTERIOR_JUSTIFICATION}\n\n${head.replace(/^\n+/, '')}`;
+      }
+      if (head && !head.endsWith('\n\n') && body && !body.startsWith('\n')) {
+        head = `${head.trimEnd()}\n\n`;
       }
     }
     return head + body;
@@ -1445,7 +1468,7 @@
       let consultId;
       const currentSoapSubtype = getSelectedSoapSubtypeHeader(Boolean(state.isContinuingConsultation));
       const currentVdVisitDate = getFormattedVdVisitDate();
-      const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
+      const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate, posteriorTimeStr: currentPosteriorTime } = getPosteriorRecordFormState();
       if (state.isContinuingConsultation && state.recordingConsultationId) {
         // Continuação de atendimento do MESMO paciente (após já ter parado/encaminhado a 1ª parte)
         consultId = state.recordingConsultationId;
@@ -1462,6 +1485,7 @@
           if (currentVdVisitDate) existing.vdVisitDate = currentVdVisitDate;
           if (currentPosteriorFlag) existing.isPosteriorRecord = true;
           if (currentPosteriorDate) existing.posteriorDateStr = currentPosteriorDate;
+          if (currentPosteriorTime) existing.posteriorTimeStr = currentPosteriorTime;
           await window.ScribeDB.deleteAudioChunksOnly(consultId);
           existing._stage1Complete = false;
           existing._stage1CompletedSegments = [];
@@ -1488,6 +1512,7 @@
           vdVisitDate: currentVdVisitDate,
           isPosteriorRecord: currentPosteriorFlag,
           posteriorDateStr: currentPosteriorDate,
+          posteriorTimeStr: currentPosteriorTime,
           createdAt: now,
           updatedAt: now,
           status: 'recording',
@@ -1766,7 +1791,7 @@
     const currentTpl = state.templates[state.selectedTemplateId];
     const currentSoapSubtype = getSelectedSoapSubtypeHeader(Boolean(wasContinuing));
     const currentVdVisitDate = getFormattedVdVisitDate();
-    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
+    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate, posteriorTimeStr: currentPosteriorTime } = getPosteriorRecordFormState();
     const attachedExams = [...state.pendingExamFiles];
     const { age: currentPatientAge, sex: currentPatientSex } = getCurrentPatientAgeAndSex();
     const ageInput = document.getElementById('patientAgeInput');
@@ -1839,6 +1864,7 @@
       consult.vdVisitDate = wasContinuing ? (currentVdVisitDate || consult.vdVisitDate || '') : currentVdVisitDate;
       consult.isPosteriorRecord = wasContinuing ? Boolean(currentPosteriorFlag || consult.isPosteriorRecord) : Boolean(currentPosteriorFlag);
       consult.posteriorDateStr = wasContinuing ? (currentPosteriorDate || consult.posteriorDateStr || '') : currentPosteriorDate;
+      consult.posteriorTimeStr = wasContinuing ? (currentPosteriorTime || consult.posteriorTimeStr || '') : currentPosteriorTime;
       consult.durationSeconds = finalSeconds;
       consult.examFileCount = attachedExams.length;
       consult.quickNotes = currentNotes;
@@ -2035,7 +2061,7 @@
     const tpl = state.templates[state.selectedTemplateId] || window.DEFAULT_TEMPLATES.geral;
     const currentSoapSubtype = getSelectedSoapSubtypeHeader();
     const currentVdVisitDate = getFormattedVdVisitDate();
-    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
+    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate, posteriorTimeStr: currentPosteriorTime } = getPosteriorRecordFormState();
     const baseLabel = patientInput ? patientInput.value.trim() : '';
     const currentNotes = (quickNotesInput && quickNotesInput.value) || '';
     const currentPrevConsult = (prevConsultInput && prevConsultInput.value.trim()) || '';
@@ -2071,6 +2097,7 @@
       vdVisitDate: currentVdVisitDate,
       isPosteriorRecord: currentPosteriorFlag,
       posteriorDateStr: currentPosteriorDate,
+      posteriorTimeStr: currentPosteriorTime,
       createdAt: now,
       updatedAt: now,
       status: 'queued',
@@ -2180,7 +2207,7 @@
     const { age: currentPatientAge, sex: currentPatientSex } = getCurrentPatientAgeAndSex();
     const currentSoapSubtype = getSelectedSoapSubtypeHeader();
     const currentVdVisitDate = getFormattedVdVisitDate();
-    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate } = getPosteriorRecordFormState();
+    const { isPosteriorRecord: currentPosteriorFlag, posteriorDateStr: currentPosteriorDate, posteriorTimeStr: currentPosteriorTime } = getPosteriorRecordFormState();
     const tpl = state.templates[state.selectedTemplateId] || window.DEFAULT_TEMPLATES.geral;
     const now = Date.now();
     const consultId = 'cons_' + now + '_txt';
@@ -2197,6 +2224,7 @@
       vdVisitDate: currentVdVisitDate,
       isPosteriorRecord: currentPosteriorFlag,
       posteriorDateStr: currentPosteriorDate,
+      posteriorTimeStr: currentPosteriorTime,
       createdAt: now,
       updatedAt: now,
       status: 'queued',
@@ -4663,7 +4691,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       examFiles.length > 0 || Boolean(preExams),
       preExams,
       getPosteriorFlagForConsult(consultation),
-      consultation.posteriorDateStr || ''
+      consultation.posteriorDateStr || '',
+      consultation.posteriorTimeStr || ''
     );
 
     // Filtra alertas falsos gerados pela IA sobre alergia/tabagismo e faz auditoria determinística real sobre o texto final limpo
@@ -4992,7 +5021,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
   // Corretor determinístico de ortografia farmacológica oficial do Brasil (DCB / ANVISA / RENAME)
   function fixBrazilianMedicationSpelling(text) {
     if (!text || typeof text !== 'string') return '';
-    return text
+    let out = text
       .replace(/\bSimvastatina\b/g, 'Sinvastatina')
       .replace(/\bsimvastatina\b/g, 'sinvastatina')
       .replace(/\bSIMVASTATINA\b/g, 'SINVASTATINA')
@@ -5040,6 +5069,135 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/\bProctil\b/g, 'Proctyl')
       .replace(/\bproctil\b/g, 'proctyl')
       .replace(/\bvofmitador\b/gi, 'vomitador');
+
+    const matchDrugCase = (matched, ptLower) => {
+      if (!matched) return ptLower;
+      if (matched === matched.toUpperCase() && /[A-ZÀ-Ý]/.test(matched)) return ptLower.toUpperCase();
+      if (matched[0] === matched[0].toUpperCase()) return ptLower.charAt(0).toUpperCase() + ptLower.slice(1);
+      return ptLower;
+    };
+
+    const ENGLISH_TO_PT_DRUGS = [
+      [/\bferrous\s+sulfate\b/gi, 'sulfato ferroso'],
+      [/\bfolic\s+acid\b/gi, 'ácido fólico'],
+      [/\bvalproic\s+acid\b/gi, 'ácido valproico'],
+      [/\bacetylsalicylic\s+acid\b/gi, 'ácido acetilsalicílico'],
+      [/\blithium\s+carbonate\b/gi, 'carbonato de lítio'],
+      [/\bcalcium\s+carbonate\b/gi, 'carbonato de cálcio'],
+      [/\bsodium\s+chloride\b/gi, 'cloreto de sódio'],
+      [/\bvitamin\s+d3?\b/gi, 'vitamina D'],
+      [/\bvitamin\s+b12\b/gi, 'vitamina B12'],
+      [/\bvitamin\s+c\b/gi, 'vitamina C'],
+      [/\bcholecalciferol\b/gi, 'colecalciferol'],
+      [/\blosartan\b/gi, 'losartana'],
+      [/\bmetformin\b/gi, 'metformina'],
+      [/\bomeprazole\b/gi, 'omeprazol'],
+      [/\bpantoprazole\b/gi, 'pantoprazol'],
+      [/\besomeprazole\b/gi, 'esomeprazol'],
+      [/\bsimvastatin\b/gi, 'sinvastatina'],
+      [/\batorvastatin\b/gi, 'atorvastatina'],
+      [/\brosuvastatin\b/gi, 'rosuvastatina'],
+      [/\bamlodipine\b/gi, 'anlodipino'],
+      [/\bnifedipine\b/gi, 'nifedipino'],
+      [/\bhydrochlorothiazide\b/gi, 'hidroclorotiazida'],
+      [/\bfurosemide\b/gi, 'furosemida'],
+      [/\bspironolactone\b/gi, 'espironolactona'],
+      [/\bacetaminophen\b/gi, 'paracetamol'],
+      [/\bdipyrone\b/gi, 'dipirona'],
+      [/\bmetamizole\b/gi, 'dipirona'],
+      [/\bibuprofen\b/gi, 'ibuprofeno'],
+      [/\bnaproxen\b/gi, 'naproxeno'],
+      [/\bdiclofenac\b/gi, 'diclofenaco'],
+      [/\bnimesulide\b/gi, 'nimesulida'],
+      [/\bcyclobenzaprine\b/gi, 'ciclobenzaprina'],
+      [/\bamoxicillin\b/gi, 'amoxicilina'],
+      [/\bclavulanate\b/gi, 'clavulanato'],
+      [/\bazithromycin\b/gi, 'azitromicina'],
+      [/\bcephalexin\b/gi, 'cefalexina'],
+      [/\bciprofloxacin\b/gi, 'ciprofloxacino'],
+      [/\bnitrofurantoin\b/gi, 'nitrofurantoína'],
+      [/\bprednisone\b/gi, 'prednisona'],
+      [/\bprednisolone\b/gi, 'prednisolona'],
+      [/\bdexamethasone\b/gi, 'dexametasona'],
+      [/\bbeclomethasone\b/gi, 'beclometasona'],
+      [/\bbudesonide\b/gi, 'budesonida'],
+      [/\balbuterol\b/gi, 'salbutamol'],
+      [/\bsertraline\b/gi, 'sertralina'],
+      [/\bfluoxetine\b/gi, 'fluoxetina'],
+      [/\bparoxetine\b/gi, 'paroxetina'],
+      [/\bvenlafaxine\b/gi, 'venlafaxina'],
+      [/\bduloxetine\b/gi, 'duloxetina'],
+      [/\bamitriptyline\b/gi, 'amitriptilina'],
+      [/\bnortriptyline\b/gi, 'nortriptilina'],
+      [/\btrazodone\b/gi, 'trazodona'],
+      [/\bmirtazapine\b/gi, 'mirtazapina'],
+      [/\bbupropion\b/gi, 'bupropiona'],
+      [/\bquetiapine\b/gi, 'quetiapina'],
+      [/\brisperidone\b/gi, 'risperidona'],
+      [/\bolanzapine\b/gi, 'olanzapina'],
+      [/\bhaloperidol\b/gi, 'haloperidol'],
+      [/\bvalproate\b/gi, 'valproato'],
+      [/\bcarbamazepine\b/gi, 'carbamazepina'],
+      [/\blamotrigine\b/gi, 'lamotrigina'],
+      [/\bphenytoin\b/gi, 'fenitoína'],
+      [/\bphenobarbital\b/gi, 'fenobarbital'],
+      [/\bgabapentin\b/gi, 'gabapentina'],
+      [/\bpregabalin\b/gi, 'pregabalina'],
+      [/\blithium\b/gi, 'lítio'],
+      [/\blevothyroxine\b/gi, 'levotiroxina'],
+      [/\balendronate\b/gi, 'alendronato'],
+      [/\binsulin\b/gi, 'insulina'],
+      [/\bglibenclamide\b/gi, 'glibenclamida'],
+      [/\bgliclazide\b/gi, 'gliclazida'],
+      [/\bdapagliflozin\b/gi, 'dapagliflozina'],
+      [/\bempagliflozin\b/gi, 'empagliflozina'],
+      [/\baspirin\b/gi, 'ácido acetilsalicílico'],
+      [/\bwarfarin\b/gi, 'varfarina'],
+      [/\brivaroxaban\b/gi, 'rivaroxabana'],
+      [/\bapixaban\b/gi, 'apixabana'],
+      [/\bloratadine\b/gi, 'loratadina'],
+      [/\bdesloratadine\b/gi, 'desloratadina'],
+      [/\bcetirizine\b/gi, 'cetirizina'],
+      [/\bondansetron\b/gi, 'ondansetrona'],
+      [/\bmetoclopramide\b/gi, 'metoclopramida'],
+      [/\bbromopride\b/gi, 'bromoprida'],
+      [/\bdomperidone\b/gi, 'domperidona'],
+      [/\bsimethicone\b/gi, 'simeticona'],
+      [/\bloperamide\b/gi, 'loperamida'],
+      [/\balbendazole\b/gi, 'albendazol'],
+      [/\bmebendazole\b/gi, 'mebendazol'],
+      [/\bivermectin\b/gi, 'ivermectina'],
+      [/\bpermethrin\b/gi, 'permetrina'],
+      [/\bfluconazole\b/gi, 'fluconazol'],
+      [/\bnystatin\b/gi, 'nistatina'],
+      [/\bmiconazole\b/gi, 'miconazol'],
+      [/\bclotrimazole\b/gi, 'clotrimazol'],
+      [/\bacyclovir\b/gi, 'aciclovir'],
+      [/\ballopurinol\b/gi, 'alopurinol'],
+      [/\bcolchicine\b/gi, 'colchicina'],
+      [/\btamsulosin\b/gi, 'tansulosina'],
+      [/\bdoxazosin\b/gi, 'doxazosina'],
+      [/\bfinasteride\b/gi, 'finasterida'],
+      [/\bsildenafil\b/gi, 'sildenafila'],
+      [/\btestosterone\b/gi, 'testosterona'],
+      [/\bprogesterone\b/gi, 'progesterona'],
+      [/\bcyproterone\b/gi, 'ciproterona'],
+      [/\bciprofibrate\b/gi, 'ciprofibrato'],
+      [/\bfenofibrate\b/gi, 'fenofibrato'],
+      [/\bezetimibe\b/gi, 'ezetimiba'],
+      [/\bcodeine\b/gi, 'codeína'],
+      [/\bmorphine\b/gi, 'morfina'],
+      [/\bscopolamine\b/gi, 'escopolamina'],
+      [/\bhyoscine\b/gi, 'escopolamina'],
+      [/\bbisacodyl\b/gi, 'bisacodil'],
+      [/\bdiosmin\b/gi, 'diosmina'],
+      [/\bhesperidin\b/gi, 'hesperidina']
+    ];
+
+    for (const [re, ptName] of ENGLISH_TO_PT_DRUGS) {
+      out = out.replace(re, (m) => matchDrugCase(m, ptName));
+    }
+    return out;
   }
 
   // Ancora a transcrição literal em 3 ou 5 trechos (Início / Primeira Metade / Meio / Segunda Metade / Fim) para evitar "lost-in-the-middle"
@@ -6069,7 +6227,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
   // Garante deterministicamente via código que NENHUMA condição de saúde anterior ("#"), NENHUMA sub-linha ("- "),
   // NENHUMA informação de Ecografia na IG, NENHUM exame anterior e NENHUMA formatação de Vacinas/Sorologias/Paridade sejam perdidos!
-  function enforcePreviousHeaderAndExams(evolutionText, previousConsultationText, templateId, soapSubtypeHeader, patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '', isPosteriorFlag = false, posteriorDateStrExplicit = '') {
+  function enforcePreviousHeaderAndExams(evolutionText, previousConsultationText, templateId, soapSubtypeHeader, patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '', isPosteriorFlag = false, posteriorDateStrExplicit = '', posteriorTimeStrExplicit = '') {
     let text = String(evolutionText || '');
     if (!text || /Áudio sem conteúdo de consulta médica/i.test(text)) return text;
 
@@ -6114,14 +6272,22 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       ? Boolean(posteriorExplicitOn || modelAlreadyMarkedPosterior || spokenPosteriorMatch)
       : Boolean(posteriorExplicitOn || (!posteriorExplicitOff && spokenPosteriorMatch));
     const posteriorDateStr = String(posteriorDateStrExplicit || '').trim() || (spokenPosteriorMatch ? extractedSpokenDate : '') || '';
+    let extractedSpokenTime = '';
+    if (spokenPosteriorMatch) {
+      const spokenTimeMatch = combinedPosteriorNorm.match(/\b(?:registro(?:\s+de|\s+do)?\s+(?:atendimento\s+)?posterior|atendi[^\n.]{0,30}|realizado[^\n.]{0,20})[^\n.]{0,40}?\bas\s*(\d{1,2})\s*(?::|h)\s*(\d{2})?\b/i);
+      if (spokenTimeMatch) {
+        extractedSpokenTime = `${spokenTimeMatch[1].padStart(2, '0')}:${(spokenTimeMatch[2] || '00').padStart(2, '0')}`;
+      }
+    }
+    const posteriorTimeStr = String(posteriorTimeStrExplicit || '').trim() || extractedSpokenTime || '';
 
     const applyPosteriorHeaderIfNeeded = (txt) => {
       if (templateId === 'visita_domiciliar') {
         // VD já nasce com "- REGISTRO POSTERIOR" no modelo; só normaliza quando aplicável
-        return isPosteriorRecord ? applyPosteriorHeaderToEvolution(txt, true, posteriorDateStr) : txt;
+        return isPosteriorRecord ? applyPosteriorHeaderToEvolution(txt, true, posteriorDateStr, posteriorTimeStr) : txt;
       }
       // Demais modelos: remove qualquer tag inventada pela IA e só recoloca se o médico pediu
-      return applyPosteriorHeaderToEvolution(txt, isPosteriorRecord, posteriorDateStr);
+      return applyPosteriorHeaderToEvolution(txt, isPosteriorRecord, posteriorDateStr, posteriorTimeStr);
     };
 
     // No modo Ditado Livre (Termos Técnicos), preserva o texto médico livre sem impor cabeçalho SOAP e respeita Registro Posterior
@@ -6595,12 +6761,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             // Remove qualificadores transitórios soltos em "#" (ex.: "em abandono terapêutico", "sem tratamento", "controle irregular")
             cleanConditionLine = hl
               .replace(/(?:\s*(?:,|—|-|\()|\s+)(?:em\s+(?:abandono\s+terap[êe]utico|uso\s+irregular|acompanhamento\s+irregular)|sem\s+tratamento|com\s+m[áa]\s+ades[ãa]o|controle\s+(?:irregular|inadequado)|descompensad[oa]s?|compensad[oa]s?)\)?\s*$/i, '')
+              .replace(/^(#\s*(?:Previamente\s+h[íi]gid[oa]|Nega\s+comorbidades))\s*\([^)]*\)\s*$/i, '$1')
               .trimEnd();
             const cleanCondTrim = cleanConditionLine.trim();
-            // Nunca permite condições agudas/queixas pontuais no cabeçalho "#"
-            if (window.isAcuteHeaderCondition && window.isAcuteHeaderCondition(cleanCondTrim)) {
-              skippingAcuteCondition = true;
-              continue;
+            // Nunca permite condições agudas/queixas pontuais nem textos narrativos no cabeçalho "#"
+            if ((window.isAcuteHeaderCondition && window.isAcuteHeaderCondition(cleanCondTrim))
+              || (window.isInvalidHeaderHashLine && window.isInvalidHeaderHashLine(cleanCondTrim))) {
+              const inPrevVerbatim = prevNonStructuralHashes.some(p => normalizeHeaderCond(p) === normalizeHeaderCond(cleanCondTrim));
+              if (!inPrevVerbatim || cleanCondTrim.length > 95) {
+                skippingAcuteCondition = true;
+                continue;
+              }
             }
             // Se havia Evolução Anterior com lista "#" definida, não promove diagnósticos novos da consulta de hoje para as "#" sem lastro de antecedente prévio
             const hasDefinedPrevHashList = prevNonStructuralHashes.length > 0
@@ -6612,7 +6783,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                   : normalizeHeaderCond(p) === normalizeHeaderCond(cleanCondTrim)
               );
               const isKnownChronicOrOngoing = (window.isChronicOrImportantCondition && window.isChronicOrImportantCondition(cleanCondTrim))
-                || /\b(?:gercon|aguardando|encaminhad|investiga[çc][ãa]o|em\s+acompanhamento|conhecid[oa]|pr[ée]vi[oa]|cr[ôo]nic[oa]|antecedente|hist[óo]rico)\b/i.test(cleanCondTrim);
+                || /\b(?:conhecid[oa]|pr[ée]vi[oa]|cr[ôo]nic[oa]|antecedente|hist[óo]rico\s+de)\b/i.test(cleanCondTrim);
               const rawCondName = cleanCondTrim.replace(/^#\s*/, '').trim();
               const escCond = rawCondName.slice(0, 18).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
               const inQuickNotesHash = Boolean(quickNotes && new RegExp(`(?:^|\\n)\\s*#\\s*${escCond}`, 'i').test(quickNotes));
@@ -6638,6 +6809,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               }
             }
             seenConditionHashes.push(cleanCondTrim);
+          }
+          // Limpa parênteses narrativos longos em "# Alergias: Nega (...)"
+          if (/^#\s*Alergias\s*:/i.test(tr) && tr.length > 45 && /^#\s*Alergias\s*:\s*Nega\b/i.test(tr)) {
+            cleanConditionLine = '# Alergias: Nega';
           }
           // Limpa frases de adesão que não são nomes de medicações dentro de "# MUC:"
           if (/^#\s*MUC\s*:/i.test(tr)) {
@@ -7390,7 +7565,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     return beforeSubj + subjContent + '\n' + afterSubj;
   }
 
-  function cleanAndExtractCidFromEvolution(evolutionText, existingCodes, templateId, previousConsultationText = '', soapSubtypeHeader = '', patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '', isPosteriorFlag = false, posteriorDateStr = '') {
+  function cleanAndExtractCidFromEvolution(evolutionText, existingCodes, templateId, previousConsultationText = '', soapSubtypeHeader = '', patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '', isPosteriorFlag = false, posteriorDateStr = '', posteriorTimeStr = '') {
     let text = fixBrazilianMedicationSpelling(evolutionText || '');
 
     // 1. Limpeza de linguagem informal / gírias no Subjetivo para adequação à semiologia médica formal
@@ -7411,7 +7586,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     if (templateId === 'ditado_tecnico') {
       const freeCodes = Array.isArray(existingCodes) ? [...existingCodes] : [];
       text = text.replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '').trim();
-      text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText, isPosteriorFlag, posteriorDateStr);
+      text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText, isPosteriorFlag, posteriorDateStr, posteriorTimeStr);
       return { cleanText: text, codes: freeCodes };
     }
 
@@ -7789,7 +7964,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }
 
-    text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText, isPosteriorFlag, posteriorDateStr);
+    text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText, isPosteriorFlag, posteriorDateStr, posteriorTimeStr);
 
     // 3.1 Garantia determinística de importação do Controle de HGT e Controle de PA descritos nas Anotações Rápidas
     if (quickNotes && quickNotes.trim() && /(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) {
@@ -9544,7 +9719,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
             c.preTranscribedExamsText || '',
             getPosteriorFlagForConsult(c),
-            c.posteriorDateStr || ''
+            c.posteriorDateStr || '',
+            c.posteriorTimeStr || ''
           );
           c.evolutionText = cleanText;
           c.cidCiapCodes = codes;
@@ -9575,7 +9751,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
             c.preTranscribedExamsText || '',
             getPosteriorFlagForConsult(c),
-            c.posteriorDateStr || ''
+            c.posteriorDateStr || '',
+            c.posteriorTimeStr || ''
           );
           if (cleanText !== c.evolutionText) {
             c.evolutionText = cleanText;
@@ -9600,7 +9777,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
             c.preTranscribedExamsText || '',
             getPosteriorFlagForConsult(c),
-            c.posteriorDateStr || ''
+            c.posteriorDateStr || '',
+            c.posteriorTimeStr || ''
           );
           if (cleanedSoap !== c.evolutionText) {
             c.evolutionText = cleanedSoap;
@@ -9642,7 +9820,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
             c.preTranscribedExamsText || '',
             getPosteriorFlagForConsult(c),
-            c.posteriorDateStr || ''
+            c.posteriorDateStr || '',
+            c.posteriorTimeStr || ''
           );
           if (cleanText !== c.evolutionText) {
             c.evolutionText = cleanText;
@@ -9840,6 +10019,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     if (!listContainer) return;
 
     const all = await window.ScribeDB.getAllConsultations();
+    const savedAudioMap = (window.ScribeDB.getSavedAudioSummaryByConsultation)
+      ? await window.ScribeDB.getSavedAudioSummaryByConsultation().catch(() => ({}))
+      : {};
     const countBadge = document.getElementById('queueTotalBadge');
     if (countBadge) countBadge.textContent = String(all.length);
 
@@ -9862,6 +10044,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const filtered = all.filter(item => {
       if (filterMode === 'pending_pec' && item.evolvedInPEC) return false;
       if (filterMode === 'done_pec' && !item.evolvedInPEC) return false;
+      if (filterMode === 'with_audio' && !savedAudioMap[item.id]) return false;
       if (templateFilter !== 'all' && item.templateId !== templateFilter) return false;
       if (dateFilter) {
         const dt = new Date(item.createdAt);
@@ -9962,6 +10145,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         ? `<span class="q-status" style="border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft);" title="Encaminhamento(s): ${escapeHtml(refSummary)}">${refCount === 1 ? escapeHtml(refSummary || 'Encaminhamento') : `${refCount} encaminhamentos`}</span>`
         : '';
 
+      const savedAudioInfo = savedAudioMap[item.id];
+      const audioBadge = savedAudioInfo
+        ? `<span class="q-status st-audio-saved" title="Gravação salva neste computador (${(savedAudioInfo.totalBytes / (1024 * 1024)).toFixed(1)} MB)">🎙️ Áudio (${(savedAudioInfo.totalBytes / (1024 * 1024)).toFixed(1)} MB)</span>`
+        : '';
+
       const showProgressBar = (item.status === 'uploading' || item.status === 'queued');
       const card = document.createElement('div');
       card.className = 'history-card' + (item.evolvedInPEC ? ' is-evolved' : (item.status === 'done' ? ' is-pending-pec' : ''));
@@ -9974,6 +10162,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               <span class="h-tpl-tag">${escapeHtml(item.templateName)}</span>
               ${statusHTML}
               ${pecBadge}
+              ${audioBadge}
               ${(item.isPosteriorRecord && item.templateId !== 'visita_domiciliar') ? '<span class="q-status st-posterior" title="Registro posterior">Registro posterior</span>' : ''}
               ${auditBadge}
               ${refBadge}
@@ -10170,11 +10359,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     }
 
     let hasRealLocalChunks = false;
-    if (consult.chunkCount > 0 && !consult.audioDeleted && window.ScribeDB.getAudioChunks) {
+    if (window.ScribeDB.getAudioChunks) {
       try {
         const chs = await window.ScribeDB.getAudioChunks(consult.id);
-        hasRealLocalChunks = Boolean(chs && chs.some(ch => ch && ch.blob && ch.blob.size > 0));
-        if (!hasRealLocalChunks) {
+        const validChs = (chs || []).filter(ch => ch && ch.blob && ch.blob.size > 0);
+        hasRealLocalChunks = validChs.length > 0;
+        if (hasRealLocalChunks && (consult.chunkCount === 0 || consult.audioDeleted)) {
+          consult.chunkCount = validChs.length;
+          consult.audioBytes = validChs.reduce((s, ch) => s + (ch.blob.size || 0), 0);
+          consult.audioDeleted = false;
+          window.ScribeDB.saveConsultation(consult).catch(() => {});
+        } else if (!hasRealLocalChunks && consult.chunkCount > 0) {
           consult.chunkCount = 0;
           consult.audioBytes = 0;
           consult.audioDeleted = true;
@@ -10186,8 +10381,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const btnRetranscribeGemini = document.getElementById('btnRetranscribeWithGemini');
     if (btnRetranscribeGemini) {
       const hasRawAudioSaved = Boolean(hasRealLocalChunks || consult.remoteFileUri);
-      btnRetranscribeGemini.style.display = hasRawAudioSaved ? 'inline-flex' : 'none';
-      btnRetranscribeGemini.textContent = 'Reprocessar na nuvem';
+      btnRetranscribeGemini.style.display = 'inline-flex';
+      btnRetranscribeGemini.disabled = !hasRawAudioSaved;
+      btnRetranscribeGemini.textContent = 'Retranscrever áudio';
+      btnRetranscribeGemini.title = hasRawAudioSaved
+        ? 'Ouvir e retranscrever a gravação salva do zero na nuvem'
+        : 'Gravação não está salva neste computador (use o arquivo .ubs para transferir com áudio)';
     }
 
     // Sincroniza a Barra de Troca de Modelo do Histórico
@@ -10216,6 +10415,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const modalPostWrap = document.getElementById('modalPosteriorToggleWrap');
     const modalPostChk = document.getElementById('modalChkPosteriorRecord');
     const modalPostDate = document.getElementById('modalPosteriorDateInput');
+    const modalPostTime = document.getElementById('modalPosteriorTimeInput');
     if (modalPostWrap && modalPostChk) {
       const isVdConsult = consult.templateId === 'visita_domiciliar';
       modalPostWrap.style.display = isVdConsult ? 'none' : 'inline-flex';
@@ -10226,6 +10426,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         const dm = String(consult.posteriorDateStr || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
         modalPostDate.value = dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : '';
         modalPostDate.style.display = isOn ? 'inline-block' : 'none';
+      }
+      if (modalPostTime) {
+        const tm = String(consult.posteriorTimeStr || '').match(/^(\d{2}):(\d{2})/);
+        modalPostTime.value = tm ? `${tm[1]}:${tm[2]}` : '';
+        modalPostTime.style.display = isOn ? 'inline-block' : 'none';
       }
     }
 
@@ -10951,6 +11156,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           isPosteriorRecord: Boolean(c.isPosteriorRecord),
           posteriorRecordMode: c.posteriorRecordMode || '',
           posteriorDateStr: c.posteriorDateStr || '',
+          posteriorTimeStr: c.posteriorTimeStr || '',
           vdVisitDate: c.vdVisitDate || '',
           patientAge: c.patientAge || '',
           patientSex: c.patientSex || '',
@@ -11807,22 +12013,28 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (vdDateEl) vdDateEl.value = '';
     });
     const syncPosteriorToggleToRecording = async () => {
-      const { isPosteriorRecord, posteriorDateStr } = getPosteriorRecordFormState();
+      const { isPosteriorRecord, posteriorDateStr, posteriorTimeStr } = getPosteriorRecordFormState();
       const postDateInput = document.getElementById('posteriorDateInput');
+      const postTimeInput = document.getElementById('posteriorTimeInput');
       if (postDateInput) {
         postDateInput.style.display = isPosteriorRecord ? 'inline-block' : 'none';
+      }
+      if (postTimeInput) {
+        postTimeInput.style.display = isPosteriorRecord ? 'inline-block' : 'none';
       }
       if (state.isRecording && state.recordingConsultationId) {
         const existing = await window.ScribeDB.getConsultation(state.recordingConsultationId);
         if (existing) {
           existing.isPosteriorRecord = isPosteriorRecord;
           existing.posteriorDateStr = posteriorDateStr;
+          existing.posteriorTimeStr = posteriorTimeStr;
           await window.ScribeDB.saveConsultation(existing);
         }
       }
     };
     document.getElementById('chkPosteriorRecord')?.addEventListener('change', syncPosteriorToggleToRecording);
     document.getElementById('posteriorDateInput')?.addEventListener('change', syncPosteriorToggleToRecording);
+    document.getElementById('posteriorTimeInput')?.addEventListener('change', syncPosteriorToggleToRecording);
     document.getElementById('btnStartExternalAudioTranscription')?.addEventListener('click', startStagedExternalAudioTranscription);
     document.getElementById('btnClearExternalAudio')?.addEventListener('click', () => {
       state.pendingAudioFiles = [];
@@ -12342,27 +12554,36 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       showToast(`Formato definido como "${e.target.value === 'resumida' ? 'Versão Resumida' : 'Versão Completa'}". Clique em "Reprocessar no Formato Escolhido".`);
     });
 
-    // Registro posterior no modal: grava a decisão do médico e aplica/remove a tag no título na hora (sem reprocessar)
+    // Registro posterior no modal: grava a decisão do médico e aplica/remove a tag + justificativa + horário no título na hora (sem reprocessar)
     const onModalPosteriorChange = async () => {
       if (!state.activeConsultationId) return;
       const c = await window.ScribeDB.getConsultation(state.activeConsultationId);
       if (!c) return;
       const chk = document.getElementById('modalChkPosteriorRecord');
       const dateEl = document.getElementById('modalPosteriorDateInput');
+      const timeEl = document.getElementById('modalPosteriorTimeInput');
       const isOn = Boolean(chk && chk.checked);
       if (dateEl) dateEl.style.display = isOn ? 'inline-block' : 'none';
+      if (timeEl) timeEl.style.display = isOn ? 'inline-block' : 'none';
       let dateStr = '';
       const raw = dateEl ? dateEl.value.trim() : '';
       if (isOn && raw) {
         const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
         dateStr = m ? `${m[3]}/${m[2]}/${m[1]}` : raw;
       }
+      let timeStr = '';
+      const rawTime = timeEl ? timeEl.value.trim() : '';
+      if (isOn && rawTime) {
+        const tm = rawTime.match(/^(\d{1,2}):(\d{2})/);
+        timeStr = tm ? `${tm[1].padStart(2, '0')}:${tm[2]}` : rawTime;
+      }
       c.isPosteriorRecord = isOn;
       c.posteriorRecordMode = isOn ? 'on' : 'off';
       c.posteriorDateStr = dateStr;
+      c.posteriorTimeStr = timeStr;
       const isBusy = c.status === 'uploading' || c.status === 'queued';
       if (!isBusy && c.evolutionText && c.templateId !== 'visita_domiciliar') {
-        const updated = applyPosteriorHeaderToEvolution(c.evolutionText, isOn, dateStr);
+        const updated = applyPosteriorHeaderToEvolution(c.evolutionText, isOn, dateStr, timeStr);
         if (updated !== c.evolutionText) {
           const prevBackups = Array.isArray(c.evolutionBackups) ? c.evolutionBackups : [];
           c.evolutionBackups = [{ at: Date.now(), text: c.evolutionText }, ...prevBackups].slice(0, 3);
@@ -12373,12 +12594,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
       await window.ScribeDB.saveConsultation(c);
       await refreshQueueSidebar();
+      const labelWhen = [dateStr, timeStr ? `às ${timeStr}` : ''].filter(Boolean).join(' ');
       showToast(isOn
-        ? `Registro posterior aplicado${dateStr ? ` (${dateStr})` : ''}.`
+        ? `Registro posterior aplicado${labelWhen ? ` (${labelWhen})` : ''}.`
         : 'Registro posterior removido deste atendimento.');
     };
     document.getElementById('modalChkPosteriorRecord')?.addEventListener('change', onModalPosteriorChange);
     document.getElementById('modalPosteriorDateInput')?.addEventListener('change', onModalPosteriorChange);
+    document.getElementById('modalPosteriorTimeInput')?.addEventListener('change', onModalPosteriorChange);
 
     document.getElementById('btnRestorePrevVersion')?.addEventListener('click', async () => {
       if (!state.activeConsultationId) return;
@@ -12496,13 +12719,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       cancelConsultationProcessing(state.activeConsultationId || activeProcessingConsultId);
     });
 
-    // Botão 1-clique: "Não gostou da transcrição do Whisper? Subir o áudio gravado direto para o Gemini"
-    document.getElementById('btnRetranscribeWithGemini')?.addEventListener('click', async () => {
-      if (!state.activeConsultationId) return;
-      const c = await window.ScribeDB.getConsultation(state.activeConsultationId);
+    // Retranscreve a gravação bruta do zero na nuvem (reutilizável tanto pelo modal da consulta quanto pelo Gerenciador de Gravações Salvas)
+    async function retranscribeConsultationAudioById(consultId, { openModal = false } = {}) {
+      if (!consultId) return;
+      const c = await window.ScribeDB.getConsultation(consultId);
       if (!c) return;
       let hasRealLocalAudio = false;
-      if (c.chunkCount > 0 && !c.audioDeleted && window.ScribeDB.getAudioChunks) {
+      if (window.ScribeDB.getAudioChunks) {
         try {
           const chunks = await window.ScribeDB.getAudioChunks(c.id);
           hasRealLocalAudio = Boolean(chunks && chunks.some(ch => ch && ch.blob && ch.blob.size > 0));
@@ -12514,8 +12737,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         c.audioBytes = 0;
         c.audioDeleted = true;
         await window.ScribeDB.saveConsultation(c);
-        await renderActiveConsultationView(c);
-        showToast('⚠️ O áudio original deste atendimento não está salvo neste computador (foi importado de outro PC ou expirado).');
+        if (state.activeConsultationId === c.id) {
+          await renderActiveConsultationView(c);
+        }
+        showToast('⚠️ O áudio original deste atendimento não está salvo neste computador (foi importado sem gravação ou já expirou).');
         return;
       }
       if (c.evolutionText && c.evolutionText.trim().length > 20) {
@@ -12538,10 +12763,20 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
       c.rawTranscript = c.previousRawTranscript || '';
       await window.ScribeDB.saveConsultation(c);
+      if (openModal) {
+        state.activeConsultationId = c.id;
+      }
       await refreshQueueSidebar();
-      await renderActiveConsultationView(c);
+      if (openModal || state.activeConsultationId === c.id) {
+        await renderActiveConsultationView(c);
+      }
       processQueueInBackground();
-      showToast(`☁️ Enviando áudio de "${c.patientLabel}" direto para o Gemini na nuvem...`);
+      showToast(`☁️ Retranscrevendo gravação de "${c.patientLabel}" do zero na nuvem...`);
+    }
+
+    // Botão 1-clique: "Retranscrever áudio" no modal da consulta
+    document.getElementById('btnRetranscribeWithGemini')?.addEventListener('click', () => {
+      retranscribeConsultationAudioById(state.activeConsultationId, { openModal: false });
     });
 
     // Botão rápido da barra superior cicla os 3 modos neste computador: ☁️ Gemini → 🔄 Auto → 🎙️ Whisper
@@ -12889,6 +13124,180 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       showToast('🧹 Registros locais limpos!');
     });
 
+    // Gerenciador de Gravações Salvas neste Computador
+    let savedModalAudioUrls = [];
+    const revokeSavedModalAudioUrls = () => {
+      for (const u of savedModalAudioUrls) {
+        try { URL.revokeObjectURL(u); } catch (_) {}
+      }
+      savedModalAudioUrls = [];
+    };
+
+    const closeSavedRecordingsModal = () => {
+      revokeSavedModalAudioUrls();
+      const modal = document.getElementById('savedRecordingsModal');
+      if (modal) modal.style.display = 'none';
+    };
+
+    async function renderSavedRecordingsModalList() {
+      revokeSavedModalAudioUrls();
+      const summaryEl = document.getElementById('savedRecordingsSummary');
+      const listEl = document.getElementById('savedRecordingsList');
+      if (!listEl || !summaryEl) return;
+
+      const all = await window.ScribeDB.getAllConsultations();
+      const audioMap = (window.ScribeDB.getSavedAudioSummaryByConsultation)
+        ? await window.ScribeDB.getSavedAudioSummaryByConsultation()
+        : {};
+      const itemsWithAudio = all.filter(c => Boolean(audioMap[c.id]));
+
+      let totalBytes = 0;
+      for (const c of itemsWithAudio) {
+        totalBytes += audioMap[c.id].totalBytes || 0;
+      }
+      const totalMB = (totalBytes / (1024 * 1024)).toFixed(1);
+
+      summaryEl.innerHTML = itemsWithAudio.length > 0
+        ? `<strong>${itemsWithAudio.length} gravação(ões) salva(s) neste computador</strong> · Total ocupado: <strong>${totalMB} MB</strong>. Clique em <em>Ouvir</em>, <em>Retranscrever</em> ou <em>Baixar</em> conforme necessário (consultas já evoluídas são limpas do áudio após 24h; não evoluídas permanecem por 7 dias).`
+        : 'Nenhuma gravação de áudio está salva neste navegador no momento.';
+
+      if (itemsWithAudio.length === 0) {
+        listEl.innerHTML = `
+          <div style="text-align:center; padding: 28px 16px; color: var(--text-muted); font-size: 0.9rem;">
+            Nenhuma gravação local encontrada. Atendimentos importados via nuvem não trazem áudio; para transferir gravações entre PCs, use <strong>Baixar arquivo (.ubs)</strong>.
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = '';
+      for (const c of itemsWithAudio) {
+        const info = audioMap[c.id];
+        const sizeMB = (info.totalBytes / (1024 * 1024)).toFixed(2);
+        const dt = new Date(c.createdAt || Date.now());
+        const dtStr = `${dt.toLocaleDateString('pt-BR')} ${dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+        const durSec = Math.max(0, Math.round(c.durationSeconds || 0));
+        const durStr = `${String(Math.floor(durSec / 60)).padStart(2, '0')}:${String(durSec % 60).padStart(2, '0')}`;
+        const pecBadge = c.evolvedInPEC
+          ? '<span class="q-status st-done">✓ No PEC</span>'
+          : '<span class="q-status st-pending-pec">Falta evoluir</span>';
+
+        const card = document.createElement('div');
+        card.className = 'saved-rec-item';
+        card.innerHTML = `
+          <div class="saved-rec-item-top">
+            <div>
+              <strong>${escapeHtml(c.patientLabel || 'Atendimento')}</strong>
+              <div class="saved-rec-meta">
+                <span>${escapeHtml(c.templateName || 'SOAP')}</span>
+                <span>·</span>
+                <span>${dtStr}</span>
+                <span>·</span>
+                <span>Duração ${durStr}</span>
+                <span>·</span>
+                <span>${sizeMB} MB (${info.chunkCount} parte${info.chunkCount > 1 ? 's' : ''})</span>
+                ${pecBadge}
+              </div>
+            </div>
+            <div class="saved-rec-actions">
+              <button type="button" class="btn btn-secondary btn-sm btn-rec-listen">Ouvir</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-rec-open">Abrir</button>
+              <button type="button" class="btn btn-primary btn-sm btn-rec-retranscribe">Retranscrever</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-rec-download">Baixar</button>
+              <button type="button" class="btn btn-danger-quiet btn-sm btn-rec-delete">Apagar áudio</button>
+            </div>
+          </div>
+        `;
+
+        card.querySelector('.btn-rec-listen')?.addEventListener('click', async (ev) => {
+          const btn = ev.currentTarget;
+          let player = card.querySelector('audio.saved-rec-player');
+          if (player) {
+            player.remove();
+            btn.textContent = 'Ouvir';
+            return;
+          }
+          btn.disabled = true;
+          btn.textContent = 'Carregando...';
+          try {
+            const blob = await window.ScribeDB.assembleAudioBlob(c.id, c.mimeType);
+            if (!blob) {
+              showToast('⚠️ Áudio não encontrado no disco local.');
+              btn.textContent = 'Ouvir';
+              btn.disabled = false;
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            savedModalAudioUrls.push(url);
+            player = document.createElement('audio');
+            player.className = 'saved-rec-player';
+            player.controls = true;
+            player.src = url;
+            card.appendChild(player);
+            player.play().catch(() => {});
+            btn.textContent = 'Ocultar';
+          } finally {
+            btn.disabled = false;
+          }
+        });
+
+        card.querySelector('.btn-rec-open')?.addEventListener('click', async () => {
+          closeSavedRecordingsModal();
+          await selectConsultationToView(c.id);
+        });
+
+        card.querySelector('.btn-rec-retranscribe')?.addEventListener('click', async () => {
+          closeSavedRecordingsModal();
+          await retranscribeConsultationAudioById(c.id, { openModal: true });
+        });
+
+        card.querySelector('.btn-rec-download')?.addEventListener('click', async () => {
+          const blob = await window.ScribeDB.assembleAudioBlob(c.id, c.mimeType);
+          if (!blob) {
+            showToast('⚠️ Áudio não encontrado no disco local.');
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          const ext = (blob.type && blob.type.includes('mp4')) ? 'm4a' : ((blob.type && blob.type.includes('ogg')) ? 'ogg' : 'webm');
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `${(c.patientLabel || 'Atendimento').replace(/[^a-zA-Z0-9_-]/g, '_')}.${ext}`;
+          a.click();
+          setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 5000);
+        });
+
+        card.querySelector('.btn-rec-delete')?.addEventListener('click', async () => {
+          if (!confirm(`Apagar apenas o arquivo de áudio de "${c.patientLabel}"? A evolução em texto e a transcrição continuarão salvas.`)) return;
+          await window.ScribeDB.deleteAudioChunksOnly(c.id);
+          await refreshQueueSidebar();
+          await updateStorageStatsUI();
+          await renderSavedRecordingsModalList();
+          if (state.activeConsultationId === c.id) {
+            const refreshed = await window.ScribeDB.getConsultation(c.id);
+            if (refreshed) await renderActiveConsultationView(refreshed);
+          }
+          showToast('🗑️ Áudio local apagado (evolução em texto preservada).');
+        });
+
+        listEl.appendChild(card);
+      }
+    }
+
+    async function openSavedRecordingsModal() {
+      const modal = document.getElementById('savedRecordingsModal');
+      if (!modal) return;
+      modal.style.display = 'flex';
+      await renderSavedRecordingsModalList();
+    }
+
+    document.getElementById('btnOpenSavedRecordingsModal')?.addEventListener('click', openSavedRecordingsModal);
+    document.getElementById('btnCloseSavedRecordingsModal')?.addEventListener('click', closeSavedRecordingsModal);
+    document.getElementById('savedRecordingsModal')?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'savedRecordingsModal') {
+        closeSavedRecordingsModal();
+      }
+    });
+
     // Modal de Reportar Bug (100% anônimo / LGPD-safe)
     document.getElementById('btnOpenBugReportModal')?.addEventListener('click', () => {
       openBugReportModal(null);
@@ -13107,6 +13516,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const el = document.getElementById('diskUsageBadge');
     if (el) {
       el.textContent = `${stats.totalAudioMB} MB (${stats.consultationCount})`;
+    }
+    const btnRecs = document.getElementById('btnOpenSavedRecordingsModal');
+    if (btnRecs) {
+      const recCount = Number.isFinite(stats.savedRecordingsCount) ? stats.savedRecordingsCount : 0;
+      btnRecs.textContent = `Gravações salvas (${recCount})`;
     }
   }
 
@@ -13779,7 +14193,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         Boolean(consult.examFileCount > 0 || consult.preTranscribedExamsText),
         consult.preTranscribedExamsText || '',
         getPosteriorFlagForConsult(consult),
-        consult.posteriorDateStr || ''
+        consult.posteriorDateStr || '',
+        consult.posteriorTimeStr || ''
       );
 
       // Segurança anti-truncamento: nunca substitui por texto encurtado acidentalmente

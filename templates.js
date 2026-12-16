@@ -442,6 +442,26 @@ window.isStructuralHashLine = function(line) {
   return /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(tr);
 };
 
+window.isInvalidHeaderHashLine = function(line) {
+  const tr = String(line || '').trim();
+  if (!tr || !tr.startsWith('#') || window.isStructuralHashLine(tr)) return false;
+  const clean = tr.replace(/^#+\s*/, '').trim();
+  if (!clean) return false;
+  if (/^(?:nega\s+(?:comorbidades|doen[çc]as(?:\s+cr[ôo]nicas|\s+pr[ée]vias)?|problemas?\s+de\s+sa[úu]de|patologias?)|sem\s+(?:comorbidades|doen[çc]as(?:\s+cr[ôo]nicas|\s+pr[ée]vias)?|problemas?\s+de\s+sa[úu]de|patologias?)|(?:previamente\s+)?h[íi]gid[oa]|saud[áa]vel)\b/i.test(clean)) {
+    return false;
+  }
+  if (/^(?:Paciente|M[ãa]e|Pai|Familiar|Acompanhante|Respons[áa]vel|Crian[çc]a|Lactente|Gestante)\s+(?:refere|relata|nega|comparece|apresenta|chega|trouxe|informa|vem|est[áa]|tem|teve|fez|usou|passou)\b/i.test(clean)) return true;
+  if (/^(?:Oriento|Prescrevo|Solicito|Encaminho|Agendo|Renovo|Retorno|Realizo|Mantenho|Suspendo|Forne[çc]o|Entrego|Explico|Refor[çc]o|Reitero)\b/i.test(clean)) return true;
+  if (/^(?:Aguardando\s+(?:exame|consulta|vaga|retorno|resultado|regula[çc][ãa]o|agendamento)|Em\s+fila\b|GERCON\b|SISREG\b|Regula[çc][ãa]o\b|LME\b|APAC\b|Atestado\b|Declara[çc][ãa]o\b|Receita\b)/i.test(clean)) return true;
+  if (/^(?:Controle\s+(?:de\s+|domiciliar\s+de\s+)?(?:PA|HGT|glicemia|press[ãa]o)|Perfil\s+glic[êe]mico|MRPA)\s*:/i.test(clean)) return true;
+  if (/^(?:Uso\s+de\b|Faz\s+uso\b|Fez\s+uso\b|Em\s+uso\s+de\b|Queixa\s+de\b|Relata\b|Refere\b|Nega\s+(?:febre|dor|tosse|v[ôo]mitos?|diarreia|sangramento|queixas?|sintomas?|quedas?|dispneia|intercorr[êe]ncias?)\b)/i.test(clean)) return true;
+  if (/^(?:Dor\s+(?:em|na|no|ao|h[áa]|abdomin|tor[áa]c|lombar)|Sangramento\b|Les[ãa]o\s+(?:em|na|no)|Mancha\s+(?:em|na|no)|Ferida\s+(?:em|na|no)|Queda\b|Engasgo\b)/i.test(clean)) return true;
+  if (/^(?:Alimenta[çc][ãa]o|Sono|Evacua[çc][õo]es|Diurese|H[áa]bitos?|Exame\s+f[íi]sico|Marcos\s+do\s+desenvolvimento|LABS|USG|Ecografia|Tomografia|Raio-?X|ECG|Peso|Altura|Estatura|Comprimento|PA|FC|FR|Tax|SpO2|HGT|IMC|PC)\s*:/i.test(clean)) return true;
+  if (/\bh[áa]\s+\d+\s*(?:dias?|horas?|semanas?)\b/i.test(clean) && !/\b(?:cirurgia|histerectomia|colecistectomia|p[óo]s-?operat[óo]rio|PO\s+de|diagn[óo]stico|tratamento|gesta[çc][ãa]o|quimioterapia|radioterapia)\b/i.test(clean)) return true;
+  if (/\.\s+[A-ZÀ-Ý]/.test(clean) || clean.length > 105) return true;
+  return false;
+};
+
 window.isAcuteHeaderCondition = function(line) {
   const tr = String(line || '').trim();
   if (!tr || window.isStructuralHashLine(tr)) return false;
@@ -838,8 +858,8 @@ window.parsePreviousConsultationData = function(prevRawText) {
 
   const updatedIgGroup = headerGroups.find(g => /^#\s*IG\b/i.test(g.hashLine));
 
-  // Filtra queixas agudas/pontuais que eventualmente estavam nas "#" da evolução anterior, preservando 100% das crônicas e estruturais
-  const filteredHeaderGroups = headerGroups.filter(g => window.isStructuralHashLine(g.hashLine) || !window.isAcuteHeaderCondition(g.hashLine));
+  // Filtra queixas agudas/pontuais e textos narrativos que eventualmente estavam nas "#" da evolução anterior, preservando 100% das crônicas e estruturais
+  const filteredHeaderGroups = headerGroups.filter(g => window.isStructuralHashLine(g.hashLine) || (!window.isAcuteHeaderCondition(g.hashLine) && !window.isInvalidHeaderHashLine(g.hashLine)));
   headerGroups.length = 0;
   headerGroups.push(...filteredHeaderGroups);
 
@@ -848,7 +868,7 @@ window.parsePreviousConsultationData = function(prevRawText) {
   for (const hl of headerLines) {
     const tr = String(hl || '').trim();
     if (tr.startsWith('#')) {
-      if (!window.isStructuralHashLine(tr) && window.isAcuteHeaderCondition(tr)) {
+      if (!window.isStructuralHashLine(tr) && (window.isAcuteHeaderCondition(tr) || window.isInvalidHeaderHashLine(tr))) {
         droppingAcuteHeaderSubs = true;
         continue;
       }
@@ -1187,7 +1207,7 @@ LEI SUPREMA: PROIBIÇÃO ABSOLUTA DE ABREVIAR, RESUMIR, INVENTAR NOMES/DOSAGENS 
    - O "CONTEXTO CLÍNICO DA CONSULTA" acima serve APENAS para ajudar na grafia correta de medicações e patologias CASO tenham sido ditas no áudio — JAMAIS invente, complete ou deduza falas, nomes de doenças, exames, datas ou frases baseadas no contexto prévio ou nas notas se elas não foram claramente pronunciadas no áudio! Se um trecho contiver apenas silêncio, digitação ou ruído ambiente sem fala humana clara, devolva string vazia!
    - É TERMINANTEMENTE PROIBIDO adivinhar, deduzir ou inventar nomes próprios de pessoas (como "Joel", "Maria", nome de enfermeira ou ACS), grau de parentesco ("filho", "filha", "esposo") ou nomes de unidades de saúde / bairros / cidades (UBS, ESF, UPA, hospital) se não tiverem sido pronunciados com 100% de nitidez!
    - PROIBIÇÃO DE ALUCINAÇÃO EM SILÊNCIO OU RUÍDO E PROIBIÇÃO DE SUPOR DOSAGENS: Nunca invente palavras, falas, queixas, condutas (como renovação de receitas) ou miligramagens/dosagens de medicamentos que não tenham sido ditas de forma clara no áudio. Se o médico falou apenas o nome do remédio sem dizer a dose em mg/mcg/gotas, transcreva apenas o nome dito!
-   - PROIBIÇÃO ABSOLUTA DE INVENTAR OU DEFORMAR NOMES DE MEDICAÇÕES, FÓRMULAS, HIDRATANTES E PRODUTOS: Utilize exclusivamente a farmacologia oficial brasileira (DCB/RENAME) ou nomes comerciais reais no Brasil (ex.: Aptamil, NAN, Nestogeno, Pregomin, Neocate, Ad-Til/Adtil, Endofer, Neutrofer, Noripurum, Sulfato Ferroso, Rinosoro, Clenil, Salbutamol/Aerolin, Risperidona, Desloratadina, Prednisolona, Atoderm, Cetaphil, Fisiogel, Lipikar, Bepantol, Hipoglós, Nistatina). Se um nome comercial/produto estiver abafado ou inaudível no áudio e NÃO estiver escrito nas Notas Rápidas, JAMAIS fabrique um nome fonético inexistente (como "Aletosderme" ou "Optamil") — transcreva literalmente "[marca/medicação inaudível]"! Da mesma forma, JAMAIS adivinhe ou deforme nomes próprios de enfermeiros(as) ou profissionais se não tiver 100% de nitidez (omita o nome próprio se houver dúvida).
+   - PROIBIÇÃO ABSOLUTA DE INVENTAR, DEFORMAR OU ESCREVER EM INGLÊS NOMES DE MEDICAÇÕES, FÓRMULAS E PRODUTOS: Escreva 100% dos fármacos exclusivamente em PORTUGUÊS DO BRASIL segundo a DCB/RENAME (ex.: Losartana — nunca Losartan; Metformina — nunca Metformin; Omeprazol — nunca Omeprazole; Sinvastatina — nunca Simvastatin; Anlodipino — nunca Amlodipine; Amoxicilina — nunca Amoxicillin; Levotiroxina — nunca Levothyroxine; Sulfato ferroso — nunca Ferrous sulfate; Paracetamol — nunca Acetaminophen; Salbutamol — nunca Albuterol) ou nomes comerciais reais no Brasil (ex.: Aptamil, NAN, Nestogeno, Pregomin, Neocate, Ad-Til/Adtil, Endofer, Neutrofer, Noripurum, Sulfato Ferroso, Rinosoro, Clenil, Salbutamol/Aerolin, Risperidona, Desloratadina, Prednisolona, Atoderm, Cetaphil, Fisiogel, Lipikar, Bepantol, Hipoglós, Nistatina). Se um nome comercial/produto estiver abafado ou inaudível no áudio e NÃO estiver escrito nas Notas Rápidas, JAMAIS fabrique um nome fonético inexistente (como "Aletosderme" ou "Optamil") — transcreva literalmente "[marca/medicação inaudível]"! Da mesma forma, JAMAIS adivinhe ou deforme nomes próprios de enfermeiros(as) ou profissionais se não tiver 100% de nitidez (omita o nome próprio se houver dúvida).
 3. CAPTAÇÃO TOTAL DE DETALHES CLÍNICOS, TABAGISMO E ALERGIAS (NÃO DEIXE ESCAPAR NADA!):
    - Se (e somente se) o médico disser LITERALMENTE "registro posterior", "registro tardio/retroativo" ou "evolução posterior", transcreva exatamente essa fala. NUNCA escreva essas palavras se não foram ditas.
    - Transcreva todas as queixas, dores, sintomas, história da doença atual e tempo de evolução relatados pelo(a) paciente (mesmo que a voz do paciente esteja mais baixa ou distante do microfone!).
@@ -1387,7 +1407,7 @@ ${isLgbtTemplate ? `  * Se o médico explicou que precisa compensar a anemia ant
      * Se o paciente negar alergias na consulta ou na evolução anterior (ex.: "# Nega alergias"), preencha: "# Alergias: Nega" (e se tiver alergia, especifique qual medicação/substância: "# Alergias: Dipirona").
    - MANUTENÇÃO DE COMORBIDADES CRÔNICAS PRÉVIAS NAS "#" + PROIBIÇÃO ABSOLUTA DE DIAGNÓSTICOS NOVOS DA CONSULTA ATUAL NAS "#" (INCLUINDO HIPOVITAMINOSES E QUEIXAS AGUDAS!):
      * Quando houver evolução prévia, MANTENHA 100% das linhas "#" de patologias crônicas e antecedentes prévios (ex.: "# HAS", "# DM2", "# Prematuro de 34+4", "# HIV", "# Hipotireoidismo") e suas sub-linhas com traço ("- ..."). PORÉM, se uma pendência cirúrgica antiga (ex.: "- Plano CX no HVN", "- Aguardando cirurgia") JÁ FOI REALIZADA, substitua pela informação pós-operatória real.
-     * PROIBIÇÃO CRÍTICA NAS "#": JAMAIS insira nas linhas "#" do topo diagnósticos novos feitos/levantados NA CONSULTA DE HOJE — especialmente **hipovitaminoses** ("Hipovitaminose D", "Deficiência de vitamina D/B12"), achados de exames de hoje, queixas/infecções agudas (IVAS, gripe, diarreia, ITU, dermatite) ou idade corrigida ("# IC: ..."). Diagnósticos novos de hoje pertencem ESTRITAMENTE à seção "AVALIAÇÃO" (e seu tratamento à "CONDUTA")! Apenas patologias crônicas PRÉVIAS já presentes na evolução anterior pertencem ao cabeçalho "#".
+     * PROIBIÇÃO CRÍTICA NAS "#": As linhas "#" do topo contêm EXCLUSIVAMENTE patologias crônicas prévias (curtas e objetivas, ex.: "# HAS", "# DM2") ou "# Nega comorbidades" / "# Previamente hígida" (SEM parênteses explicativos longos!). JAMAIS escreva nas linhas "#" relatos narrativos ("Paciente refere..."), condutas ("Oriento..."), encaminhamentos/filas ("GERCON", "Aguardando..."), resultados de exames, queixas/infecções agudas (IVAS, amigdalite, diarreia, hipovitaminose), hábitos ou diagnósticos novos de hoje! Tudo isso pertence ESTRITAMENTE às seções SUBJETIVO, EXAMES COMPLEMENTARES ou AVALIAÇÃO/CONDUTA.
      * PACIENTE HÍGIDO / SEM COMORBIDADES: Se o paciente (ou responsável/familiar) informar explicitamente que NÃO tem problemas de saúde / não tem doenças crônicas / é saudável, escreva na primeira linha "#" acima de "# MUC:": "# Nega comorbidades" (e preencha "# MUC: Nega" se não usar medicações contínuas, e "# Alergias: Nega" se negar alergias).
 ${isPrenatalTemplate ? `   - PADRÃO OBRIGATÓRIO DO HISTÓRICO OBSTÉTRICO (PARIDADE) NO PRÉ-NATAL:
      * NUNCA assuma "G01" como padrão se a paridade não foi informada!
@@ -1510,7 +1530,7 @@ ${isPuericulturaTemplate ? `   - PUERICULTURA (ALIMENTAÇÃO APENAS NO SUBJETIVO
      * Se a transcrição trouxer "[marca/medicação inaudível]" ou nome comercial duvidoso ausente das Notas Rápidas e da "# MUC:" anterior, use a descrição genérica segura (ex.: "creme hidratante", "fórmula infantil") e registre um alerta em "alertas_auditoria".
      * É ERRO MÉDICO GRAVÍSSIMO deixar o bloco CONDUTA vazio ou esquecer qualquer conduta, orientação, encaminhamento ou medicação falada ou anotada pelo médico no consultório!
    - Se o médico manteve ou renovou receitas de uso contínuo, escreva de forma objetiva na CONDUTA: "Renovo medicações de uso contínuo." ou "Mantenho demais medicações de uso contínuo." — NÃO copie/liste todo o bloco "# MUC:" dentro da CONDUTA a menos que o médico tenha ditado/reajustado nominalmente cada medicamento durante a consulta! É TERMINANTEMENTE PROIBIDO escrever "#MUC", "# MUC" ou "(conforme # MUC)" dentro da CONDUTA!
-   - Use sempre a grafia oficial brasileira ("Sinvastatina" com N, "Anlodipino" com N, "Hidroclorotiazida" com I, "Levotiroxina", "Ácido Acetilsalicílico", etc.).
+   - FARMACOLOGIA 100% EM PORTUGUÊS DO BRASIL (DCB/RENAME — PROIBIDO INGLÊS!): Escreva TODOS os nomes de medicamentos em português do Brasil (Losartana, Metformina, Omeprazol, Sinvastatina, Anlodipino, Hidroclorotiazida, Amoxicilina + Clavulanato, Azitromicina, Levotiroxina, Sulfato ferroso, Paracetamol, Dipirona, Ibuprofeno, Prednisolona, Salbutamol, Sertralina, Risperidona, etc.). É TERMINANTEMENTE PROIBIDO escrever fármacos em inglês ("Losartan", "Metformin", "Omeprazole", "Amoxicillin", "Levothyroxine", "Ferrous sulfate", "Acetaminophen", "Albuterol").
 
 7. REGRA DA SEÇÃO PLANO (SEMPRE COM O TÍTULO ISOLADO "PLANO" SEPARADO AO FINAL QUANDO HOUVER AÇÃO FUTURA!):
    - A seção PLANO existe sempre que o médico CITOU ou PROJETOU ações, exames, encaminhamentos, ajustes de medicação, reavaliações ou metas para as PRÓXIMAS CONSULTAS / RETORNO ou condicionadas à evolução/resultados (ex.: "na próxima consulta pedir perfil lipídico", "no retorno solicitar TSH / checar exames", "se mantiver a queixa, encaminho para Oftalmologia", "avaliar desmame/ajuste no retorno", "aguardar resultado para definir conduta").
@@ -1551,8 +1571,9 @@ ${isPrenatalTemplate ? `   - No PRÉ-NATAL (OBSTETRÍCIA):
      * Se houver múltiplos arquivos de áudio anexados na Visita Domiciliar, junte e analise 100% dos áudios em conjunto.
      * Preencha ao final o checklist ">> PENDÊNCIAS PARA REALIZAR NO POSTO (UBS) PÓS-VISITA:".` : ''}
 
-` : ''}9. BLINDAGEM CONTRA INTERRUPÇÕES DE ENFERMAGEM E DIFERENCIAÇÃO VOZ DO MÉDICO VS. PACIENTE:
-   - ${templateObj.id === 'interconsulta' ? 'Este atendimento é uma Interconsulta com a Enfermagem.' : 'Filtre e descarte qualquer interrupção paralela de terceiros/enfermagem falando de outro paciente.'}
+` : ''}9. BLINDAGEM CONTRA INTERRUPÇÕES DE ENFERMAGEM, MISTURA DE CONTEXTOS E INVERSÃO MÉDICO VS. PACIENTE:
+   - ${templateObj.id === 'interconsulta' ? 'Este atendimento é uma Interconsulta com a Enfermagem.' : 'Filtre e descarte qualquer interrupção paralela de terceiros/enfermagem, telefonema ou conversa sobre outro paciente — JAMAIS misture dados de outro atendimento ou de outro paciente neste prontuário.'}
+   - Separe com rigor: queixas passadas ou de terceiros (ex.: mãe falando sobre sua própria medicação/doença em puericultura) nunca viram diagnósticos na AVALIAÇÃO da criança nem comorbidades nas "#" do paciente.
    - Quando o [MÉDICO] estiver explicando alterações de exames para o paciente, JAMAIS escreva no SUBJETIVO que "Paciente refere tal alteração".
 ${parsedPrev && !isTelessaudeTemplate ? `
 9. IMPORTAÇÃO OBRIGATÓRIA DOS DADOS DA EVOLUÇÃO ANTERIOR (PROMOVENDO PATOLOGIAS CRÔNICAS E BLOQUEANDO QUEIXAS AGUDAS NAS "#"!):
