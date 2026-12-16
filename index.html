@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=20261202_114" />
+  <link rel="stylesheet" href="styles.css?v=20261202_115" />
   <script>
     (function() {
       try {
@@ -62,7 +62,7 @@
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </span>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-114</span>
+      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-115</span>
     </button>
 
     <nav class="nav-tabs">
@@ -196,7 +196,7 @@
         <div class="sheet-header-left">
           <label class="field-label" for="patientIdentifier">Identificação do paciente</label>
           <label id="posteriorRecordToggleWrap" class="posterior-toggle" title="Inclui REGISTRO POSTERIOR no cabeçalho da evolução">
-            <input type="checkbox" id="chkPosteriorRecord" />
+            <input type="checkbox" id="chkPosteriorRecord" autocomplete="off" />
             <span>Registro posterior</span>
           </label>
           <input type="date" id="posteriorDateInput" class="input-text input-date-compact" aria-label="Data real do atendimento" style="display: none;" title="Data real do atendimento (opcional)" />
@@ -814,6 +814,12 @@
               <option value="resumida">Versão resumida (texto corrido)</option>
             </select>
           </div>
+
+          <label id="modalPosteriorToggleWrap" class="posterior-toggle" title="Marca/desmarca REGISTRO POSTERIOR no título ## da evolução (aplica na hora, sem reprocessar)">
+            <input type="checkbox" id="modalChkPosteriorRecord" autocomplete="off" />
+            <span>Registro posterior</span>
+          </label>
+          <input type="date" id="modalPosteriorDateInput" class="input-text input-date-compact" autocomplete="off" aria-label="Data real do atendimento" title="Data real do atendimento (opcional)" style="display: none;" />
         </div>
 
         <button type="button" class="btn btn-primary btn-sm" id="btnReprocessWithNewTemplate" title="Reorganizar no formato selecionado">
@@ -1341,9 +1347,9 @@
   <div class="toast" id="toastNotification" role="status" aria-live="polite"></div>
 
   <!-- SCRIPTS -->
-  <script src="templates.js?v=20261202_114"></script>
-  <script src="zscore.js?v=20261202_114"></script>
-  <script src="db.js?v=20261202_114"></script>
-  <script src="app.js?v=20261202_114"></script>
+  <script src="templates.js?v=20261202_115"></script>
+  <script src="zscore.js?v=20261202_115"></script>
+  <script src="db.js?v=20261202_115"></script>
+  <script src="app.js?v=20261202_115"></script>
 </body>
 </html>

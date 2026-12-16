@@ -986,6 +986,60 @@
     }
   }
 
+  // Decisão do médico sobre "Registro posterior" para este atendimento:
+  // true  -> marcado (folha ou modal) => SEMPRE coloca a tag
+  // 'off' -> desmarcado explicitamente no modal => NUNCA coloca (nem se a IA/transcrição sugerir)
+  // false -> não marcado => só coloca se o médico DITAR literalmente "registro posterior"
+  function getPosteriorFlagForConsult(c) {
+    if (!c) return false;
+    if (c.isPosteriorRecord) return true;
+    if (c.posteriorRecordMode === 'off') return 'off';
+    return false;
+  }
+
+  function evolutionHeaderHasPosterior(text) {
+    const t = String(text || '');
+    const subjIdx = t.search(/(?:^|\n)[ \t]*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b/i);
+    const head = subjIdx >= 0 ? t.slice(0, subjIdx) : t.slice(0, 400);
+    return /^[ \t]*##[^\n]*REGISTRO\s+POSTERIOR/im.test(head);
+  }
+
+  // Normaliza deterministicamente o "REGISTRO POSTERIOR" nos títulos "## ... ##" do topo da evolução:
+  // remove QUALQUER tag colocada pela IA (duplicadas, malformadas, linha extra "## REGISTRO POSTERIOR DE ATENDIMENTO ##")
+  // e, somente se isOn, recoloca UMA única vez no título principal.
+  function applyPosteriorHeaderToEvolution(txt, isOn, dateStr = '') {
+    const text = String(txt || '');
+    if (!text.trim()) return text;
+    const subjIdx = text.search(/(?:^|\n)[ \t]*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b/i);
+    let cut = subjIdx;
+    if (cut < 0) {
+      const firstLines = text.match(/^(?:[^\n]*\n){0,3}/);
+      cut = firstLines ? firstLines[0].length : 0;
+    }
+    let head = text.slice(0, cut);
+    const body = text.slice(cut);
+    const POST_RE = /\s*[-–—]?\s*REGISTRO\s+POSTERIOR(?:\s+DE\s+ATENDIMENTO)?(?:\s*\([^)\n]*\))?/gi;
+
+    head = head.split('\n').map(line => {
+      if (!/^[ \t]*##/.test(line)) return line;
+      let inner = line.replace(/^[ \t]*##+[ \t]*/, '').replace(/[ \t]*##+[ \t]*$/, '');
+      inner = inner.replace(POST_RE, '').replace(/^\s*[-–—]\s*|\s*[-–—]\s*$/g, '').trim();
+      if (!inner) return null; // linha que era só "REGISTRO POSTERIOR ..." -> remove
+      return `## ${inner} ##`;
+    }).filter(l => l !== null).join('\n');
+    head = head.replace(/^(?:[ \t]*\n)+/, '');
+
+    if (isOn) {
+      const suffix = ` - REGISTRO POSTERIOR${dateStr ? ` (${dateStr})` : ''}`;
+      if (/^[ \t]*##[^\n]*##[ \t]*$/m.test(head)) {
+        head = head.replace(/^([ \t]*##[ \t]*)([^\n]*?)([ \t]*##[ \t]*)$/m, (f, a, inner) => `## ${inner.trim()}${suffix} ##`);
+      } else {
+        head = `## REGISTRO POSTERIOR DE ATENDIMENTO${dateStr ? ` (${dateStr})` : ''} ##\n\n${head}`;
+      }
+    }
+    return head + body;
+  }
+
   function togglePuericulturaZScorePanel() {
     const soapPanel = document.getElementById('geralSoapSubtypeBox');
     const interPanel = document.getElementById('interconsultaSubtypeBox');
@@ -4291,7 +4345,7 @@ REGRAS INVIOLÁVEIS:
       consultPatientSex,
       consultVdVisitDate,
       activeTranscriptionSource,
-      Boolean(consultation.isPosteriorRecord),
+      getPosteriorFlagForConsult(consultation),
       consultation.posteriorDateStr || ''
     );
 
@@ -4432,7 +4486,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         consultPatientSex,
         consultVdVisitDate,
         activeTranscriptionSource,
-        Boolean(consultation.isPosteriorRecord),
+        getPosteriorFlagForConsult(consultation),
         consultation.posteriorDateStr || ''
       );
       const rescueBody = {
@@ -4608,7 +4662,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       consultation.zScoreSummary || '',
       examFiles.length > 0 || Boolean(preExams),
       preExams,
-      Boolean(consultation.isPosteriorRecord),
+      getPosteriorFlagForConsult(consultation),
       consultation.posteriorDateStr || ''
     );
 
@@ -6022,12 +6076,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     // 0. Detecta se o médico declarou "registro posterior de atendimento" (no botão, no áudio ou nas Anotações Rápidas)
     // Nunca aciona por datas de outros atendimentos/consultas citados pelo paciente ("estive no posto 26/11", "nutri dia 14/12")!
     const modelAlreadyMarkedPosterior = /REGISTRO\s+POSTERIOR/i.test(text.slice(0, 300));
-    const combinedPosteriorSourceRaw = `${rawTranscript || ''}\n${quickNotes || ''}`;
+    // Considera SOMENTE falas do médico (descarta linhas do paciente/acompanhante) + Anotações Rápidas
+    const doctorOnlyTranscript = String(rawTranscript || '')
+      .split('\n')
+      .filter(l => !/^\s*\[(?:PACIENTE|ACOMPANHANTE)\]/i.test(l))
+      .join('\n');
+    const combinedPosteriorSourceRaw = `${doctorOnlyTranscript}\n${quickNotes || ''}`;
     const combinedPosteriorNorm = combinedPosteriorSourceRaw
       .toLowerCase()
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-    const spokenPosteriorMatch = /\b(?:registro(?:\s*,|\s+de\s+atendimento|\s+do\s+atendimento|\s+de\s+consulta|\s+da\s+consulta)?\s+posterior|atendimento\s+posterior|evolucao\s+(?:posterior|tardia|retroativa)|registro\s+(?:tardio|retroativo)|(?:registrando|evoluindo)\s+(?:posteriormente|depois|agora\s+(?:o|um|este|esse)\s+atendimento|tardiamente)|(?:este|esse)\s+atendimento\s+foi\s+(?:realizad[oa]\s+)?(?:ontem|anteontem|pela\s+manha|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2})|(?:esta|essa)\s+consulta\s+foi\s+(?:realizada\s+)?(?:ontem|anteontem|pela\s+manha|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2})|(?:atendi\s+(?:esse|este|essa|esta|o|a)\s+paciente|realizei\s+(?:esse|este)\s+atendimento)\s+(?:ontem|anteontem|no\s+dia\s+\d{1,2}|em\s+\d{1,2}\/\d{1,2}))\b/i.test(combinedPosteriorNorm);
+    // BLINDAGEM: só aciona pelo pedido LITERAL do médico ("registro posterior", "registro tardio/retroativo", "evolução posterior/retroativa").
+    // Frases vagas ("atendimento posterior", "consulta foi dia 12", "atendi ontem") NÃO acionam mais.
+    const spokenPosteriorMatch = /\b(?:registro[\s,]+(?:(?:de|do)\s+atendimento\s+|(?:de|da)\s+consulta\s+)?(?:posterior|tardio|retroativo)|evolucao\s+(?:posterior|tardia|retroativa))\b/i.test(combinedPosteriorNorm);
 
     let extractedSpokenDate = '';
     const numericPosteriorDateMatch = combinedPosteriorNorm.match(/(?:registro(?:\s+de|\s+do)?\s+(?:atendimento\s+)?posterior(?:\s+(?:d[eo]\s+(?:atendimento|consulta)))?|evolucao\s+(?:posterior|tardia|retroativa)|registro\s+(?:tardio|retroativo)|(?:este|esse)\s+atendimento\s+(?:foi\s+)?(?:realizad[oa]\s+)?|(?:esta|essa)\s+consulta\s+(?:foi\s+)?(?:realizada\s+)?|(?:atendi\s+(?:esse|este|essa|esta|o|a)\s+paciente|realizei\s+(?:esse|este)\s+atendimento)\s*)\s*(?:d[eo]\s+dia|em|no\s+dia|na\s+data\s+de|de|do)?\s*(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)/i);
@@ -6047,33 +6108,20 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }
 
+    const posteriorExplicitOn = isPosteriorFlag === true;
+    const posteriorExplicitOff = isPosteriorFlag === 'off';
     const isPosteriorRecord = (templateId === 'visita_domiciliar')
-      ? Boolean(isPosteriorFlag || modelAlreadyMarkedPosterior || spokenPosteriorMatch)
-      : Boolean(isPosteriorFlag || spokenPosteriorMatch);
-    const posteriorDateStr = String(posteriorDateStrExplicit || '').trim() || extractedSpokenDate || '';
+      ? Boolean(posteriorExplicitOn || modelAlreadyMarkedPosterior || spokenPosteriorMatch)
+      : Boolean(posteriorExplicitOn || (!posteriorExplicitOff && spokenPosteriorMatch));
+    const posteriorDateStr = String(posteriorDateStrExplicit || '').trim() || (spokenPosteriorMatch ? extractedSpokenDate : '') || '';
 
     const applyPosteriorHeaderIfNeeded = (txt) => {
-      if (!isPosteriorRecord) {
-        if (templateId !== 'visita_domiciliar') {
-          return txt
-            .replace(/^\s*##\s*REGISTRO\s+POSTERIOR(?:\s+DE\s+ATENDIMENTO)?(?:\s*\([^)]*\))?\s*##\s*\n*/i, '')
-            .replace(/^(\s*##\s*[^\n#]+?)\s*-\s*REGISTRO\s+POSTERIOR(?:\s*\([^)]*\))?(\s*##)/i, '$1$2');
-        }
-        return txt;
+      if (templateId === 'visita_domiciliar') {
+        // VD já nasce com "- REGISTRO POSTERIOR" no modelo; só normaliza quando aplicável
+        return isPosteriorRecord ? applyPosteriorHeaderToEvolution(txt, true, posteriorDateStr) : txt;
       }
-      if (/^\s*##\s*([^\n#]+?)\s*##/i.test(txt)) {
-        return txt.replace(/^\s*##\s*([^\n#]+?)\s*##/i, (full, inner) => {
-          let cleanInner = inner.trim()
-            .replace(/(?:\s*-\s*REGISTRO\s+POSTERIOR(?:\s*\([^)]*\))?)+/gi, '')
-            .trim();
-          const alreadyHasDate = Boolean(posteriorDateStr && cleanInner.includes(posteriorDateStr));
-          const suffix = (posteriorDateStr && !alreadyHasDate)
-            ? ` - REGISTRO POSTERIOR (${posteriorDateStr})`
-            : ' - REGISTRO POSTERIOR';
-          return `## ${cleanInner}${suffix} ##`;
-        });
-      }
-      return `## REGISTRO POSTERIOR DE ATENDIMENTO${posteriorDateStr ? ` (${posteriorDateStr})` : ''} ##\n\n${txt.trimStart()}`;
+      // Demais modelos: remove qualquer tag inventada pela IA e só recoloca se o médico pediu
+      return applyPosteriorHeaderToEvolution(txt, isPosteriorRecord, posteriorDateStr);
     };
 
     // No modo Ditado Livre (Termos Técnicos), preserva o texto médico livre sem impor cabeçalho SOAP e respeita Registro Posterior
@@ -9495,7 +9543,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             c.zScoreSummary || '',
             Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
             c.preTranscribedExamsText || '',
-            Boolean(c.isPosteriorRecord),
+            getPosteriorFlagForConsult(c),
             c.posteriorDateStr || ''
           );
           c.evolutionText = cleanText;
@@ -9526,7 +9574,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             c.zScoreSummary || '',
             Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
             c.preTranscribedExamsText || '',
-            Boolean(c.isPosteriorRecord),
+            getPosteriorFlagForConsult(c),
             c.posteriorDateStr || ''
           );
           if (cleanText !== c.evolutionText) {
@@ -9551,7 +9599,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             c.zScoreSummary || '',
             Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
             c.preTranscribedExamsText || '',
-            Boolean(c.isPosteriorRecord),
+            getPosteriorFlagForConsult(c),
             c.posteriorDateStr || ''
           );
           if (cleanedSoap !== c.evolutionText) {
@@ -9593,7 +9641,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             c.zScoreSummary || '',
             Boolean(c.examFileCount > 0 || c.preTranscribedExamsText),
             c.preTranscribedExamsText || '',
-            Boolean(c.isPosteriorRecord),
+            getPosteriorFlagForConsult(c),
             c.posteriorDateStr || ''
           );
           if (cleanText !== c.evolutionText) {
@@ -9926,6 +9974,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               <span class="h-tpl-tag">${escapeHtml(item.templateName)}</span>
               ${statusHTML}
               ${pecBadge}
+              ${(item.isPosteriorRecord && item.templateId !== 'visita_domiciliar') ? '<span class="q-status st-posterior" title="Registro posterior">Registro posterior</span>' : ''}
               ${auditBadge}
               ${refBadge}
             </div>
@@ -10160,6 +10209,23 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
       if (modalInterSelect) {
         modalInterSelect.value = (consult.soapSubtypeHeader && /resumid/i.test(consult.soapSubtypeHeader)) ? 'resumida' : 'completa';
+      }
+    }
+
+    // Opção "Registro posterior" do atendimento (oculta na VD, que já nasce como registro posterior)
+    const modalPostWrap = document.getElementById('modalPosteriorToggleWrap');
+    const modalPostChk = document.getElementById('modalChkPosteriorRecord');
+    const modalPostDate = document.getElementById('modalPosteriorDateInput');
+    if (modalPostWrap && modalPostChk) {
+      const isVdConsult = consult.templateId === 'visita_domiciliar';
+      modalPostWrap.style.display = isVdConsult ? 'none' : 'inline-flex';
+      const isOn = !isVdConsult && (Boolean(consult.isPosteriorRecord)
+        || (consult.posteriorRecordMode !== 'off' && evolutionHeaderHasPosterior(consult.evolutionText)));
+      modalPostChk.checked = isOn;
+      if (modalPostDate) {
+        const dm = String(consult.posteriorDateStr || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        modalPostDate.value = dm ? `${dm[3]}-${dm[2]}-${dm[1]}` : '';
+        modalPostDate.style.display = isOn ? 'inline-block' : 'none';
       }
     }
 
@@ -10883,6 +10949,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           rawTranscript: keepFullRawForSync ? (c.rawTranscript || '') : '',
           _stage1Complete: Boolean(c._stage1Complete),
           isPosteriorRecord: Boolean(c.isPosteriorRecord),
+          posteriorRecordMode: c.posteriorRecordMode || '',
           posteriorDateStr: c.posteriorDateStr || '',
           vdVisitDate: c.vdVisitDate || '',
           patientAge: c.patientAge || '',
@@ -12243,6 +12310,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (interWrap) {
         interWrap.style.display = (newTplId === 'interconsulta') ? 'inline-flex' : 'none';
       }
+      const postWrapTpl = document.getElementById('modalPosteriorToggleWrap');
+      if (postWrapTpl) postWrapTpl.style.display = (newTplId === 'visita_domiciliar') ? 'none' : 'inline-flex';
       if (newTplId === 'interconsulta') {
         const interSelect = document.getElementById('modalChangeInterconsultaSubtype');
         if (interSelect) c.soapSubtypeHeader = interSelect.value;
@@ -12272,6 +12341,44 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       await window.ScribeDB.saveConsultation(c);
       showToast(`Formato definido como "${e.target.value === 'resumida' ? 'Versão Resumida' : 'Versão Completa'}". Clique em "Reprocessar no Formato Escolhido".`);
     });
+
+    // Registro posterior no modal: grava a decisão do médico e aplica/remove a tag no título na hora (sem reprocessar)
+    const onModalPosteriorChange = async () => {
+      if (!state.activeConsultationId) return;
+      const c = await window.ScribeDB.getConsultation(state.activeConsultationId);
+      if (!c) return;
+      const chk = document.getElementById('modalChkPosteriorRecord');
+      const dateEl = document.getElementById('modalPosteriorDateInput');
+      const isOn = Boolean(chk && chk.checked);
+      if (dateEl) dateEl.style.display = isOn ? 'inline-block' : 'none';
+      let dateStr = '';
+      const raw = dateEl ? dateEl.value.trim() : '';
+      if (isOn && raw) {
+        const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        dateStr = m ? `${m[3]}/${m[2]}/${m[1]}` : raw;
+      }
+      c.isPosteriorRecord = isOn;
+      c.posteriorRecordMode = isOn ? 'on' : 'off';
+      c.posteriorDateStr = dateStr;
+      const isBusy = c.status === 'uploading' || c.status === 'queued';
+      if (!isBusy && c.evolutionText && c.templateId !== 'visita_domiciliar') {
+        const updated = applyPosteriorHeaderToEvolution(c.evolutionText, isOn, dateStr);
+        if (updated !== c.evolutionText) {
+          const prevBackups = Array.isArray(c.evolutionBackups) ? c.evolutionBackups : [];
+          c.evolutionBackups = [{ at: Date.now(), text: c.evolutionText }, ...prevBackups].slice(0, 3);
+          c.evolutionText = updated;
+          const editor = document.getElementById('mainEvolutionEditor');
+          if (editor && !editor.readOnly) editor.value = updated;
+        }
+      }
+      await window.ScribeDB.saveConsultation(c);
+      await refreshQueueSidebar();
+      showToast(isOn
+        ? `Registro posterior aplicado${dateStr ? ` (${dateStr})` : ''}.`
+        : 'Registro posterior removido deste atendimento.');
+    };
+    document.getElementById('modalChkPosteriorRecord')?.addEventListener('change', onModalPosteriorChange);
+    document.getElementById('modalPosteriorDateInput')?.addEventListener('change', onModalPosteriorChange);
 
     document.getElementById('btnRestorePrevVersion')?.addEventListener('click', async () => {
       if (!state.activeConsultationId) return;
@@ -13671,7 +13778,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         consult.zScoreSummary || '',
         Boolean(consult.examFileCount > 0 || consult.preTranscribedExamsText),
         consult.preTranscribedExamsText || '',
-        Boolean(consult.isPosteriorRecord),
+        getPosteriorFlagForConsult(consult),
         consult.posteriorDateStr || ''
       );
 
