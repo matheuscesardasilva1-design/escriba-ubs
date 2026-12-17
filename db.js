@@ -172,11 +172,12 @@ window.ScribeDB = (function() {
     });
   }
 
-  // Exclui apenas os chunks de áudio e PDFs para liberar espaço no HD (mantendo o texto do prontuário)
-  async function deleteAudioChunksOnly(consultationId) {
+  // Exclui apenas os chunks de áudio (e opcionalmente PDFs de exames) para liberar espaço no HD (mantendo o texto do prontuário)
+  async function deleteAudioChunksOnly(consultationId, keepExams = false) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(['audio_chunks', 'exam_files', 'consultations'], 'readwrite');
+      const storeNames = keepExams ? ['audio_chunks', 'consultations'] : ['audio_chunks', 'exam_files', 'consultations'];
+      const tx = db.transaction(storeNames, 'readwrite');
       const chunkStore = tx.objectStore('audio_chunks');
       const idx = chunkStore.index('consultationId');
       const req = idx.openKeyCursor(IDBKeyRange.only(consultationId));
@@ -188,16 +189,18 @@ window.ScribeDB = (function() {
         }
       };
 
-      const examStore = tx.objectStore('exam_files');
-      const examIdx = examStore.index('consultationId');
-      const examReq = examIdx.openKeyCursor(IDBKeyRange.only(consultationId));
-      examReq.onsuccess = (e) => {
-        const cursor = e.target.result;
-        if (cursor) {
-          examStore.delete(cursor.primaryKey);
-          cursor.continue();
-        }
-      };
+      if (!keepExams) {
+        const examStore = tx.objectStore('exam_files');
+        const examIdx = examStore.index('consultationId');
+        const examReq = examIdx.openKeyCursor(IDBKeyRange.only(consultationId));
+        examReq.onsuccess = (e) => {
+          const cursor = e.target.result;
+          if (cursor) {
+            examStore.delete(cursor.primaryKey);
+            cursor.continue();
+          }
+        };
+      }
 
       const consultStore = tx.objectStore('consultations');
       const getReq = consultStore.get(consultationId);
@@ -226,17 +229,16 @@ window.ScribeDB = (function() {
     });
   }
 
-  // Retenção automática configurada (Zero Peso no Navegador + Segurança para Reprocessar no Mesmo Dia):
+  // Retenção automática configurada (Zero Peso no Navegador + Segurança para Evoluir/Exportar):
   // 1) Marcados como "Evoluído no PEC" (evolvedInPEC = true): exclui tudo automaticamente após 15 dias!
-  // 2) Não marcados ("Falta Evoluir"): exclui tudo automaticamente após 30 dias!
-  // 3) Consultas JÁ TRANSCRITAS (status === 'done'): limpa o áudio/PDF bruto pesado após 24h (se já evoluído) ou 7 dias (se ainda não evoluído), mantendo o áudio disponível para "🔄 Atualizar" e para exportar no arquivo .ubs, e depois mantendo apenas o texto levíssimo (3 KB) pelos 15/30 dias!
+  // 2) Não marcados ("Falta Evoluir"): mantém gravação, anexos e texto por até 30 dias até o médico evoluir no PEC (exclui após 30 dias)!
+  // 3) Consultas JÁ EVOLUÍDAS NO PEC e TRANSCRITAS (status === 'done' && evolvedInPEC): limpa o áudio/PDF bruto pesado após 24h mantendo apenas o texto (~3 KB) pelos 15 dias!
   async function autoCleanupOldAudio(maxAgeDays = 30, evolvedMaxAgeDays = 15) {
     const all = await getAllConsultations();
     const now = Date.now();
     const cutoff30Days = now - maxAgeDays * 24 * 3600 * 1000;
     const cutoff15DaysEvolved = now - evolvedMaxAgeDays * 24 * 3600 * 1000;
     const cutoff24hAudio = now - 24 * 3600 * 1000;
-    const cutoff7DaysAudio = now - 7 * 24 * 3600 * 1000;
     let deletedConsultations = 0;
 
     for (const c of all) {
@@ -249,8 +251,8 @@ window.ScribeDB = (function() {
         // Qualquer atendimento com mais de 30 dias -> exclui tudo automaticamente
         await deleteConsultation(c.id);
         deletedConsultations++;
-      } else if (c.status === 'done' && !c.audioDeleted && ((c.evolvedInPEC && refTimeForEvolved < cutoff24hAudio) || c.createdAt < cutoff7DaysAudio)) {
-        // Já foi transcrito com sucesso e expirou o prazo da gravação (24h se evoluído no PEC, 7 dias se ainda pendente): apaga áudio/PDF bruto e mantém o texto!
+      } else if (c.status === 'done' && !c.audioDeleted && c.evolvedInPEC && refTimeForEvolved < cutoff24hAudio) {
+        // Já foi transcrito E já foi evoluído no PEC há mais de 24h: apaga áudio/PDF bruto e mantém o texto!
         await deleteAudioChunksOnly(c.id);
       }
     }

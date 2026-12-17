@@ -2676,6 +2676,28 @@ REGRAS INVIOLÁVEIS:
     return outChunks.join('\n\n').trim() || cleaned;
   }
 
+  async function getValidLocalAudioChunks(c) {
+    if (!c || !c.id || !window.ScribeDB || !window.ScribeDB.getAudioChunks) return [];
+    try {
+      const records = await window.ScribeDB.getAudioChunks(c.id);
+      const valid = (records || [])
+        .filter(ch => ch && ch.blob && ch.blob.size > 0)
+        .sort((a, b) => (a.chunkIndex || 0) - (b.chunkIndex || 0));
+      if (valid.length > 0) {
+        const totalBytes = valid.reduce((sum, ch) => sum + (ch.blob.size || 0), 0);
+        if (!c.chunkCount || c.audioDeleted || c.chunkCount !== valid.length || c.audioBytes !== totalBytes) {
+          c.chunkCount = valid.length;
+          c.audioBytes = totalBytes;
+          c.audioDeleted = false;
+          window.ScribeDB.saveConsultation(c).catch(() => {});
+        }
+      }
+      return valid;
+    } catch (_) {
+      return [];
+    }
+  }
+
   function isStage1TranscriptComplete(c) {
     if (!c || c.forceCloudAudioTranscription) return false;
     const raw = String(c.rawTranscript || '').trim();
@@ -2683,7 +2705,12 @@ REGRAS INVIOLÁVEIS:
     if (raw.length < 30 || (prev && raw.length <= prev.length + 20)) return false;
     if (c._stage1Complete === false) return false;
     if (Array.isArray(c._stage1CompletedSegments) && c._stage1CompletedSegments.length > 0) {
-      return c._stage1CompletedSegments.every(s => s && String(s).trim().length >= 5);
+      if (!c._stage1CompletedSegments.every(s => s && String(s).trim().length >= 5)) return false;
+    }
+    if (c.chunkCount > 0 && !c.audioDeleted && (c.durationSeconds || 0) >= 120) {
+      const newChars = prev ? Math.max(0, raw.length - prev.length) : raw.length;
+      const minExpectedChars = Math.min(600, Math.round((c.durationSeconds || 0) * 2.5));
+      if (newChars < minExpectedChars) return false;
     }
     return true;
   }
@@ -3825,19 +3852,17 @@ REGRAS INVIOLÁVEIS:
     let hasAudioAttached = false;
     let audioPartsPrepared = false;
 
-    if (consultation.chunkCount > 0 && !consultation.audioDeleted) {
-      if (consultation.isMultiFileExternalAudio && window.ScribeDB.getAudioChunks) {
-        const chunkRecords = await window.ScribeDB.getAudioChunks(consultation.id);
-        for (let cIdx = 0; cIdx < chunkRecords.length; cIdx++) {
-          const rec = chunkRecords[cIdx];
-          if (rec && rec.blob && rec.blob.size > 0) {
-            localAudioBlobs.push(rec.blob);
-          }
+    const validLocalChunks = await getValidLocalAudioChunks(consultation);
+    if (validLocalChunks.length > 0) {
+      if (consultation.isMultiFileExternalAudio) {
+        for (const rec of validLocalChunks) {
+          localAudioBlobs.push(rec.blob);
         }
         hasAudioAttached = localAudioBlobs.length > 0;
       } else {
-        const audioBlob = await window.ScribeDB.assembleAudioBlob(consultation.id, consultation.mimeType);
-        if (audioBlob && audioBlob.size > 0) {
+        const firstMime = validLocalChunks[0].mimeType || validLocalChunks[0].blob.type || consultation.mimeType || 'audio/webm';
+        const audioBlob = new Blob(validLocalChunks.map(r => r.blob), { type: firstMime });
+        if (audioBlob.size > 0) {
           localAudioBlobs.push(audioBlob);
           hasAudioAttached = true;
         }
@@ -3963,12 +3988,25 @@ REGRAS INVIOLÁVEIS:
     const SILENCE_SEGMENT_SENTINEL = '__SILENCE_SEGMENT__';
     const stage1SegmentWarnings = [];
     if (!verbatimTranscript && hasAudioAttached && window.buildVerbatimAudioTranscriptionPrompt) {
-      const prevHeaderLines = (consultation.previousConsultationText || '')
-        .split('\n')
-        .map(l => l.trim())
-        .filter(l => l.startsWith('#'))
-        .slice(0, 12)
-        .join('\n');
+      let prevHeaderLines = '';
+      if (consultation.templateId === 'lgbt_primeira' || consultation.templateId === 'lgbt_seguimento') {
+        const prevTextRaw = String(consultation.previousConsultationText || '');
+        const subjSplitIdx = prevTextRaw.search(/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i);
+        const prevHead = subjSplitIdx >= 0 ? prevTextRaw.slice(0, subjSplitIdx) : prevTextRaw.slice(0, 1200);
+        prevHeaderLines = prevHead
+          .split('\n')
+          .map(l => l.trim())
+          .filter(l => l.startsWith('#') || /^(?:Nome\s+Social|Nome\s+de\s+Registro|Pronomes|Identidade\s+de\s+G[êe]nero|Medica[çc][õo]es\s+em\s+uso|Horm[ôo]nio\s*\/\s*Dose\s*\/\s*Via)\s*:/i.test(l))
+          .slice(0, 16)
+          .join('\n');
+      } else {
+        prevHeaderLines = (consultation.previousConsultationText || '')
+          .split('\n')
+          .map(l => l.trim())
+          .filter(l => l.startsWith('#'))
+          .slice(0, 12)
+          .join('\n');
+      }
       const baseVerbatimPrompt = window.buildVerbatimAudioTranscriptionPrompt(consultation.durationSeconds, {
         templateName: tpl.name,
         quickNotes: consultation.quickNotes || '',
@@ -4568,13 +4606,23 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     if (shouldAuditCompleteness) {
       const auditTranscript = verbatimTranscript || transcriptCandidate;
       const auditQuickNotes = consultation.quickNotes || '';
+      const isLgbtAudit = consultation.templateId === 'lgbt_primeira' || consultation.templateId === 'lgbt_seguimento';
+      const isPueriAudit = consultation.templateId === 'puericultura';
       const subjIdxInEvo = finalEvolution.search(/(?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO\b/i);
       let newClinicalBody = subjIdxInEvo >= 0 ? finalEvolution.slice(subjIdxInEvo) : finalEvolution;
       // Remove textos fixos de checklist (RASTREAMENTOS / CRITÉRIOS) que inflariam falsamente o tamanho do corpo clínico
-      newClinicalBody = newClinicalBody.replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:#+\s*|\*\*?)?(?:AVALIA[ÇC][ÃA]O|CONDUTA)\b|$)/i, '');
+      newClinicalBody = newClinicalBody.replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:#+\s*|\*\*?)?(?:SOROLOGIAS|AVALIA[ÇC][ÃA]O|CONDUTA)\b|$)/i, '');
       const clinicalBodyLen = newClinicalBody.trim().length;
 
-      const cov = evaluateTranscriptCoverage(auditTranscript, finalEvolution, auditQuickNotes);
+      let evoForCoverage = finalEvolution;
+      if (isLgbtAudit) {
+        evoForCoverage = evoForCoverage
+          .replace(/DOCUMENTA[ÇC][ÃA]O\s+E\s+CONSENTIMENTO[\s\S]*?(?=\n\s*HIST[ÓO]RICO\s+CL[ÍI]NICO|\n\s*SUBJETIVO|$)/i, '')
+          .replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:SOROLOGIAS|AVALIA[ÇC][ÃA]O|CONDUTA)|$)/i, '')
+          .replace(/Crit[ée]rios\s+Cl[íi]nicos\s+Observados:[\s\S]*?(?=\n\s*CONDUTA\b|$)/i, '');
+      }
+
+      const cov = evaluateTranscriptCoverage(auditTranscript, evoForCoverage, auditQuickNotes);
       const tooShortForTranscript = clinicalBodyLen < 350 && auditTranscript.length >= 1500;
       const missedNumericFacts = (cov.totalNumeric >= 3 && cov.numericCoverage < 0.75)
         || (cov.secondHalfNumeric >= 3 && cov.secondHalfCoverage < 0.70);
@@ -4615,8 +4663,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           expandParts.push({ text: `=== DADOS OBJETIVOS / ANTROPOMETRIA / Z-SCORE ===\n${consultation.zScoreSummary.trim()}` });
         }
         expandParts.push({ text: `=== RASCUNHO ATUAL (FAZER APENAS INSERÇÕES CIRÚRGICAS DO QUE REALMENTE FALTOU, MANTENDO A ESTRUTURA EXATA) ===\n${finalEvolution}` });
+        const expandRulesText = isPueriAudit
+          ? `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, MUC...", "Peso:", "Comprimento:", "PC:", "IMC:", "AP:", "AC:", "ABD:", "Extremidades:", "Fontanelas normotensas", "Sem sinais de desidratação") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:", "Aparato Osteoarticular:", "Cabeça e Pescoço:", "Hidratação:" ou "Perímetro Cefálico (PC):"!\n3) Insira apenas queixas, negativos pertinentes, hábitos/alimentação, doses/posologias exatas (mg, mcg, ml, gotas, jatos) ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente Ortolani/Barlow, marcas comerciais inexistentes (ex.: cremes/fórmulas) nem sintomas negados pelo paciente (como febre).`
+          : (isLgbtAudit
+            ? `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE a estrutura do modelo LGBTQIAP+ ("## ATENDIMENTO DA PESSOA LGBTQIAP+ ... ##", "IDENTIFICAÇÃO E ORIGEM", "DOCUMENTAÇÃO E CONSENTIMENTO", "HISTÓRICO CLÍNICO E COMORBIDADES", "SUBJETIVO", "TERAPIA HORMONAL", "OBJETIVO (EXAME FÍSICO)", "RASTREAMENTOS", "SOROLOGIAS", "AVALIAÇÃO E CRITÉRIOS", "CONDUTA" e "PLANO"), SEM adicionar linhas duplicadas "# Tabagista:", "# Alergias:" ou "# MUC:".\n2) No OBJETIVO (EXAME FÍSICO), comece com "BEG, LOC, MUC" e inclua apenas medidas realmente aferidas hoje (sem inventar valores e sem deixar "PA: —" solto). Em RASTREAMENTOS, respeite os órgãos presentes e idade (não marque pendente o que não se aplica).\n3) Insira todos os detalhes clínicos, histórico familiar, rede de apoio, saúde mental, doses exatas de medicações, encaminhamentos com datas/nomes ditos e plano de retorno que tenham ficado de fora da transcrição ou notas.\n4) NUNCA invente achados, doses ou sintomas negados.`
+            : `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# MUC:, # Tabagista:, # Alergias:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, LOC, MUC", "PA:", "FC:", "Peso:", "AU:", "BCF:", "AP:", "AC:", "ABD:", "MMII:") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:" ou "Aparato Osteoarticular:" e NUNCA invente medidas não aferidas!\n3) Insira apenas queixas, negativos pertinentes, doses/posologias exatas (mg, mcg, ml, gotas, jatos), exames citados, encaminhamentos ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente achados físicos, exames ou sintomas negados pelo paciente.`);
         expandParts.push({
-          text: `REVISÃO CIRÚRGICA DE COMPLETUDE: Compare o rascunho acima com a transcrição completa e as Notas Rápidas do médico.${missingFactsHint}\nREGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:" / "Medicações em uso:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, MUC...", "Peso:", "Comprimento:", "PC:", "IMC:", "AP:", "AC:", "ABD:", "Extremidades:", "Fontanelas normotensas", "Sem sinais de desidratação") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:", "Aparato Osteoarticular:", "Cabeça e Pescoço:", "Hidratação:" ou "Perímetro Cefálico (PC):"!\n3) Insira apenas queixas, negativos pertinentes, hábitos/alimentação, doses/posologias exatas (mg, mcg, ml, gotas, jatos) ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente Ortolani/Barlow, marcas comerciais inexistentes (ex.: cremes/fórmulas) nem sintomas negados pelo paciente (como febre).\nResponda em JSON válido com a chave "evolucao_completa".`
+          text: `REVISÃO CIRÚRGICA DE COMPLETUDE: Compare o rascunho acima com a transcrição completa e as Notas Rápidas do médico.${missingFactsHint}\n${expandRulesText}\nResponda em JSON válido com a chave "evolucao_completa".`
         });
         const expandBody = {
           systemInstruction: medicalSystemInstruction,
@@ -4640,18 +4693,26 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
           if (expandParsed.evolucao_completa && /(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(expandParsed.evolucao_completa)) {
             let candidateEvo = expandParsed.evolucao_completa;
-            // Se o rascunho tinha cabeçalho (## ou #) antes de SUBJETIVO e a revisão o apagou, restaura deterministicamente
+            // Se o rascunho tinha cabeçalho (## ou # ou IDENTIFICAÇÃO E ORIGEM) antes de SUBJETIVO e a revisão o apagou, restaura deterministicamente
             const prevSubjSplit = finalEvolution.match(/^([\s\S]*?)((?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO\b[\s\S]*)$/i);
             const candSubjSplit = candidateEvo.match(/^([\s\S]*?)((?:^|\n)\s*(?:#+\s*|\*\*?)?(?:\d+[\.\-\)]\s*)?SUBJETIVO\b[\s\S]*)$/i);
             if (prevSubjSplit && candSubjSplit) {
               const prevHeader = prevSubjSplit[1].trim();
               const candHeader = candSubjSplit[1].trim();
               const hasHashLines = (s) => /(?:^|\n)\s*#(?![#])\s*\S/.test(s);
-              if (hasHashLines(prevHeader) && !hasHashLines(candHeader)) {
+              const lostLgbtIdent = isLgbtAudit && /IDENTIFICA[ÇC][ÃA]O\s+E\s+ORIGEM/i.test(prevHeader) && !/IDENTIFICA[ÇC][ÃA]O\s+E\s+ORIGEM/i.test(candHeader);
+              if ((hasHashLines(prevHeader) && !hasHashLines(candHeader)) || lostLgbtIdent) {
                 candidateEvo = `${prevHeader}\n\n${candSubjSplit[2].trimStart()}`;
               }
             }
-            const expandedCov = evaluateTranscriptCoverage(auditTranscript, candidateEvo, auditQuickNotes);
+            let candEvoForCov = candidateEvo;
+            if (isLgbtAudit) {
+              candEvoForCov = candEvoForCov
+                .replace(/DOCUMENTA[ÇC][ÃA]O\s+E\s+CONSENTIMENTO[\s\S]*?(?=\n\s*HIST[ÓO]RICO\s+CL[ÍI]NICO|\n\s*SUBJETIVO|$)/i, '')
+                .replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:SOROLOGIAS|AVALIA[ÇC][ÃA]O|CONDUTA)|$)/i, '')
+                .replace(/Crit[ée]rios\s+Cl[íi]nicos\s+Observados:[\s\S]*?(?=\n\s*CONDUTA\b|$)/i, '');
+            }
+            const expandedCov = evaluateTranscriptCoverage(auditTranscript, candEvoForCov, auditQuickNotes);
             const hasFormattingRegression = /\b(?:Aparato\s+Respirat|Aparato\s+Cardiovasc|Aparato\s+Osteoarticular)\b/i.test(candidateEvo);
             const improvedNotes = expandedCov.missingFromNotesCount < cov.missingFromNotesCount;
             const improvedCoverage = expandedCov.totalMissingCount < cov.totalMissingCount;
@@ -5375,7 +5436,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       return false;
     };
 
-    const topicRe = /\b(?:endoscopia|eda\b|ultrassom|ultrassonografia|ecografia|tomografia|raio-?x|radiografia|ressonancia|hemograma|glicemia|hba1c|colesterol|trigliceride|tsh|t4l|tgp|tgo|creatinina|ureia|potassio|sodio|ferro|ferritina|urocultura|equ\b|eletrocardiograma|ecg\b|espirometria|mamografia|citopatologico|papanicolau|sorologia|vdrl|hiv|hepatite|colonoscopia|atestado|declaracao|laudo|gercon|encaminh[a-z]*|psiquiatr[a-z]*|cardiolog[a-z]*|cirurgia|pediatr[a-z]*|ginecolog[a-z]*|oftalmolog[a-z]*|dermatolog[a-z]*|nutric[a-z]*|fisioterap[a-z]*|psicolog[a-z]*|paracetamol|dipirona|ibuprofeno|amoxicilina|azitromicina|cefalexina|omeprazol|pantoprazol|losartana|enalapril|anlodipino|hidroclorotiazida|metformina|gliclazida|sinvastatina|rosuvastatina|levotiroxina|loratadina|hidrocortisona|ondansetrona|trazodona|donaren|escitalopram|sertralina|fluoxetina|aripiprazol|valproico|budesonida|salbutamol|aerolin|clenil|beclometasona|prednisona|prednisolona|risperidona|rinosoro|rinossoro|desloratadina|cetirizina|florax|soro\s+de\s+reidratacao|espironolactona|natifa|sulfato\s+ferroso|metoclopramida|bromoprida|simeticona|buscopan|nimesulida|dexametasona|ceftriaxona|ciprofloxacino|nitrofurantoina|ad-?til|endofer|neutrofer|vitamina\s+d|colecalciferol|vitamina\s+b12|mecobalamina|noripurum|insulina|nph\b|hgt\b|mrpa\b|colirio|lavagem\s+nasal|repelente|hidratante|bepantol|hipoglos|nistatina|atoderm|cetaphil|fisiogel|lipikar|mordedor|fluor|meningococica|penta|vip\b|teacolhe|musculacao|atividade\s+fisica|creche|vacina|aleitamento|formula|aptamil|optamil|nan\b|nestogeno|pregomin|neocate|exame\s+fisico|febre|tosse|dispneia|falta\s+de\s+ar|dor\s+abdominal|dor\s+lombar|lombalgia|cefaleia|dor\s+de\s+cabeca|enxaqueca|tontura|vertigem|vomito|nausea|diarreia|constipacao|pirose|azia|disuria|polaciuria|prurido|coceira|lesao|lesoes|sangramento|edema|inchaco|insonia|ansiedade|depressao|luto|ideacao|queda|trauma|coriza|congestao\s+nasal|chiado|sopro|regurgitacao|gorfada|hipoglicemia|hiperglicemia|visao\s+turva|catarata|lacrimejamento|prolapso|incontinencia)\b/gi;
+    const topicRe = /\b(?:endoscopia|eda\b|ultrassom|ultrassonografia|ecografia|tomografia|raio-?x|radiografia|ressonancia|hemograma|glicemia|hba1c|colesterol|trigliceride|tsh|t4l|tgp|tgo|creatinina|ureia|potassio|sodio|ferro|ferritina|urocultura|equ\b|eletrocardiograma|ecg\b|espirometria|mamografia|citopatologico|papanicolau|sorologia|vdrl|hiv|hepatite|colonoscopia|atestado|declaracao|laudo|relatorio|gercon|encaminh[a-z]*|psiquiatr[a-z]*|cardiolog[a-z]*|cirurgia|pediatr[a-z]*|ginecolog[a-z]*|oftalmolog[a-z]*|dermatolog[a-z]*|nutric[a-z]*|fisioterap[a-z]*|psicolog[a-z]*|paracetamol|dipirona|ibuprofeno|amoxicilina|azitromicina|cefalexina|omeprazol|pantoprazol|losartana|enalapril|anlodipino|hidroclorotiazida|metformina|gliclazida|sinvastatina|rosuvastatina|levotiroxina|loratadina|hidrocortisona|ondansetrona|trazodona|donaren|escitalopram|sertralina|fluoxetina|aripiprazol|valproico|venlafaxina|divalproato|valproato|lisdexanfetamina|venvanse|estradiol|ciproterona|testosterona|undecilato|cipionato|hormonizac[a-z]*|thag|tcle|retificac[a-z]*|nome\s+social|pronomes?|mastectomia|bipolar|thb|tdah|tag|autoles[a-z]*|suicid[a-z]*|strepto[a-z]*|doppler|ecocardio[a-z]*|curativo|acamad[oa]|cuidador[a]?|prolactina|lh\b|fsh\b|budesonida|salbutamol|aerolin|clenil|beclometasona|prednisona|prednisolona|risperidona|rinosoro|rinossoro|desloratadina|cetirizina|florax|soro\s+de\s+reidratacao|espironolactona|natifa|sulfato\s+ferroso|metoclopramida|bromoprida|simeticona|buscopan|nimesulida|dexametasona|ceftriaxona|ciprofloxacino|nitrofurantoina|ad-?til|endofer|neutrofer|vitamina\s+d|colecalciferol|vitamina\s+b12|mecobalamina|noripurum|insulina|nph\b|hgt\b|mrpa\b|colirio|lavagem\s+nasal|repelente|hidratante|bepantol|hipoglos|nistatina|atoderm|cetaphil|fisiogel|lipikar|mordedor|fluor|meningococica|penta|vip\b|teacolhe|musculacao|atividade\s+fisica|creche|vacina|aleitamento|formula|aptamil|optamil|nan\b|nestogeno|pregomin|neocate|exame\s+fisico|febre|tosse|dispneia|falta\s+de\s+ar|dor\s+abdominal|dor\s+lombar|lombalgia|cefaleia|dor\s+de\s+cabeca|enxaqueca|tontura|vertigem|vomito|nausea|diarreia|constipacao|pirose|azia|disuria|polaciuria|prurido|coceira|lesao|lesoes|sangramento|edema|inchaco|insonia|ansiedade|depressao|luto|ideacao|queda|trauma|coriza|congestao\s+nasal|chiado|sopro|regurgitacao|gorfada|hipoglicemia|hiperglicemia|visao\s+turva|catarata|lacrimejamento|prolapso|incontinencia)\b/gi;
     const extractClinicalTopics = (str) => {
       const norm = normalizeCoverageStr(str);
       const matches = norm.match(topicRe) || [];
@@ -6934,6 +6995,31 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
       }
 
+      // Nos modelos LGBTQIAP+, nunca duplica "Tabagismo:"/"Alergias:"/"Medicações em uso:" como "# Tabagista:"/"# Alergias:"/"# MUC:"
+      if (templateId === 'lgbt_primeira' || templateId === 'lgbt_seguimento' || /ATENDIMENTO\s+DA\s+PESSOA\s+(?:LGBTQIAP\+|TRANS)/i.test(text)) {
+        if (/^Tabagismo\s*:/im.test(cleanHeader)) {
+          const hashTabMatch = cleanHeader.match(/^#\s*Tabagist[ao]\s*:\s*([^\n]*)$/im);
+          if (hashTabMatch && hashTabMatch[1].trim() && /^Tabagismo\s*:\s*$/im.test(cleanHeader)) {
+            cleanHeader = cleanHeader.replace(/^Tabagismo\s*:\s*$/im, `Tabagismo: ${hashTabMatch[1].trim()}`);
+          }
+          cleanHeader = cleanHeader.replace(/^#\s*(?:Tabagist[ao]\b[^\n]*|Ex-?tabagista[^\n]*|Nega\s+tabagismo[^\n]*)\n?/gim, '');
+        }
+        if (/^Alergias?\s*:/im.test(cleanHeader)) {
+          const hashAlgMatch = cleanHeader.match(/^#\s*Alergias?\s*:\s*([^\n]*)$/im);
+          if (hashAlgMatch && hashAlgMatch[1].trim() && /^Alergias?\s*:\s*$/im.test(cleanHeader)) {
+            cleanHeader = cleanHeader.replace(/^Alergias?\s*:\s*$/im, `Alergias: ${hashAlgMatch[1].trim()}`);
+          }
+          cleanHeader = cleanHeader.replace(/^#\s*(?:Alergias?\b[^\n]*|Nega\s+alergias[^\n]*)\n?/gim, '');
+        }
+        if (/^Medica[çc][õo]es\s+em\s+uso\s*:/im.test(cleanHeader)) {
+          const hashMucMatch = cleanHeader.match(/^#\s*MUC\s*:\s*([^\n]*)$/im);
+          if (hashMucMatch && hashMucMatch[1].trim() && /^Medica[çc][õo]es\s+em\s+uso\s*:\s*$/im.test(cleanHeader)) {
+            cleanHeader = cleanHeader.replace(/^Medica[çc][õo]es\s+em\s+uso\s*:\s*$/im, `Medicações em uso:\n${hashMucMatch[1].trim()}`);
+          }
+          cleanHeader = cleanHeader.replace(/^#\s*MUC\s*:[^\n]*\n?/gim, '');
+        }
+      }
+
       if (templateId === 'prenatal' || /CONSULTA DE PRÉ-NATAL/i.test(text)) {
         cleanHeader = normalizeAndDeduplicatePrenatalVaccines(cleanHeader);
         cleanHeader = normalizeAndSortPrenatalSorologias(cleanHeader);
@@ -7527,6 +7613,50 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }
 
+    // Salvaguarda clínica determinística nos RASTREAMENTOS dos modelos LGBTQIAP+ (baseado estritamente nos órgãos presentes e idade)
+    if (templateId === 'lgbt_primeira' || templateId === 'lgbt_seguimento' || /ATENDIMENTO\s+DA\s+PESSOA\s+(?:LGBTQIAP\+|TRANS)/i.test(text)) {
+      const genderLineMatch = text.match(/^Identidade\s+de\s+G[êe]nero\s*:\s*([^\n]+)$/im);
+      const thagStatusMatch = text.match(/^Status\s+de\s+Uso\s*:\s*([^\n]+)$/im);
+      const genderLine = genderLineMatch ? genderLineMatch[1] : '';
+      const thagStatusLine = thagStatusMatch ? thagStatusMatch[1] : '';
+      const isTransWoman = /\(\s*X\s*\)\s*(?:Mulher\s+trans|Travesti)/i.test(genderLine) && !/\(\s*X\s*\)\s*Homem\s+trans/i.test(genderLine);
+      const isTransMan = /\(\s*X\s*\)\s*Homem\s+trans/i.test(genderLine);
+      const isThagNaive = /\(\s*X\s*\)\s*Virgem\s+de\s+tratamento/i.test(thagStatusLine);
+      const ageNum = parseInt(String(patientAge || '').replace(/\D+/g, ''), 10);
+      const textWithoutRastreamentos = text.replace(/RASTREAMENTOS[\s\S]*?(?=\n\s*(?:SOROLOGIAS|AVALIA[ÇC][ÃA]O|CONDUTA)|$)/i, '');
+      const youngEvidenceText = `${textWithoutRastreamentos}\n${rawTranscript || ''}\n${quickNotes || ''}`;
+      const ageInTextMatch = youngEvidenceText.match(/\b(?:paciente\s+(?:de|com)|idade\s*(?:de|:)|tem|atualmente\s+com)\s*(\d{1,2})\s*anos?\b/i);
+      const inferredAge = !isNaN(ageNum) && ageNum > 0
+        ? ageNum
+        : (ageInTextMatch ? parseInt(ageInTextMatch[1], 10) : NaN);
+      const isClearlyYoung = (!isNaN(inferredAge) && inferredAge < 45)
+        || /\b(?:ensino\s+m[ée]dio|adolescente|menor\s+de\s+idade)\b/i.test(youngEvidenceText);
+
+      if (isTransWoman) {
+        text = text.replace(
+          /(Citopatol[óo]gico\s*\(Colo\s+Uterino\)[\s\S]*?)(?=Mamografia\s*\/\s*USG\s+Mamas)/i,
+          (sec) => sec.replace(/\(\s*X\s*\)\s*Pendente\b[^\n]*/i, '( ) Pendente — Não se aplica (sem colo uterino)')
+        );
+        if (isThagNaive || isClearlyYoung) {
+          text = text.replace(
+            /(Mamografia\s*\/\s*USG\s+Mamas[\s\S]*?)(?=Avalia[çc][ãa]o\s+de\s+Pr[óo]stata)/i,
+            (sec) => sec.replace(/\(\s*X\s*\)\s*Pendente\s*:?[^\n]*/i, '( ) Pendente — Não indicado no momento')
+          );
+        }
+        if (isClearlyYoung) {
+          text = text.replace(
+            /(Avalia[çc][ãa]o\s+de\s+Pr[óo]stata[\s\S]*?)(?=Desejo\s+Reprodutivo)/i,
+            (sec) => sec.replace(/\(\s*X\s*\)\s*Pendente\b[^\n]*/i, '( ) Pendente — Não indicado no momento (idade)')
+          );
+        }
+      } else if (isTransMan) {
+        text = text.replace(
+          /(Avalia[çc][ãa]o\s+de\s+Pr[óo]stata[\s\S]*?)(?=Desejo\s+Reprodutivo)/i,
+          (sec) => sec.replace(/\(\s*X\s*\)\s*Pendente\b[^\n]*/i, '( ) Pendente — Não se aplica')
+        );
+      }
+    }
+
     text = applyPosteriorHeaderIfNeeded(text);
     return text;
   }
@@ -7548,7 +7678,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/,?\s*contradizendo\s+relato\s+anterior\s+de\s+abstin[êe]ncia\s+total/gi, '')
       .replace(/Paciente\s+nega\s+ser\s+doador\s+de\s+[óo]rg[ãa]os,?\s*(?:mas\s*)?(?:ap[óo]s\s+esclarecimento\s+m[ée]dico,?\s*)?manifestou\s+interesse\s+em\s+ser\s+doador[^.\n]*/gi, 'Manifesta interesse em ser doador de órgãos.')
       .replace(/ap[óo]s\s+esclarecimento\s+m[ée]dico,?\s*/gi, '')
-      .replace(/,?\s*(?:sendo\s+|foi\s+)?orientad[oa]s?\s+(?:sobre\b|a\s+(?:evitar|manter|procurar|retornar|realizar|suspender|iniciar)\b|quanto\s+a(?:os?\s+riscos?|o\s+uso|o\s+manejo|[àa]\s+import[âa]ncia)\b)[^.\n]*/gi, '');
+      .replace(/,?\s*(?:sendo\s+|foi\s+)?orientad[oa]s?\s+(?:sobre\b|a\s+(?:evitar|manter|procurar|retornar|realizar|suspender|iniciar)\b|quanto\s+a(?:os?\s+riscos?|o\s+uso|o\s+manejo|[àa]\s+import[âa]ncia)\b)[^.\n]*/gi, (m) => (
+        /\b(?:pel[oa]\s+(?:psiquiatra|psic[óo]log|cardiolog|obstetra|pediatra|cirurgi|oftalmo|enferm|neurolog|especialista|hospital|upa|emerg[êe]ncia)|na\s+(?:emerg[êe]ncia|upa|maternidade|ubs|consulta\s+anterior|psiquiatria)|em\s+consulta\s+(?:anterior|pr[ée]via)|anteriormente|previamente)\b/i.test(m)
+          ? m
+          : ''
+      ));
 
     // 2. Evita frases em 3ª pessoa sobre o médico dentro do SUBJETIVO sem apagar informações clínicas reais
     subjContent = subjContent.replace(
@@ -7580,7 +7714,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/\bsinais\s+(?:inflamat[óo]rios\s+)?log[íi]sticos\b/gi, 'sinais flogísticos')
       .replace(/\bStatus\s+p[óo]s-?operat[óo]rio\b/gi, 'Pós-operatório')
       .replace(/\bacompanhad[oa]\s+(?:por|pelo|pela|de)\s+(?:um(?:a)?\s+)?acompanhante\b/gi, 'com acompanhante')
-      .replace(/\bTermo\s+de\s+Consentimento\s+Livre\s+e\s+Esclarido\b/gi, 'Termo de Consentimento Livre e Esclarecido');
+      .replace(/\bTermo\s+de\s+Consentimento\s+Livre\s+e\s+Escl[ae]r(?:ec)?ido\b/gi, 'Termo de Consentimento Livre e Esclarecido')
+      .replace(/^(\s*Nome\s+Social\s*:\s*)Ainda\s+definiu\b/gim, '$1Ainda não definido')
+      .replace(/\\(?=(?:Nome\s+(?:Social|de\s+Registro)|UBS\s+de\s+Origem|Profiss[ãa]o|Pronomes|Identidade\s+de\s+G[êe]nero|Tempo\s+de\s+identifica[çc][ãa]o|Orienta[çc][ãa]o\s+sexual|Medica[çc][õo]es\s+em\s+uso|Tabagismo|Etilismo|Alergias|Status\s+de\s+Uso|Horm[ôo]nio|Tempo\s+total|Origem\s+do\s+uso)\s*:)/gi, '\n');
 
     // No modo Ditado Livre (Termos Técnicos), preserva o texto livre técnico sem forçar divisões SOAP
     if (templateId === 'ditado_tecnico') {
@@ -7806,7 +7942,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             const hasDigits = /\d/.test(cTrim);
             if (!hasDigits) {
               const valAfterColon = cTrim.replace(/^[^:]+:\s*/, '').trim();
-              if (/^(?:mmhg|bpm|ipm|irpm|kg|g|cm|m|%|°c|mm|\.{2,}|\[[^\]]*\])?$/i.test(valAfterColon)) {
+              if (/^(?:mmhg|bpm|ipm|irpm|kg|g|cm|m|%|°c|mm|—|-+|–+|\.{2,}|\[[^\]]*\])?$/i.test(valAfterColon)) {
                 continue;
               }
               keptChunks.push(cTrim);
@@ -7829,9 +7965,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               keptChunks.push(cTrim);
             } else {
               console.warn('[Anti-Alucinação Objetivo] Removido sinal vital inventado sem lastro no áudio/notas:', cTrim);
-              // Em modelos com campos fixos (LGBTQIAP+ / Pré-Natal), mantém o rótulo em branco em vez de apagar a linha estrutural
-              const fixedFieldMatch = cTrim.match(/^(Peso|Altura|IMC|PA|Circunfer[êe]ncia\s+Abdominal|AU|BCF)\s*:/i);
-              if ((isLgbt || isPrenatal) && fixedFieldMatch && chunks.length === 1) {
+              // Em Pré-Natal, mantém AU/BCF em branco caso estrutural; nos demais (incluindo LGBTQIAP+), omite linha não aferida!
+              const fixedFieldMatch = cTrim.match(/^(AU|BCF)\s*:/i);
+              if (isPrenatal && fixedFieldMatch && chunks.length === 1) {
                 keptChunks.push(`${fixedFieldMatch[1]}: —`);
               }
             }
@@ -10358,24 +10494,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         : '+ Enviar arquivo extra';
     }
 
-    let hasRealLocalChunks = false;
-    if (window.ScribeDB.getAudioChunks) {
-      try {
-        const chs = await window.ScribeDB.getAudioChunks(consult.id);
-        const validChs = (chs || []).filter(ch => ch && ch.blob && ch.blob.size > 0);
-        hasRealLocalChunks = validChs.length > 0;
-        if (hasRealLocalChunks && (consult.chunkCount === 0 || consult.audioDeleted)) {
-          consult.chunkCount = validChs.length;
-          consult.audioBytes = validChs.reduce((s, ch) => s + (ch.blob.size || 0), 0);
-          consult.audioDeleted = false;
-          window.ScribeDB.saveConsultation(consult).catch(() => {});
-        } else if (!hasRealLocalChunks && consult.chunkCount > 0) {
-          consult.chunkCount = 0;
-          consult.audioBytes = 0;
-          consult.audioDeleted = true;
-          window.ScribeDB.saveConsultation(consult).catch(() => {});
-        }
-      } catch (_) {}
+    const validModalChunks = await getValidLocalAudioChunks(consult);
+    const hasRealLocalChunks = validModalChunks.length > 0;
+    if (!hasRealLocalChunks && consult.chunkCount > 0) {
+      consult.chunkCount = 0;
+      consult.audioBytes = 0;
+      consult.audioDeleted = true;
+      window.ScribeDB.saveConsultation(consult).catch(() => {});
     }
 
     const btnRetranscribeGemini = document.getElementById('btnRetranscribeWithGemini');
@@ -11350,10 +11475,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (!item || !item.id) continue;
         const local = await window.ScribeDB.getConsultation(item.id);
         if (!local || (item.updatedAt || 0) > (local.updatedAt || 0) || (!local.evolutionText && item.evolutionText)) {
-          await window.ScribeDB.saveConsultation({
+          const merged = {
             ...(local || {}),
             ...item
-          });
+          };
+          if (local && local.chunkCount > 0 && !local.audioDeleted) {
+            merged.chunkCount = local.chunkCount;
+            merged.audioBytes = local.audioBytes;
+            merged.audioDeleted = false;
+            merged.isMultiFileExternalAudio = Boolean(local.isMultiFileExternalAudio);
+          }
+          await window.ScribeDB.saveConsultation(merged);
           importedCount++;
         }
       }
@@ -11437,50 +11569,69 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
   async function exportPlantaoToFile() {
     try {
-      const MAX_AUDIO_EMBED_BYTES = 35 * 1024 * 1024;
+      const MAX_AUDIO_EMBED_BYTES = 80 * 1024 * 1024;
       const MAX_EXAM_EMBED_BYTES = 15 * 1024 * 1024;
       const all = await window.ScribeDB.getAllConsultations();
-      const exportList = [];
+      const selectedMap = new Map();
+      for (const c of all.slice(0, 60)) {
+        if (c && c.id) selectedMap.set(c.id, c);
+      }
+      for (const c of all) {
+        if (c && c.id && (!c.evolvedInPEC || c.status !== 'done')) {
+          selectedMap.set(c.id, c);
+        }
+      }
+      const candidates = Array.from(selectedMap.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+      const jsonParts = [`{"ubsExportVersion":2,"exportedAt":${Date.now()},"consultations":[`];
+      let exportedCount = 0;
       let embeddedAudioCount = 0;
       let embeddedExamCount = 0;
       let skippedLargeAudioCount = 0;
+      let pendingWithoutLocalAudioCount = 0;
 
-      for (const c of all.slice(0, 60)) {
+      for (const c of candidates) {
         const copy = { ...c };
         let embedded = false;
         // Embute gravação e anexos de TODOS os atendimentos que AINDA NÃO foram evoluídos no PEC (!c.evolvedInPEC)
         // OU que ainda não finalizaram a transcrição (status !== 'done'), permitindo clicar em "Atualizar" em outro PC!
         const shouldEmbedMedia = !c.evolvedInPEC || c.status !== 'done';
 
-        if (shouldEmbedMedia && !c.audioDeleted) {
-          if (c.isMultiFileExternalAudio && window.ScribeDB.getAudioChunks) {
-            const chunkRecords = await window.ScribeDB.getAudioChunks(c.id);
-            const validChunks = (chunkRecords || []).filter(ch => ch && ch.blob && ch.blob.size > 0);
-            const totalBytes = validChunks.reduce((sum, ch) => sum + (ch.blob.size || 0), 0);
-            if (validChunks.length > 0 && totalBytes < MAX_AUDIO_EMBED_BYTES) {
-              const parts = [];
-              for (const ch of validChunks) {
-                parts.push({
-                  mimeType: ch.mimeType || ch.blob.type || c.mimeType || 'audio/webm',
-                  base64: await blobToBase64(ch.blob)
-                });
+        if (shouldEmbedMedia) {
+          // Consulta sempre direto os chunks no IndexedDB (sem depender de flags possivelmente dessincronizadas)
+          const chunkRecords = window.ScribeDB.getAudioChunks ? await window.ScribeDB.getAudioChunks(c.id) : [];
+          const validChunks = (chunkRecords || [])
+            .filter(ch => ch && ch.blob && ch.blob.size > 0)
+            .sort((a, b) => (a.chunkIndex || 0) - (b.chunkIndex || 0));
+          const totalBytes = validChunks.reduce((sum, ch) => sum + (ch.blob.size || 0), 0);
+
+          if (validChunks.length > 0) {
+            if (totalBytes < MAX_AUDIO_EMBED_BYTES) {
+              if (c.isMultiFileExternalAudio) {
+                const parts = [];
+                for (const ch of validChunks) {
+                  parts.push({
+                    mimeType: ch.mimeType || ch.blob.type || c.mimeType || 'audio/webm',
+                    base64: await blobToBase64(ch.blob)
+                  });
+                }
+                copy.embeddedAudioParts = parts;
+              } else {
+                const firstMime = validChunks[0].mimeType || validChunks[0].blob.type || c.mimeType || 'audio/webm';
+                const assembled = new Blob(validChunks.map(ch => ch.blob), { type: firstMime });
+                copy.embeddedAudioBase64 = await blobToBase64(assembled);
+                copy.embeddedAudioMimeType = assembled.type || c.mimeType || 'audio/webm';
               }
-              copy.embeddedAudioParts = parts;
+              copy.chunkCount = validChunks.length;
+              copy.audioBytes = totalBytes;
+              copy.audioDeleted = false;
               embedded = true;
               embeddedAudioCount++;
-            } else if (totalBytes >= MAX_AUDIO_EMBED_BYTES) {
+            } else {
               skippedLargeAudioCount++;
             }
-          } else if (c.chunkCount > 0) {
-            const blob = await window.ScribeDB.assembleAudioBlob(c.id, c.mimeType);
-            if (blob && blob.size > 0 && blob.size < MAX_AUDIO_EMBED_BYTES) {
-              copy.embeddedAudioBase64 = await blobToBase64(blob);
-              copy.embeddedAudioMimeType = blob.type || c.mimeType || 'audio/webm';
-              embedded = true;
-              embeddedAudioCount++;
-            } else if (blob && blob.size >= MAX_AUDIO_EMBED_BYTES) {
-              skippedLargeAudioCount++;
-            }
+          } else if (!c.evolvedInPEC && (c.durationSeconds > 0 || c.transcriptionEngine)) {
+            pendingWithoutLocalAudioCount++;
           }
         }
 
@@ -11514,18 +11665,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (!copy.embeddedExamFiles || copy.embeddedExamFiles.length === 0) {
           copy.examFileCount = 0;
         }
-        exportList.push(copy);
+        if (exportedCount > 0) jsonParts.push(',');
+        jsonParts.push(JSON.stringify(copy));
+        exportedCount++;
       }
 
-      const hasCompactBinary = embeddedAudioCount > 0 || embeddedExamCount > 0;
-      const payload = {
-        ubsExportVersion: 2,
-        exportedAt: Date.now(),
-        consultations: exportList
-      };
-      const dataStr = hasCompactBinary ? JSON.stringify(payload) : JSON.stringify(payload, null, 2);
-
-      const blob = new Blob([dataStr], { type: 'application/json' });
+      jsonParts.push(']}');
+      const blob = new Blob(jsonParts, { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const dateStr = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-');
       const a = document.createElement('a');
@@ -11534,8 +11680,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       a.click();
       setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 5000);
       const examSummary = embeddedExamCount > 0 ? ` | ${embeddedExamCount} anexo(s)` : '';
-      const skipNote = skippedLargeAudioCount > 0 ? ` (${skippedLargeAudioCount} áudio(s) >35MB omitido(s))` : '';
-      showToast(`📤 Arquivo do plantão (${exportList.length} pacientes | ${embeddedAudioCount} gravação(ões)${examSummary}) baixado!${skipNote}`);
+      const skipNote = skippedLargeAudioCount > 0 ? ` (${skippedLargeAudioCount} áudio(s) >80MB omitido(s))` : '';
+      const noLocalAudioNote = pendingWithoutLocalAudioCount > 0 ? ` (${pendingWithoutLocalAudioCount} pendente(s) sem áudio salvo neste PC)` : '';
+      showToast(`📤 Arquivo do plantão (${exportedCount} pacientes | ${embeddedAudioCount} gravação(ões)${examSummary}) baixado!${skipNote}${noLocalAudioNote}`);
     } catch (err) {
       alert('Erro ao exportar plantão: ' + err.message);
     }
@@ -11567,19 +11714,28 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         const hasImportedAudio = hasImportedSingleAudio || hasImportedMultiAudio;
         const hasImportedExams = Boolean(embeddedExamFiles && embeddedExamFiles.length > 0);
 
+        const existingConsult = window.ScribeDB.getConsultation ? await window.ScribeDB.getConsultation(item.id) : null;
         const existingChunks = window.ScribeDB.getAudioChunks ? await window.ScribeDB.getAudioChunks(item.id) : [];
-        const hasLocalAudioAlready = Boolean(existingChunks && existingChunks.some(ch => ch && ch.blob && ch.blob.size > 0));
+        const validExistingChunks = (existingChunks || []).filter(ch => ch && ch.blob && ch.blob.size > 0);
+        const hasLocalAudioAlready = validExistingChunks.length > 0;
 
         if (!hasImportedAudio) {
-          // Garante que registros importados sem áudio embutido não carreguem chunkCount fantasma do outro PC
-          if (!hasLocalAudioAlready) {
+          // Se este PC já tem os blocos de áudio locais, preserva-os intactos na restauração!
+          if (hasLocalAudioAlready) {
+            item.chunkCount = validExistingChunks.length;
+            item.audioBytes = validExistingChunks.reduce((s, ch) => s + (ch.blob.size || 0), 0);
+            item.audioDeleted = false;
+            if (existingConsult && existingConsult.isMultiFileExternalAudio) item.isMultiFileExternalAudio = true;
+            if (existingConsult && existingConsult.mimeType && !item.mimeType) item.mimeType = existingConsult.mimeType;
+          } else {
+            // Garante que registros importados sem áudio embutido não carreguem chunkCount fantasma do outro PC
             item.chunkCount = 0;
             item.audioBytes = 0;
             item.audioDeleted = true;
           }
         } else {
           if (hasLocalAudioAlready && window.ScribeDB.deleteAudioChunksOnly) {
-            await window.ScribeDB.deleteAudioChunksOnly(item.id);
+            await window.ScribeDB.deleteAudioChunksOnly(item.id, !hasImportedExams);
           }
           item.chunkCount = 0;
           item.audioBytes = 0;
@@ -12641,13 +12797,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
         // Verifica no IndexedDB se REALMENTE existem blocos de áudio gravados neste computador!
         // (Atendimentos importados via .ubs ou nuvem de outro PC podem não ter áudio local — NUNCA apagar rawTranscript se não houver áudio real!)
-        let hasRealLocalAudio = false;
-        if (c.chunkCount > 0 && !c.audioDeleted && window.ScribeDB.getAudioChunks) {
-          try {
-            const chunks = await window.ScribeDB.getAudioChunks(c.id);
-            hasRealLocalAudio = Boolean(chunks && chunks.some(ch => ch && ch.blob && ch.blob.size > 0));
-          } catch (_) {}
-        }
+        const validLocalAudio = await getValidLocalAudioChunks(c);
+        const hasRealLocalAudio = validLocalAudio.length > 0;
         if (!hasRealLocalAudio && c.chunkCount > 0) {
           c.chunkCount = 0;
           c.audioBytes = 0;
@@ -12724,13 +12875,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (!consultId) return;
       const c = await window.ScribeDB.getConsultation(consultId);
       if (!c) return;
-      let hasRealLocalAudio = false;
-      if (window.ScribeDB.getAudioChunks) {
-        try {
-          const chunks = await window.ScribeDB.getAudioChunks(c.id);
-          hasRealLocalAudio = Boolean(chunks && chunks.some(ch => ch && ch.blob && ch.blob.size > 0));
-        } catch (_) {}
-      }
+      const validLocalChunksBtn = await getValidLocalAudioChunks(c);
+      const hasRealLocalAudio = validLocalChunksBtn.length > 0;
       const hasRawAudioSaved = Boolean(hasRealLocalAudio || c.remoteFileUri);
       if (!hasRawAudioSaved) {
         c.chunkCount = 0;
