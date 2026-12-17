@@ -60,7 +60,7 @@ Paciente vem em consulta de pré-natal. [Descrever queixas/intercorrências se h
 
 OBJETIVO
 BEG, LOC, MUC
-ABD: Globoso, indolor a palpação superficial e profunda
+ABD: Globoso, indolor à palpação superficial e profunda
 
 AVALIAÇÃO
 Gestação em acompanhamento de pré-natal
@@ -251,7 +251,7 @@ Indicação: Homens trans/NB com colo presente; bienal após 25 anos ou conforme
 Mamografia / USG Mamas: 
 Indicação: Mulheres trans após 5-10 anos de THAG e idade >50; Homens trans se houver tecido mamário residual
 ( ) Realizado em: 
-( ) Pendente:
+( ) Pendente
 
 Avaliação de Próstata: 
 Indicação: Mulheres trans/NB com próstata presente; seguir critérios de rastreio por idade ou risco familiar
@@ -347,7 +347,7 @@ Indicação: Homens trans/NB com colo presente; bienal após 25 anos ou conforme
 Mamografia / USG Mamas: 
 Indicação: Mulheres trans após 5-10 anos de THAG e idade >50; Homens trans se houver tecido mamário residual
 ( ) Realizado em: 
-( ) Pendente:
+( ) Pendente
 
 Avaliação de Próstata: 
 Indicação: Mulheres trans/NB com próstata presente; seguir critérios de rastreio por idade ou risco familiar
@@ -1475,7 +1475,7 @@ ${isPuericulturaTemplate ? `   - PUERICULTURA (ALIMENTAÇÃO APENAS NO SUBJETIVO
      * Linha 1 (Ectoscopia base): quando o paciente estiver em bom estado geral, orientado e normocorado/hidratado, escreva exatamente "BEG, LOC, MUC" (na Puericultura: "BEG, MUC, ativo, eupneico em ar ambiente, anictérico e acianótico"), sem expandir por extenso. PORÉM, se o médico descrever ou anotar QUALQUER alteração de estado geral, consciência ou mucosas (ex.: REG, MEG, prostrado, acamado, confuso, desorientado, sonolento, hipocorado, desidratado, ictérico, cianótico, dispneico, febril, choroso, ansioso), substitua BEG/LOC/MUC fielmente pelo achado real do paciente!
      * Sinais vitais / antropometria aferidos hoje (se houver): use sempre siglas padrão ("PA:", "FC:", "FR:", "Tax:", "SpO2:", "Peso:", "Altura:", "PC:").
      * Exame segmentar (APENAS os sistemas efetivamente avaliados pelo médico ou previstos no modelo — UM SEGMENTO POR LINHA com quebra \\n): use SEMPRE as siglas fixas ("AP:", "AC:", "ABD:", "MMII:", "Oroscopia:", "Otoscopia:", "Extremidades:", "Fontanelas normotensas"), cada uma EM SUA PRÓPRIA LINHA SEPARADA (JAMAIS concatene "AP: ... AC: ... ABD: ... Extremidades: ... Fontanelas ..." na mesma linha!), sem traços "-" e NUNCA escrevendo "Ausculta cardíaca:", "Ausculta pulmonar:", "Abdome:" por extenso!
-   - No Pré-Natal, mantenha a linha "ABD: Globoso, indolor a palpação superficial e profunda" (ou atualize-a caso o médico descreva dor à palpação, contrações/dinâmica uterina, Giordano, etc.).
+   - No Pré-Natal, mantenha a linha "ABD: Globoso, indolor à palpação superficial e profunda" (ou atualize-a caso o médico descreva dor à palpação, contrações/dinâmica uterina, Giordano, etc.).
    - NUNCA copie o exame físico antigo (PA, Peso, AU, BCF da consulta passada) como se fosse o de hoje!
 
 4. REGRA ESTRITA DE EXAMES COMPLEMENTARES (ORDEM CRONOLÓGICA ESTRITA, ZERO DUPLICAÇÃO E ZERO TÍTULOS REPLICADOS!):
@@ -1572,11 +1572,14 @@ ${isPrenatalTemplate ? `   - No PRÉ-NATAL (OBSTETRÍCIA):
      * Preencha ao final o checklist ">> PENDÊNCIAS PARA REALIZAR NO POSTO (UBS) PÓS-VISITA:".` : ''}${isLgbtTemplate ? `   - No ATENDIMENTO DA PESSOA LGBTQIAP+:
      * IDENTIFICAÇÃO E ORIGEM: Escreva CADA campo em sua própria linha separada ("Nome Social:", "Nome de Registro:", "UBS de Origem:", "Profissão:", "Pronomes:", "Identidade de Gênero:", "Tempo de identificação com o gênero:", "Orientação sexual:") — NUNCA junte dois campos na mesma linha nem use barra invertida "\\". Se o paciente ainda não escolheu nome social, escreva "Ainda não definido" (nunca "Ainda definiu"). Respeite estritamente os pronomes e a identidade de gênero informados pelo paciente.
      * HISTÓRICO CLÍNICO E COMORBIDADES: Use EXCLUSIVAMENTE "Comorbidades:" (com "#" apenas para condições crônicas/acompanhamentos prévios), "Medicações em uso:", "Tabagismo:", "Etilismo:" e "Alergias:". É PROIBIDO duplicar "# Tabagista:", "# Alergias:" ou "# MUC:" abaixo deles.
-     * OBJETIVO (EXAME FÍSICO): Comece sempre com "BEG, LOC, MUC" (ou o estado geral real descrito) e inclua SOMENTE as medidas e achados efetivamente aferidos/citados hoje ("Peso:", "Altura:", "IMC:", "PA:", "Circunferência Abdominal:"). Se uma medida não foi aferida hoje, omita a linha — NUNCA deixe "PA: —" ou campos vazios soltos!
+     * OBJETIVO (EXAME FÍSICO): Escreva exatamente "BEG, LOC, MUC" (ou o estado geral real descrito, SEM adicionar adjetivos inventados como "enérgico, colaborativo, eupneico e corado") e inclua SOMENTE as medidas e achados efetivamente aferidos/citados hoje ("Peso:", "Altura:", "IMC:", "PA:", "Circunferência Abdominal:"). Se uma medida não foi aferida hoje, omita a linha — NUNCA deixe "PA: —" ou campos vazios soltos!
+     * EXPECTATIVAS E TRANSFORMAÇÕES CORPORAIS DESEJADAS: Marque "(X)" APENAS nas transformações coerentes com a identidade de gênero e realmente desejadas pelo paciente (ex.: para Homem trans, NUNCA marque "(X) Desenvolvimento mamário"; para Mulher trans/Travesti, NUNCA marque "(X) Pelos/Barba" ou "(X) Amenorreia" a menos que dito explicitamente).
      * RASTREAMENTOS (BASEADO EM ÓRGÃOS PRESENTES) — RIGOR CLÍNICO OBRIGATÓRIO:
+       - NUNCA deixe "(X) Pendente" junto com "Não indicado" ou "Não se aplica" — quando não for indicado no momento, deixe sempre os parênteses desmarcados "( )"!
        - Mulher trans / Travesti (sem colo uterino/útero): em "Citopatológico (Colo Uterino)" JAMAIS marque "(X) Pendente"! Deixe os parênteses desmarcados "( )" e registre "Não se aplica (sem colo uterino)". Em "Mamografia / USG Mamas", marque "(X) Pendente" SOMENTE se idade > 50 anos E >= 5 anos de THAG; caso contrário (ex.: paciente jovem ou virgem de tratamento), deixe "( )" desmarcado e escreva "Não indicado no momento". Em "Avaliação de Próstata", marque "(X) Pendente" SOMENTE se idade >= 50 anos (ou >= 45 com risco familiar / indicação clínica); para pacientes jovens, deixe "( )" desmarcado e escreva "Não indicado no momento (idade)".
        - Homem trans (com colo/útero/mamas presentes): em "Avaliação de Próstata" JAMAIS marque "(X) Pendente" ("Não se aplica"). Em "Citopatológico (Colo Uterino)", marque "(X) Pendente" apenas se >= 25 anos com início de vida sexual e sem rastreio atualizado.
-     * SUBJETIVO, CONDUTA e PLANO: Preserve 100% do histórico familiar, rede de apoio, saúde mental, doses exatas de medicações (sem omitir nem resumir), expectativas de THAG, documentos/relatórios solicitados, encaminhamentos com datas/nomes falados e plano de retorno!` : ''}
+     * DESEJO REPRODUTIVO / GESTAÇÃO E CONTRACEPÇÃO ATUAL: Se o paciente refere que NÃO deseja gestação / quer evitar gestação, marque "(X) Não" em "Desejo Reprodutivo / Gestação". Em "Contracepção atual:", informe APENAS o método utilizado atualmente pelo paciente (ou "Nenhum no momento") — NUNCA escreva frase de conduta médica ("Orientado sobre..." pertence estritamente à CONDUTA).
+     * COERÊNCIA DE DATAS/ANOS NO SUBJETIVO, CONDUTA e PLANO: Use a data de referência de hoje (${todayStr}) para calcular corretamente o ano de retornos/meses futuros (ex.: se hoje é dezembro de 2026 e o plano é para maio, o ano correto é 2027, nunca 2026!). Preserve 100% do histórico familiar, rede de apoio, saúde mental, doses exatas de medicações (sem omitir nem resumir), documentos/relatórios solicitados, encaminhamentos com datas/nomes falados e plano de retorno!` : ''}
 
 ` : ''}9. BLINDAGEM CONTRA INTERRUPÇÕES DE ENFERMAGEM, MISTURA DE CONTEXTOS E INVERSÃO MÉDICO VS. PACIENTE:
    - ${templateObj.id === 'interconsulta' ? 'Este atendimento é uma Interconsulta com a Enfermagem.' : 'Filtre e descarte qualquer interrupção paralela de terceiros/enfermagem, telefonema ou conversa sobre outro paciente — JAMAIS misture dados de outro atendimento ou de outro paciente neste prontuário.'}

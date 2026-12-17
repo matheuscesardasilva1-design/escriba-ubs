@@ -2521,11 +2521,46 @@
 
   function joinStage1SegmentsText(segments) {
     if (!Array.isArray(segments)) return '';
-    return segments
-      .map(s => (s === STAGE1_SILENCE_SENTINEL ? '' : String(s || '').trim()))
-      .filter(Boolean)
-      .join('\n\n')
+    const normOverlapLine = (line) => String(line || '')
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/^\s*\[(?:medico|paciente|acompanhante)\]\s*:\s*/i, '')
+      .replace(/[^\p{L}\p{N}\s]/gu, '')
+      .replace(/\s+/g, ' ')
       .trim();
+
+    let combined = '';
+    for (const rawSeg of segments) {
+      if (rawSeg === STAGE1_SILENCE_SENTINEL) continue;
+      const seg = String(rawSeg || '').trim();
+      if (!seg) continue;
+      if (!combined) {
+        combined = seg;
+        continue;
+      }
+      const prevLines = combined.split('\n').map(l => l.trim()).filter(Boolean);
+      const segLines = seg.split('\n').map(l => l.trim()).filter(Boolean);
+      const lastPrevNorm = normOverlapLine(prevLines[prevLines.length - 1] || '');
+      let dropCount = 0;
+      if (lastPrevNorm.length >= 20) {
+        for (let k = 0; k < Math.min(2, segLines.length); k++) {
+          const curNorm = normOverlapLine(segLines[k]);
+          if (curNorm.length < 20) break;
+          const isExactOrSub = lastPrevNorm === curNorm || lastPrevNorm.includes(curNorm) || curNorm.includes(lastPrevNorm);
+          const hasSuffixPrefixOverlap = curNorm.length >= 28 && lastPrevNorm.includes(curNorm.slice(0, 28));
+          if (isExactOrSub || hasSuffixPrefixOverlap) {
+            dropCount = k + 1;
+          } else {
+            break;
+          }
+        }
+      }
+      const keptSeg = (dropCount > 0 ? segLines.slice(dropCount) : segLines).join('\n').trim();
+      if (keptSeg) {
+        combined = `${combined}\n\n${keptSeg}`;
+      }
+    }
+    return combined.trim();
   }
 
   function normalizeTranscriptSpeakerLabels(rawText) {
@@ -4000,11 +4035,14 @@ REGRAS INVIOLÁVEIS:
           .slice(0, 16)
           .join('\n');
       } else {
-        prevHeaderLines = (consultation.previousConsultationText || '')
+        const prevTextRaw = String(consultation.previousConsultationText || '');
+        const subjSplitIdx = prevTextRaw.search(/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i);
+        const prevHead = subjSplitIdx >= 0 ? prevTextRaw.slice(0, subjSplitIdx) : prevTextRaw.slice(0, 1200);
+        prevHeaderLines = prevHead
           .split('\n')
           .map(l => l.trim())
-          .filter(l => l.startsWith('#'))
-          .slice(0, 12)
+          .filter(l => l.startsWith('#') || l.startsWith('- ') || l.startsWith('>> '))
+          .slice(0, 20)
           .join('\n');
       }
       const baseVerbatimPrompt = window.buildVerbatimAudioTranscriptionPrompt(consultation.durationSeconds, {
@@ -5048,12 +5086,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     }
 
     // Auditoria de Tabagismo (Tabagista ativo, Tabagista passiva/passivo, Ex-tabagista, Nega tabagismo, Esposo tabagista)
-    const tabagistaMatch = text.match(/^#\s*Tabagist[ao]\s*:\s*(.*)$/im);
-    const tabagistaUnstructured = /^#\s*(?:Tabagist[ao]\s+passiv[oa]|Ex-?tabagista|Tabagismo\s*:\s*\S+|Nega\s+tabagismo|Sem\s+tabagismo)/im.test(text)
-      || /\b(?:Tabagist[ao]\s*:\s*\S+|Tabagist[ao]\s+passiv[oa]|Ex-?tabagista|Nega\s+tabagismo|Esposo\s+tabagista)\b/i.test(text);
-    const tabagistaFilled = (tabagistaMatch && tabagistaMatch[1].trim().length > 0) || tabagistaUnstructured;
-    if (!tabagistaFilled) {
-      alerts.push('⚠️ Campo TABAGISMO ausente/não informado');
+    // Não exige # Tabagista em Puericultura (lactentes/crianças) nem em Interconsulta
+    if (templateId !== 'puericultura' && templateId !== 'interconsulta') {
+      const tabagistaMatch = text.match(/^#\s*Tabagist[ao]\s*:\s*(.*)$/im);
+      const tabagistaUnstructured = /^#\s*(?:Tabagist[ao]\s+passiv[oa]|Ex-?tabagista|Tabagismo\s*:\s*\S+|Nega\s+tabagismo|Sem\s+tabagismo)/im.test(text)
+        || /\b(?:Tabagist[ao]\s*:\s*\S+|Tabagist[ao]\s+passiv[oa]|Ex-?tabagista|Nega\s+tabagismo|Esposo\s+tabagista)\b/i.test(text);
+      const tabagistaFilled = (tabagistaMatch && tabagistaMatch[1].trim().length > 0) || tabagistaUnstructured;
+      if (!tabagistaFilled) {
+        alerts.push('⚠️ Campo TABAGISMO ausente/não informado');
+      }
     }
 
     // Auditoria específica da Puericultura: Z-score (nunca percentil) e coerência das vacinas
@@ -5129,7 +5170,16 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/\bMovin\s*Lax\b/gi, 'Muvinlax')
       .replace(/\bProctil\b/g, 'Proctyl')
       .replace(/\bproctil\b/g, 'proctyl')
-      .replace(/\bvofmitador\b/gi, 'vomitador');
+      .replace(/\bvofmitador\b/gi, 'vomitador')
+      .replace(/\bpara\s+la\s+idade\b/gi, 'para a idade')
+      .replace(/\banteripor\b/gi, 'anterior')
+      .replace(/\blisdexafetamina\b/gi, 'lisdexanfetamina')
+      .replace(/\bvenlaflaxina\b/gi, 'venlafaxina')
+      .replace(/\bescitalopran\b/gi, 'escitalopram')
+      .replace(/\bclonazepan\b/gi, 'clonazepam')
+      .replace(/\bgercom\b/gi, 'GERCON')
+      .replace(/\bstreptococus\b/gi, 'Streptococcus')
+      .replace(/\bgastronterite\b/gi, 'gastroenterite');
 
     const matchDrugCase = (matched, ptLower) => {
       if (!matched) return ptLower;
@@ -5252,7 +5302,25 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       [/\bhyoscine\b/gi, 'escopolamina'],
       [/\bbisacodyl\b/gi, 'bisacodil'],
       [/\bdiosmin\b/gi, 'diosmina'],
-      [/\bhesperidin\b/gi, 'hesperidina']
+      [/\bhesperidin\b/gi, 'hesperidina'],
+      [/\blisdexamfetamine\b/gi, 'lisdexanfetamina'],
+      [/\bdivalproex\b/gi, 'divalproato de sódio'],
+      [/\bmethylphenidate\b/gi, 'metilfenidato'],
+      [/\bhydrocortisone\b/gi, 'hidrocortisona'],
+      [/\bbetamethasone\b/gi, 'betametasona'],
+      [/\bmometasone\b/gi, 'mometasona'],
+      [/\bfluticasone\b/gi, 'fluticasona'],
+      [/\bmontelukast\b/gi, 'montelucaste'],
+      [/\bdesvenlafaxine\b/gi, 'desvenlafaxina'],
+      [/\bchlorthalidone\b/gi, 'clortalidona'],
+      [/\bindapamide\b/gi, 'indapamida'],
+      [/\bmethyldopa\b/gi, 'metildopa'],
+      [/\bhydralazine\b/gi, 'hidralazina'],
+      [/\bceftriaxone\b/gi, 'ceftriaxona'],
+      [/\bpenicillin\b/gi, 'penicilina'],
+      [/\bbenzathine\b/gi, 'benzatina'],
+      [/\bcyanocobalamin\b/gi, 'cianocobalamina'],
+      [/\bmecobalamin\b/gi, 'mecobalamina']
     ];
 
     for (const [re, ptName] of ENGLISH_TO_PT_DRUGS) {
@@ -5747,6 +5815,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     l = l.replace(/Glicemia estimada média\s*:\s*[^|)]+/gi, '');
     l = l.replace(/Colesterol Não-HDL\s*:\s*[^|)]+/gi, '');
     l = l.replace(/Relação Colesterol Total\/HDL\s*:\s*[^|)]+/gi, '');
+    if (/\bHb\b/i.test(l) && /\bLeuco(?:citos|c[íi]tos)?\b/i.test(l) && /\bPlaq(?:uetas)?\b/i.test(l)) {
+      l = l
+        .replace(/\s*\|\s*(?:Eritr[óo]citos|HCM|CHCM|RDW|VPM|Segmentados|Neutr[óo]filos|Eosin[óo]filos|Bas[óo]filos|Linf[óo]citos|Mon[óo]citos)\s+[^|]+/gi, '')
+        .replace(/(-\s*LABS[^:\n]*:\s*)(?:Eritr[óo]citos|HCM|CHCM|RDW|VPM|Segmentados|Neutr[óo]filos|Eosin[óo]filos|Bas[óo]filos|Linf[óo]citos|Mon[óo]citos)\s+[^|]+\|\s*/gi, '$1')
+        .replace(/\s*\|\s*/g, ' | ');
+    }
     l = l.replace(/Atividade de protrombina\s*:\s*[^|)]+\s*\|\s*RNI/gi, 'TAP RNI');
     l = l.replace(/Proteína C Reativa Quantitativa/gi, 'PCR');
     l = l.replace(/Proteína C Reativa/gi, 'PCR');
@@ -5804,8 +5878,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     // Descompacta Bilirrubinas prolixas
     l = l.replace(/Bilirrubinas\s*\(\s*Total:\s*([0-9,.]+)\s*\|\s*Direta:\s*([0-9,.]+)\s*\|\s*Indireta:\s*([0-9,.]+)\s*\)/gi, 'BT $1 (BD $2 / BI $3)');
 
-    // Descompacta EQU prolixo
+    // Descompacta EQU prolixo (com ou sem parênteses, quando normal)
     l = l.replace(/EQU\s*\([^)]*Elementos anormais negativos[^)]*\)/gi, 'EQU sem alterações');
+    l = l.replace(/\bEQU\b(?:\s*:)?\s*(?:[^|\n]*?Elementos\s+anormais\s+negativos[^|\n]*?Cilindros\s+ausentes[^|\n]*)/gi, (m) => (
+      /\b(?:positiv|reagente|presente|aumentad|leucocit[úu]ria|hemat[úu]ria)\b/i.test(m) ? m : 'EQU sem alterações'
+    ));
 
     // Limpa dois-pontos desnecessários entre sigla e valor
     l = l.replace(/\b(Hb|Ht|VCM|Leuco|Plaq|GJ|HbA1c|CT|HDL|LDL|TAG|Creat|Ureia|TGO|TGP|GGT|FA|PCR|Ferro|Ferritina|Transferrina|TIBC|CTLF|CLLF|IST|TSH|T4L|B12|Na|K)\s*:\s*([0-9,.]+)/g, '$1 $2');
@@ -6115,13 +6192,45 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
   // Extrai e padroniza deterministicamente Tabagismo (Ativo, Ex-tabagista, Tabagista passivo, Nega) e Alergias
   // a partir de linhas "#" desestruturadas, do SUBJETIVO, da transcrição literal do áudio e da evolução anterior
-  function normalizeAndExtractSmokingAndAllergies(text, rawTranscript = '', previousConsultationText = '') {
+  function normalizeAndExtractSmokingAndAllergies(text, rawTranscript = '', previousConsultationText = '', templateId = '', patientSex = '') {
     if (!text || !/(?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b/i.test(text)) return text;
     const subjSplit = text.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
     if (!subjSplit) return text;
 
     let headerPart = subjSplit[1];
     const restPart = subjSplit[2];
+    const isLgbtTpl = templateId === 'lgbt_primeira'
+      || templateId === 'lgbt_seguimento'
+      || /ATENDIMENTO\s+DA\s+PESSOA\s+(?:LGBTQIAP\+|TRANS)/i.test(text);
+    const skipSmokingHash = isLgbtTpl || templateId === 'puericultura' || templateId === 'interconsulta';
+    const combinedEvidence = `${restPart}\n${rawTranscript || ''}\n${previousConsultationText || ''}`;
+
+    if (isLgbtTpl) {
+      const exSmokerLgbt = combinedEvidence.match(/\b(?:ex-?tabagista|ex-?fumante|parou\s+de\s+fumar(?:\s+h[áa]\s+[^.,;\n)]+)?|cessou\s+(?:o\s+)?tabagismo(?:\s+h[áa]\s+[^.,;\n)]+)?)\b/i);
+      const passiveLgbt = combinedEvidence.match(/\b(?:tabagist[ao]\s+passiv[oa]|fumante\s+passiv[oa])\b/i);
+      const deniesSmkLgbt = combinedEvidence.match(/\b(?:nega\s+tabagismo|n[ãa]o\s+fuma|nunca\s+fumou|sem\s+tabagismo|tabagismo\s*:\s*nega)\b/i);
+      const activeSmkLgbt = combinedEvidence.match(/\b(?:tabagista\s+ativ[oa]|fuma\s+(?:cerca\s+de\s+)?\d+\s*(?:cigarros|ma[çc]os|carteiras))\b/i);
+      if (/^Tabagismo\s*:\s*$/im.test(headerPart)) {
+        const val = exSmokerLgbt ? 'Ex-tabagista' : (passiveLgbt ? 'Tabagista passivo(a)' : ((activeSmkLgbt && !deniesSmkLgbt) ? 'Sim' : (deniesSmkLgbt ? 'Nega' : '')));
+        if (val) headerPart = headerPart.replace(/^Tabagismo\s*:\s*$/im, `Tabagismo: ${val}`);
+      }
+      if (/^Tabagismo\s*:/im.test(headerPart)) {
+        headerPart = headerPart.replace(/^#\s*(?:Tabagist[ao]\b[^\n]*|Ex-?tabagista[^\n]*|Nega\s+tabagismo[^\n]*)\n?/gim, '');
+      }
+      const posAlergLgbt = combinedEvidence.match(/\b(?:alergia\s+(?:medicamentosa\s+)?a|al[ée]rgic[oa]\s+a)\s+([A-Za-zÀ-ÿ0-9\s,/-]{3,45}?)(?:\.|;|\n|,?\s+nega\b|$)/i);
+      const deniesAlergLgbt = combinedEvidence.match(/\b(?:nega\s+alergia[s]?(?:\s+medicamentosas|\s+conhecidas)?|sem\s+alergia[s]?(?:\s+conhecidas)?|alergias?\s*:\s*nega)\b/i);
+      if (/^Alergias?\s*:\s*$/im.test(headerPart)) {
+        const val = (posAlergLgbt && !/^(?:nega|nenhuma|n[ãa]o)\b/i.test(posAlergLgbt[1].trim())) ? posAlergLgbt[1].trim() : (deniesAlergLgbt ? 'Nega' : '');
+        if (val) headerPart = headerPart.replace(/^Alergias?\s*:\s*$/im, `Alergias: ${val}`);
+      }
+      if (/^Alergias?\s*:/im.test(headerPart)) {
+        headerPart = headerPart.replace(/^#\s*(?:Alergias?\b[^\n]*|Nega\s+alergias[^\n]*)\n?/gim, '');
+      }
+      if (/^Medica[çc][õo]es\s+em\s+uso\s*:/im.test(headerPart)) {
+        headerPart = headerPart.replace(/^#\s*MUC\s*:[^\n]*\n?/gim, '');
+      }
+      return headerPart.trim() ? `${headerPart.trimEnd()}\n\n${restPart.trimStart()}` : restPart;
+    }
 
     // 1. Converte linhas "#" desestruturadas de tabagismo (ex: "# Tabagista passiva\n- Esposo tabagista", "# Ex-tabagista", "# Nega tabagismo")
     // para o formato oficial "# Tabagista: <valor>" sem perder sub-linhas como "- Esposo tabagista"
@@ -6216,45 +6325,45 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     }
 
     // 3. Inspeção determinística do SUBJETIVO + Transcrição Literal + Evolução Anterior para preencher ou corrigir Tabagismo (ex: Ex-tabagista!) e Alergias
-    const combinedEvidence = `${restPart}\n${rawTranscript || ''}\n${previousConsultationText || ''}`;
+    if (!skipSmokingHash) {
+      const exSmokerMatch = combinedEvidence.match(/\b(?:ex-?tabagista|ex-?fumante|parou\s+de\s+fumar(?:\s+h[áa]\s+[^.,;\n)]+)?|cessou\s+(?:o\s+)?tabagismo(?:\s+h[áa]\s+[^.,;\n)]+)?|abst[êe]mi[oa]\s+do\s+tabaco(?:\s+h[áa]\s+[^.,;\n)]+)?|fumou\s+por\s+[^.,;\n]+\s+e\s+parou(?:\s+h[áa]\s+[^.,;\n)]+)?)\b/i);
+      const passiveSmokerMatch = combinedEvidence.match(/\b(?:tabagist[ao]\s+passiv[oa]|fumante\s+passiv[oa]|espos[oa]\s+tabagista|esposo\s+fuma|marido\s+fuma)\b/i);
+      const deniesSmokingMatch = combinedEvidence.match(/\b(?:nega\s+tabagismo|n[ãa]o\s+fuma|nunca\s+fumou|sem\s+tabagismo|tabagist[ao]\s*:\s*nega)\b/i);
+      const activeSmokerMatch = combinedEvidence.match(/\b(?:tabagista\s+ativ[oa]|fuma\s+(?:cerca\s+de\s+)?\d+\s*(?:cigarros|ma[çc]os|carteiras)|h[áa]bito\s+de\s+fumar|tabagista\s+h[áa]\s+\d+)\b/i);
 
-    const exSmokerMatch = combinedEvidence.match(/\b(?:ex-?tabagista|ex-?fumante|parou\s+de\s+fumar(?:\s+h[áa]\s+[^.,;\n)]+)?|cessou\s+(?:o\s+)?tabagismo(?:\s+h[áa]\s+[^.,;\n)]+)?|abst[êe]mi[oa]\s+do\s+tabaco(?:\s+h[áa]\s+[^.,;\n)]+)?|fumou\s+por\s+[^.,;\n]+\s+e\s+parou(?:\s+h[áa]\s+[^.,;\n)]+)?)\b/i);
-    const passiveSmokerMatch = combinedEvidence.match(/\b(?:tabagist[ao]\s+passiv[oa]|fumante\s+passiv[oa]|espos[oa]\s+tabagista|esposo\s+fuma|marido\s+fuma)\b/i);
-    const deniesSmokingMatch = combinedEvidence.match(/\b(?:nega\s+tabagismo|n[ãa]o\s+fuma|nunca\s+fumou|sem\s+tabagismo|tabagist[ao]\s*:\s*nega)\b/i);
-    const activeSmokerMatch = combinedEvidence.match(/\b(?:tabagista\s+ativ[oa]|fuma\s+(?:cerca\s+de\s+)?\d+\s*(?:cigarros|ma[çc]os|carteiras)|h[áa]bito\s+de\s+fumar|tabagista\s+h[áa]\s+\d+)\b/i);
+      const currentTabMatch = headerPart.match(/^#\s*Tabagist[ao]\s*:\s*(.*)$/im);
+      const currentTabVal = currentTabMatch ? currentTabMatch[1].trim() : '';
 
-    const currentTabMatch = headerPart.match(/^#\s*Tabagist[ao]\s*:\s*(.*)$/im);
-    const currentTabVal = currentTabMatch ? currentTabMatch[1].trim() : '';
-
-    // Se o paciente é EX-TABAGISTA (parou de fumar), usa linha própria "# Ex-tabagista..." e NUNCA coloca dentro de "# Tabagista:" / "# Tabagismo:"!
-    const hasExTabagistaHeader = /^#\s*Ex-?tabagista\b/im.test(headerPart);
-    if (exSmokerMatch && !hasExTabagistaHeader && (!currentTabVal || /^(?:sim|ativ[oa]|tabagista|nega)$/i.test(currentTabVal))) {
-      const rawEx = exSmokerMatch[0].trim();
-      const formattedEx = /^ex-?tabagista/i.test(rawEx)
-        ? rawEx.replace(/^ex-?tabagista/i, 'Ex-tabagista')
-        : `Ex-tabagista (${rawEx})`;
-      if (currentTabMatch) {
-        headerPart = headerPart.replace(/^#\s*Tabagis(?:ta|to|mo)\s*:\s*.*$/im, `# ${formattedEx}`);
-      } else {
-        headerPart = `${headerPart.trimEnd()}\n# ${formattedEx}\n`;
-      }
-      headerPart = headerPart.replace(/^#\s*Tabagis(?:ta|to|mo)\s*:.*\n?/gim, '');
-    } else if (!currentTabVal && !hasExTabagistaHeader) {
-      let inferredTab = '';
-      if (extractedTabagismoFromHeader) {
-        inferredTab = extractedTabagismoFromHeader;
-      } else if (passiveSmokerMatch) {
-        inferredTab = 'Tabagista passiva';
-      } else if (activeSmokerMatch && !deniesSmokingMatch) {
-        inferredTab = 'Sim';
-      } else if (deniesSmokingMatch) {
-        inferredTab = 'Nega';
-      }
-      if (inferredTab) {
+      // Se o paciente é EX-TABAGISTA (parou de fumar), usa linha própria "# Ex-tabagista..." e NUNCA coloca dentro de "# Tabagista:" / "# Tabagismo:"!
+      const hasExTabagistaHeader = /^#\s*Ex-?tabagista\b/im.test(headerPart);
+      if (exSmokerMatch && !hasExTabagistaHeader && (!currentTabVal || /^(?:sim|ativ[oa]|tabagista|nega)$/i.test(currentTabVal))) {
+        const rawEx = exSmokerMatch[0].trim();
+        const formattedEx = /^ex-?tabagista/i.test(rawEx)
+          ? rawEx.replace(/^ex-?tabagista/i, 'Ex-tabagista')
+          : `Ex-tabagista (${rawEx})`;
         if (currentTabMatch) {
-          headerPart = headerPart.replace(/^#\s*Tabagist[ao]\s*:\s*$/im, `# Tabagista: ${inferredTab}`);
+          headerPart = headerPart.replace(/^#\s*Tabagis(?:ta|to|mo)\s*:\s*.*$/im, `# ${formattedEx}`);
         } else {
-          headerPart = `${headerPart.trimEnd()}\n# Tabagista: ${inferredTab}\n`;
+          headerPart = `${headerPart.trimEnd()}\n# ${formattedEx}\n`;
+        }
+        headerPart = headerPart.replace(/^#\s*Tabagis(?:ta|to|mo)\s*:.*\n?/gim, '');
+      } else if (!currentTabVal && !hasExTabagistaHeader) {
+        let inferredTab = '';
+        if (extractedTabagismoFromHeader) {
+          inferredTab = extractedTabagismoFromHeader;
+        } else if (passiveSmokerMatch) {
+          inferredTab = patientSex === 'M' ? 'Tabagista passivo' : (patientSex === 'F' ? 'Tabagista passiva' : 'Tabagista passivo(a)');
+        } else if (activeSmokerMatch && !deniesSmokingMatch) {
+          inferredTab = 'Sim';
+        } else if (deniesSmokingMatch) {
+          inferredTab = 'Nega';
+        }
+        if (inferredTab) {
+          if (currentTabMatch) {
+            headerPart = headerPart.replace(/^#\s*Tabagist[ao]\s*:\s*$/im, `# Tabagista: ${inferredTab}`);
+          } else {
+            headerPart = `${headerPart.trimEnd()}\n# Tabagista: ${inferredTab}\n`;
+          }
         }
       }
     }
@@ -6420,14 +6529,43 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         const presenceSentence = `Presença na visita: ${vdHeaderPresenceNotes.join(' | ')}.`;
         text = text.replace(/(\n\s*SUBJETIVO\s*\n+)/i, `$1${presenceSentence}\n`);
       }
+      // Remove linhas vazias ou placeholders dentro de >> PENDÊNCIAS; se não sobrar nenhuma pendência real, omite o bloco
+      const vdPendMatch = text.match(/(\n*>>\s*PEND[ÊE]NCIAS[^\n]*\n)([\s\S]*)$/i);
+      if (vdPendMatch) {
+        const keptPendLines = (vdPendMatch[2] || '')
+          .split('\n')
+          .map(l => l.trim())
+          .filter(l => {
+            if (!l || l === '-') return false;
+            const colonIdx = l.indexOf(':');
+            if (colonIdx >= 0) {
+              const afterColon = l.slice(colonIdx + 1).trim();
+              if (!afterColon || /^(?:-|nenhum[ao]?|n[ãa]o\s+h[áa]|sem\s+pend[êe]ncias?|n\/a)\.?$/i.test(afterColon)) {
+                return false;
+              }
+            }
+            return !/^(?:nenhum[ao]?\s+pend[êe]ncia|sem\s+pend[êe]ncias?|n[ãa]o\s+h[áa]\s+pend[êe]ncias?)\.?$/i.test(l);
+          });
+        if (keptPendLines.length > 0) {
+          text = text.replace(vdPendMatch[0], `\n\n>> PENDÊNCIAS PARA REALIZAR NO POSTO (UBS) PÓS-VISITA:\n${keptPendLines.join('\n')}`);
+        } else {
+          text = text.slice(0, vdPendMatch.index).trimEnd();
+        }
+      }
     }
 
     // 1.1 Se for DISCUSSÃO COM TELESSAÚDE, garante que mantenha EXCLUSIVAMENTE a CONDUTA:
     if (templateId === 'telessaude' || /DISCUSSÃO COM TELESSAÚDE/i.test(text)) {
-      const condutaMatch = text.match(/(?:10\.\s*)?CONDUTA\s*([\s\S]*)$/i);
-      if (condutaMatch) {
-        text = `## DISCUSSÃO COM TELESSAÚDE (TELECONSULTORIA) ##\n\nCONDUTA\n${condutaMatch[1].trim()}`;
-      }
+      const condutaMatch = text.match(/(?:^|\n)(?:\d+\.\s*)?CONDUTA\s*([\s\S]*)$/i);
+      let condBody = condutaMatch
+        ? condutaMatch[1].trim()
+        : text.replace(/^\s*##\s*DISCUSS[ÃA]O\s+COM\s+TELESSA[ÚU]DE[^\n#]*##\s*\n*/im, '').replace(/^\s*#[^\n]*\n?/gm, '').trim();
+      condBody = condBody
+        .replace(/^(?:Oriento\s+condutas\s+n[ãa]o\s+farmacol[óo]gicas\s+e\s+medidas\s+de\s+suporte|Prescrevo\s+medica[çc][õo]es\s+alinhadas|Encaminho\s+conforme\s+pactua[çc][ãa]o\s+com\s+a\s+teleconsultoria)\s*:\s*$/gim, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      text = `## DISCUSSÃO COM TELESSAÚDE (TELECONSULTORIA) ##\n\nCONDUTA\n${condBody}`;
+      return applyPosteriorHeaderIfNeeded(text);
     }
 
     // 1.2 Se for INTERCONSULTA COM A ENFERMAGEM (VERSÃO RESUMIDA), remove qualquer cabeçalho "#", MUC, Alergias e subdivisões SOAP:
@@ -7318,7 +7456,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }
 
-    text = normalizeAndExtractSmokingAndAllergies(text, rawTranscript, previousConsultationText);
+    text = normalizeAndExtractSmokingAndAllergies(text, rawTranscript, previousConsultationText, templateId, patientSex);
 
     // 7. Separa rigorosamente EXAMES COMPLEMENTARES (- LABS) de ULTRASSONOGRAFIA (- US):
     // - No PRÉ-NATAL: mantém cumulativamente os exames anteriores da evolução antiga + inclui os novos, desduplica mesma data e ordena por data crescente (DD/MM/AAAA).
@@ -7327,8 +7465,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const hasPrevLabs = isPrenatal && parsedPrev && parsedPrev.labLines && parsedPrev.labLines.length > 0;
     const hasPrevUsg = isPrenatal && parsedPrev && parsedPrev.usgLines && parsedPrev.usgLines.length > 0;
 
-    // Ancora os blocos de exames antes de "RASTREAMENTOS" (nos modelos LGBTQIAP+) ou antes de "AVALIAÇÃO" (nos outros 5 modelos)
-    const afterExamsBoundaryRegex = /\n(\s*(?:(?:\d+\.\s*)?RASTREAMENTOS|(?:\d+\.\s*)?AVALIAÇÃO)\b)/i;
+    // Ancora os blocos de exames antes de "RASTREAMENTOS" (apenas se exames vierem antes) ou antes de "AVALIAÇÃO"
+    const rastIdxForExams = text.search(/\n\s*(?:\d+\.\s*)?RASTREAMENTOS\b/i);
+    const examHdrIdxForBoundary = text.search(/\n\s*(?:EXAMES\s+COMPLEMENTARES|ULTRASSONOGRAFIAS?)\b/i);
+    const useAvalOnlyBoundary = rastIdxForExams >= 0 && (examHdrIdxForBoundary < 0 || examHdrIdxForBoundary > rastIdxForExams);
+    const afterExamsBoundaryRegex = useAvalOnlyBoundary
+      ? /\n([ \t]*(?:\d+\.\s*)?AVALIA[ÇC][ÃA]O(?:\s+E\s+CRIT[ÉE]RIOS)?[ \t]*(?:\n|$))/i
+      : /\n([ \t]*(?:(?:\d+\.\s*)?RASTREAMENTOS[^\n]*|(?:\d+\.\s*)?AVALIA[ÇC][ÃA]O(?:\s+E\s+CRIT[ÉE]RIOS)?[ \t]*)(?:\n|$))/i;
     if (afterExamsBoundaryRegex.test(text)) {
       const boundaryMatch = text.match(afterExamsBoundaryRegex);
       let preEval = text.slice(0, boundaryMatch.index);
@@ -7365,14 +7508,23 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             standaloneSofs.push(isPos ? 'SOF positivo' : 'SOF negativo');
             continue;
           }
-          const isUsgLine = /^-\s*(?:US\b|USG\b|ECO\b|ECOGRAFIA|ULTRASSOM|ULTRASSONOGRAFIA)/i.test(t)
+          const isUsgStart = /^(?:[-•*]\s*(?:US\b|USG\b|ECO\b|ECOGRAFIA|ULTRASSOM|ULTRASSONOGRAFIA|\d|\w+\s+\d{1,2}\/\d{1,2})|\d+[\.\)]\s*(?:US|USG|ECO|MORFO|TV|OBST|DOPPLER|ECOCARDIO|TC|RX|RM|[A-ZÀ-Ý])|(?:US|USG|ECO|MORFO|TV\s+OBST|OBST[ÉE]TRIC|DOPPLER|ECOCARDIO|TC|RX|RM)\b[^:\n]*:)/i.test(t);
+          const isUsgLine = isUsgStart
+            || /^-\s*(?:US\b|USG\b|ECO\b|ECOGRAFIA|ULTRASSOM|ULTRASSONOGRAFIA)/i.test(t)
             || /\b(?:DMSG|CCN|saco gestacional|feto único|placenta|líquido amniótico|biometria fetal|peso fetal estimado|morfologia fetal)\b/i.test(t);
           const isLabLine = /^-\s*LABS\b/i.test(t);
 
           if (isLabLine) {
+            inUsgSubblock = false;
             currentLabLines.push(t);
-          } else if (inUsgSubblock || isUsgLine) {
-            currentUsgLines.push(t);
+          } else if (inUsgSubblock) {
+            if (currentUsgLines.length > 0 && !/^(?:[-•*]|\d+[\.\)])\s*/.test(t) && !/^(?:US|USG|ECO|MORFO|TV\s+OBST|OBST[ÉE]TRIC|DOPPLER|ECOCARDIO|TC|RX|RM)\b/i.test(t)) {
+              currentUsgLines[currentUsgLines.length - 1] += ` ${t}`;
+            } else {
+              currentUsgLines.push(t.startsWith('-') ? t : `- ${t}`);
+            }
+          } else if (isUsgLine) {
+            currentUsgLines.push(t.startsWith('-') ? t : `- ${t}`);
           } else {
             currentLabLines.push(t);
           }
@@ -7535,12 +7687,20 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
         // Mescla, desduplica e ordena ultrassonografias em ordem cronológica crescente
         const finalUsgs = [];
+        const normUsgCompare = (u) => String(u || '')
+          .replace(/^(?:[-•*]\s*)?(?:\d+[\.\)]\s*)?/, '')
+          .toLowerCase()
+          .replace(/\s+/g, ' ')
+          .trim();
         const addOrMergeUsgLine = (uLine) => {
-          const cleanU = uLine.trim().replace(/^-\s*(\d{2}\/\d{2}\/\d{2,4})\s*:/, '- US ($1):');
-          if (!cleanU) return;
+          let cleanU = uLine.trim()
+            .replace(/^-\s*(\d{2}\/\d{2}\/\d{2,4})\s*:/, '- US ($1):')
+            .replace(/^(?:[-•*]\s*)?(?:\d+[\.\)]\s*)/, '- ');
+          if (!cleanU.startsWith('-')) cleanU = `- ${cleanU}`;
+          if (!cleanU || cleanU === '-') return;
           const dateStr = extractExamDate(cleanU);
-          const normU = normLineKey(cleanU);
-          if (finalUsgs.some(ex => normLineKey(ex) === normU)) return;
+          const normU = normUsgCompare(cleanU);
+          if (finalUsgs.some(ex => normUsgCompare(ex) === normU)) return;
           if (dateStr) {
             const sameDateIdx = finalUsgs.findIndex(ex => extractExamDate(ex) === dateStr);
             if (sameDateIdx >= 0) {
@@ -7613,8 +7773,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
     }
 
-    // Salvaguarda clínica determinística nos RASTREAMENTOS dos modelos LGBTQIAP+ (baseado estritamente nos órgãos presentes e idade)
+    // Salvaguarda clínica determinística nos modelos LGBTQIAP+ (checkboxes, expectativas, rastreamentos por órgãos/idade e desejo reprodutivo)
     if (templateId === 'lgbt_primeira' || templateId === 'lgbt_seguimento' || /ATENDIMENTO\s+DA\s+PESSOA\s+(?:LGBTQIAP\+|TRANS)/i.test(text)) {
+      text = text.replace(/\(\s*x\s*\)/g, '(X)');
       const genderLineMatch = text.match(/^Identidade\s+de\s+G[êe]nero\s*:\s*([^\n]+)$/im);
       const thagStatusMatch = text.match(/^Status\s+de\s+Uso\s*:\s*([^\n]+)$/im);
       const genderLine = genderLineMatch ? genderLineMatch[1] : '';
@@ -7631,6 +7792,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         : (ageInTextMatch ? parseInt(ageInTextMatch[1], 10) : NaN);
       const isClearlyYoung = (!isNaN(inferredAge) && inferredAge < 45)
         || /\b(?:ensino\s+m[ée]dio|adolescente|menor\s+de\s+idade)\b/i.test(youngEvidenceText);
+      const evidenceNormLgbt = `${rawTranscript || ''}\n${quickNotes || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+      // Expectativas coerentes com a identidade de gênero
+      if (isTransMan && !/\b(?:desenvolvimento\s+mam[áa]rio|crescer\s+(?:a\s+)?mama|quer(?:er)?\s+seios|ter\s+mamas)\b/i.test(evidenceNormLgbt)) {
+        text = text.replace(/(\(\s*X\s*\)\s*Desenvolvimento\s+mam[áa]rio)/gi, '( ) Desenvolvimento mamário');
+      } else if (isTransWoman) {
+        if (!/\b(?:pelos|barba)\b/i.test(evidenceNormLgbt)) {
+          text = text.replace(/(\(\s*X\s*\)\s*Pelos\/Barba)/gi, '( ) Pelos/Barba');
+        }
+        if (!/\bamenorreia\b/i.test(evidenceNormLgbt)) {
+          text = text.replace(/(\(\s*X\s*\)\s*Amenorreia)/gi, '( ) Amenorreia');
+        }
+      }
 
       if (isTransWoman) {
         text = text.replace(
@@ -7654,6 +7828,28 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           /(Avalia[çc][ãa]o\s+de\s+Pr[óo]stata[\s\S]*?)(?=Desejo\s+Reprodutivo)/i,
           (sec) => sec.replace(/\(\s*X\s*\)\s*Pendente\b[^\n]*/i, '( ) Pendente — Não se aplica')
         );
+      }
+
+      // Nunca deixa "(X) Pendente: Não indicado..." ou "(X) Pendente — Não se aplica" marcado com X
+      text = text.replace(
+        /(RASTREAMENTOS[\s\S]*?)(?=\n\s*(?:SOROLOGIAS|EXAMES\s+COMPLEMENTARES|AVALIA[ÇC][ÃA]O|CONDUTA)|$)/i,
+        (rastSec) => rastSec.replace(/\(\s*X\s*\)\s*(Pendente[^\n]*(?:N[ãa]o\s+(?:se\s+aplica|indicad[oa])))/gi, '( ) $1')
+      );
+
+      // Contracepção atual vs Desejo Reprodutivo
+      const contraMatch = text.match(/^Contracep[çc][ãa]o\s+atual\s*:\s*([^\n]+)$/im);
+      if (contraMatch) {
+        const contraVal = contraMatch[1];
+        if (/\b(?:evitar\s+gesta|gesta[çc][ãa]o\s+indesejada|prevenir\s+gesta)\b/i.test(contraVal)
+          && !/\bdesej[ao]\s+(?:engravidar|gestar|gesta[çc][ãa]o|ter\s+filh)/i.test(evidenceNormLgbt)) {
+          text = text.replace(
+            /^(Desejo\s+Reprodutivo\s*\/\s*Gesta[çc][ãa]o\s*:\s*)\(\s*X\s*\)\s*Sim\s*\(\s*\)\s*N[ãa]o/im,
+            '$1( ) Sim  (X) Não'
+          );
+        }
+        if (/^Orientad[oa]\s+sobre\s+m[ée]todo\s+contraceptivo/i.test(contraVal.trim())) {
+          text = text.replace(/^(Contracep[çc][ãa]o\s+atual\s*:\s*)[^\n]+$/im, '$1Sem método contraceptivo em uso no momento');
+        }
       }
     }
 
@@ -7716,10 +7912,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       .replace(/\bacompanhad[oa]\s+(?:por|pelo|pela|de)\s+(?:um(?:a)?\s+)?acompanhante\b/gi, 'com acompanhante')
       .replace(/\bTermo\s+de\s+Consentimento\s+Livre\s+e\s+Escl[ae]r(?:ec)?ido\b/gi, 'Termo de Consentimento Livre e Esclarecido')
       .replace(/^(\s*Nome\s+Social\s*:\s*)Ainda\s+definiu\b/gim, '$1Ainda não definido')
-      .replace(/\\(?=(?:Nome\s+(?:Social|de\s+Registro)|UBS\s+de\s+Origem|Profiss[ãa]o|Pronomes|Identidade\s+de\s+G[êe]nero|Tempo\s+de\s+identifica[çc][ãa]o|Orienta[çc][ãa]o\s+sexual|Medica[çc][õo]es\s+em\s+uso|Tabagismo|Etilismo|Alergias|Status\s+de\s+Uso|Horm[ôo]nio|Tempo\s+total|Origem\s+do\s+uso)\s*:)/gi, '\n');
+      .replace(/\\(?=(?:Nome\s+(?:Social|de\s+Registro)|UBS\s+de\s+Origem|Profiss[ãa]o|Pronomes|Identidade\s+de\s+G[êe]nero|Tempo\s+de\s+identifica[çc][ãa]o|Orienta[çc][ãa]o\s+sexual|Medica[çc][õo]es\s+em\s+uso|Tabagismo|Etilismo|Alergias|Status\s+de\s+Uso|Horm[ôo]nio|Tempo\s+total|Origem\s+do\s+uso|SUBJETIVO|OBJETIVO|EXAMES\s+COMPLEMENTARES|ULTRASSONOGRAFIA|RASTREAMENTOS|SOROLOGIAS|AVALIA[ÇC][ÃA]O|CONDUTA|PLANO|>>\s*PEND[ÊE]NCIAS|#|-\s*LABS|-\s*US|PA:|FC:|FR:|Tax:|SpO2:|Peso:|Altura:|IMC:|AU:|BCF:|AP:|AC:|ABD:|MMII:))/gi, '\n')
+      .replace(/\[(?:Descrever\s+[^\]]+|do\s+familiar\s+se\s+citado[^\]]+|Apenas\s+se\s+o\s+m[ée]dico\s+citou[^\]]+|Texto\s+corrido\s+direto[^\]]+|IDADE\s+EM\s+MESES\s+E\s+DIAS)\]\s*/gi, '');
 
-    // No modo Ditado Livre (Termos Técnicos), preserva o texto livre técnico sem forçar divisões SOAP
-    if (templateId === 'ditado_tecnico') {
+    // No modo Ditado Livre (Termos Técnicos) ou Interconsulta Resumida, preserva o texto corrido sem forçar divisões SOAP
+    if (templateId === 'ditado_tecnico' || (templateId === 'interconsulta' && soapSubtypeHeader && /resumid/i.test(soapSubtypeHeader))) {
       const freeCodes = Array.isArray(existingCodes) ? [...existingCodes] : [];
       text = text.replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '').trim();
       text = enforcePreviousHeaderAndExams(text, previousConsultationText, templateId, soapSubtypeHeader, patientAge, patientSex, rawTranscript, vdVisitDate, quickNotes, zScoreSummary, hasAttachedExams, preTranscribedExamsText, isPosteriorFlag, posteriorDateStr, posteriorTimeStr);
@@ -7910,7 +8107,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
         // Padroniza ectoscopia normal expandida por extenso para "BEG, LOC, MUC", preservando SEMPRE qualquer alteração (REG, MEG, hipocorado, desidratado, desorientado, prostrado, etc.)
         const hasAbnormalEctoscopy = /\b(?:REG|MEG|regular|mau\s+estado|hipocorad|descorad|p[áa]lid|desidratad|desorientad|confus|sonolent|prostrad|acamad|restrit[oa]\s+ao\s+leito|ict[ée]ric|cian[óo]tic|febril|dispneic|taquipneic|choros|ansios|agitad|irritad|emagrecid|desnutrid|caqu[ée]tic|torporos|let[áa]rgic|hipoativ|ast[êe]nic|sudoreic|gemente|secas|ressecad|f[áa]cies\s+de\s+dor)\b/i.test(ln);
-        if (!isPueri && !isLgbt && !hasAbnormalEctoscopy && /^(?:Bom\s+estado\s+geral|BEG\s*,\s*LOC\s*,\s*(?:corad|hidratad|mucosas))/i.test(ln)) {
+        if (!isPueri && !hasAbnormalEctoscopy && !/\d/.test(ln) && /^(?:Bom\s+estado\s+geral|BEG\s*,\s*LOC\s*,\s*(?:MUC\b|corad|hidratad|mucosas))/i.test(ln)) {
           ln = 'BEG, LOC, MUC';
         }
         // Padroniza rótulos por extenso para as siglas fixas
@@ -7965,11 +8162,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               keptChunks.push(cTrim);
             } else {
               console.warn('[Anti-Alucinação Objetivo] Removido sinal vital inventado sem lastro no áudio/notas:', cTrim);
-              // Em Pré-Natal, mantém AU/BCF em branco caso estrutural; nos demais (incluindo LGBTQIAP+), omite linha não aferida!
-              const fixedFieldMatch = cTrim.match(/^(AU|BCF)\s*:/i);
-              if (isPrenatal && fixedFieldMatch && chunks.length === 1) {
-                keptChunks.push(`${fixedFieldMatch[1]}: —`);
-              }
+              // Sinais vitais não aferidos hoje (incluindo AU/BCF ou PA) são omitidos em vez de deixarem "—".
             }
           }
           ln = keptChunks.join(' | ');
@@ -8289,8 +8482,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             .replace(/^(?:O\s+)?M[ée]dico\s+refor[çc]ou\s+(?:orienta[çc][õo]es\s+sobre\s+)?/i, 'Reforço orientações sobre ')
             .replace(/^(?:O\s+)?M[ée]dico\s+solicitou\s+/i, 'Solicito ')
             .replace(/^Realizado\s+encaminhamento\s+/i, 'Encaminho ')
-            .replace(/^Parabenizada\s+(?:a\s+)?(?:m[ãa]e|paciente|familiar)\b/i, 'Parabenizo a mãe')
-            .replace(/^Explicado\s+[àa]\s+(?:m[ãa]e|paciente|familiar)\b/i, 'Explico à mãe')
+            .replace(/^Parabenizad[oa]\s+((?:a\s+)?(?:m[ãa]e|paciente|gestante|fam[íi]lia)|(?:o\s+)?(?:pai|paciente|familiar|cuidador(?:a)?))\b/i, 'Parabenizo $1')
+            .replace(/^Explicado\s+((?:[àa]\s+)?(?:m[ãa]e|paciente|gestante|fam[íi]lia)|(?:ao\s+)?(?:pai|paciente|familiar|cuidador(?:a)?))\b/i, 'Explico $1')
             .replace(/^Orientad[ao]s?\s+manuten[çc][ãa]o\b/i, 'Oriento manutenção')
             .replace(/^Orientad[ao]s?\s+medidas\b/i, 'Oriento medidas')
             .replace(/^Orientad[ao]s?\s+sobre\b/i, 'Oriento sobre')
