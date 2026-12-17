@@ -439,7 +439,7 @@ window.CHRONIC_OR_IMPORTANT_CONDITION_RE = /\b(?:hipertens[ãa]o|has\b|diabet|dm
 window.isStructuralHashLine = function(line) {
   const tr = String(line || '').trim();
   if (/^##/.test(tr)) return true;
-  return /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(tr);
+  return /^#\s*(?:G\d|G\s+PV|IG\b|TS\b|TOXO\b|SOROLOGIAS\b|VACINAS\b|MUC\b|TABAGIS|EX-?TABAGIS|ALERGIA|CONSULTA\s+ODONTO|DUM\b|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+(?:DO\s+(?:PARTO|NASCIMENTO)|PERINATAIS)|ANTECEDENTES\s+(?:PERINATAIS|DO\s+PARTO)|PARTO\b|NASCIMENTO\b|TRIAGEM\s+NEONATAL|EQUIPE\s+PRESENTE|FAMILIAR\s*\/\s*CUIDADOR|$)/i.test(tr);
 };
 
 window.isInvalidHeaderHashLine = function(line) {
@@ -708,17 +708,105 @@ window.parsePreviousConsultationData = function(prevRawText) {
         processedLine = processedLine.replace(/^[•*]\s+/, '- ');
       }
 
+      // Normaliza cabeçalhos de parto/triagem escritos sem '#' na evolução anterior
+      if (!processedLine.startsWith('#') && !processedLine.startsWith('-') && !processedLine.startsWith('>')) {
+        if (/^(?:Hist[óo]rico\s+(?:do\s+parto|perinatal|neonatal)|Dados\s+(?:do\s+(?:parto|nascimento)|perinatais)|Antecedentes\s+(?:perinatais|do\s+parto)|Parto|Nascimento|Triagem\s+neonatal)(?:\s*:\s*.*)?$/i.test(processedLine)) {
+          processedLine = `# ${processedLine}`;
+        }
+      }
+
+      // Descompacta texto corrido inline em "# Histórico do parto: ..." ou "# Triagem neonatal: ..." em sub-linhas
+      if (/^#\s*(?:Hist[óo]rico\s+(?:do\s+parto|perinatal|neonatal)|Dados\s+(?:do\s+(?:parto|nascimento)|perinatais)|Antecedentes\s+(?:perinatais|do\s+parto)|Parto|Nascimento)\s*:/i.test(processedLine)) {
+        const hm = processedLine.match(/^#\s*([^:]+?)\s*:\s*(.*)$/);
+        const inlineBirth = hm ? (hm[2] || '').trim() : '';
+        const canonicalBirthHash = '# Histórico do parto';
+        headerLines.push(canonicalBirthHash);
+        currentGroup = { hashLine: canonicalBirthHash, subLines: [] };
+        headerGroups.push(currentGroup);
+        if (inlineBirth) {
+          const clauses = inlineBirth
+            .split(/(?<=\S)\.\s+|;\s+/)
+            .map(c => c.replace(/\.\s*$/, '').trim())
+            .filter(Boolean);
+          for (const cl of clauses) {
+            let subFormatted = '';
+            if (/^(?:idade\s+gestacional|idade\s+por\s+capurro|capurro|IG(?:\s+ao\s+nascer|\s+por\s+capurro)?)\b/i.test(cl)) {
+              const igVal = cl.replace(/^(?:idade\s+gestacional(?:\s+por\s+capurro)?|idade\s+por\s+capurro|capurro|IG(?:\s+ao\s+nascer|\s+por\s+capurro)?)\s*:?\s*/i, '').trim();
+              if (igVal) subFormatted = `- Idade por capurro: ${igVal}`;
+            } else if (/^APGAR\b/i.test(cl)) {
+              const apVal = cl.replace(/^APGAR\s*:?\s*/i, '').trim();
+              if (apVal) subFormatted = `- APGAR: ${apVal}`;
+            } else if (/^(?:Intercorr[êe]ncia(?:s)?(?:\s+neonata(?:l|is))?|Nega\s+intercorr[êe]ncias?|Sem\s+intercorr[êe]ncias?)\b/i.test(cl)) {
+              if (/^(?:Nega|Sem)\s+intercorr/i.test(cl)) {
+                subFormatted = '- Intercorrências: Nenhuma';
+              } else {
+                const intVal = cl.replace(/^Intercorr[êe]ncia(?:s)?(?:\s+neonata(?:l|is))?\s*:?\s*/i, '').trim();
+                if (intVal) subFormatted = `- Intercorrências: ${intVal}`;
+              }
+            } else {
+              subFormatted = `- ${cl}`;
+            }
+            if (subFormatted) {
+              headerLines.push(subFormatted);
+              currentGroup.subLines.push(subFormatted);
+            }
+          }
+        }
+        continue;
+      }
+
+      if (/^#\s*Triagem\s+neonatal\b/i.test(processedLine)) {
+        const tm = processedLine.match(/^#\s*Triagem\s+neonatal(?:\s*:\s*(.*))?$/i);
+        const inlineTri = tm ? (tm[1] || '').trim() : '';
+        const canonicalTriHash = '# Triagem neonatal:';
+        headerLines.push(canonicalTriHash);
+        currentGroup = { hashLine: canonicalTriHash, subLines: [] };
+        headerGroups.push(currentGroup);
+        if (inlineTri) {
+          if (/\b(?:orelhinha|olhinho|cora[çc][ãa]ozinho|pezinho|linguinha)\b/i.test(inlineTri)
+            && /\bnorma(?:l|is)\b/i.test(inlineTri)
+            && !/\b(?:alterad|anormal|suspeit|reteste|encaminh)\b/i.test(inlineTri)
+            && !inlineTri.includes(':')) {
+            const triChecks = [
+              ['Orelhinha', /\borelhinha\b/i],
+              ['Olhinho', /\bolhinho\b/i],
+              ['Coraçãozinho', /\bcora[çc][ãa]ozinho\b/i],
+              ['Pezinho', /\bpezinho\b/i],
+              ['Linguinha', /\blinguinha\b/i]
+            ];
+            for (const [label, re] of triChecks) {
+              if (re.test(inlineTri)) {
+                const subTri = `>> ${label}: normal`;
+                headerLines.push(subTri);
+                currentGroup.subLines.push(subTri);
+              }
+            }
+          } else {
+            const triParts = inlineTri.split(/\s*;\s*|\s*\|\s*|\.\s+/).map(s => s.replace(/\.\s*$/, '').trim()).filter(Boolean);
+            for (const tp of triParts) {
+              const subTri = `>> ${tp.replace(/^(?:Teste\s+d[ao]\s+)/i, '')}`;
+              headerLines.push(subTri);
+              currentGroup.subLines.push(subTri);
+            }
+          }
+        }
+        continue;
+      }
+
       const isPerinatalGroup = Boolean(
-        currentGroup && /^#\s*(?:HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL)\b/i.test(currentGroup.hashLine)
+        currentGroup && /^#\s*(?:HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+(?:DO\s+(?:PARTO|NASCIMENTO)|PERINATAIS)|ANTECEDENTES\s+(?:PERINATAIS|DO\s+PARTO)|PARTO|NASCIMENTO|TRIAGEM\s+NEONATAL)\b/i.test(currentGroup.hashLine)
       );
       if (
         isPerinatalGroup
         && !processedLine.startsWith('#')
         && !processedLine.startsWith('-')
         && !processedLine.startsWith('>')
-        && /^(?:Idade|Capurro|IG\b|Comprimento|Estatura|Est\b|PC\b|PN\b|Peso|PT\b|APGAR|TS\b|Tipo\s+sangu|CD\b|Coombs|Parto|Via\s+de\s+parto|Tipo\s+de\s+parto|Intercorr|Orelhinha|Olhinho|Cora[çc][ãa]ozinho|Pezinho|Linguinha)(?:\s*:|\s+\d)/i.test(processedLine)
+        && !/^(?:Vacinas?|MUC|Medica[çc][õo]es|Alergias?|Tabagis|Ex-?tabagis|Comorbidades?|Etilismo|Hist[óo]rico\s+familiar)\s*:/i.test(processedLine)
+        && processedLine.length <= 220
+        && /^(?:Idade|Capurro|IG\b|Comprimento|Estatura|Est\b|PC\b|PN\b|Peso|PT\b|APGAR|TS\b|Tipo\s+sangu|CD\b|Coombs|Parto|Via\s+de\s+parto|Tipo\s+de\s+parto|Cesariana|Ces[áa]rea|Normal|Vaginal|Intercorr|Nega\s+intercorr|Sem\s+intercorr|Orelhinha|Olhinho|Cora[çc][ãa]ozinho|Pezinho|Linguinha|Teste\s+d[ao]\s+(?:pezinho|olhinho|orelhinha|cora[çc][ãa]ozinho|linguinha))(?:\s*:|\s+\d|\s+(?:normal|alterad|ces|vag|induzid|neonata|\w)|$)/i.test(processedLine)
       ) {
-        const isScreeningGroup = /^#\s*TRIAGEM\s+NEONATAL\b/i.test(currentGroup.hashLine);
+        const isScreeningGroup = /^#\s*TRIAGEM\s+NEONATAL\b/i.test(currentGroup.hashLine)
+          || /^(?:Orelhinha|Olhinho|Cora[çc][ãa]ozinho|Pezinho|Linguinha|Teste\s+d[ao]\s+(?:pezinho|olhinho|orelhinha|cora[çc][ãa]ozinho|linguinha))\b/i.test(processedLine);
         processedLine = isScreeningGroup ? `>> ${processedLine}` : `- ${processedLine}`;
       }
 
@@ -743,7 +831,7 @@ window.parsePreviousConsultationData = function(prevRawText) {
       // Também bloqueia vazamento de sub-linha de etilismo (ex.: "- consome cerveja...") abaixo de condição não relacionada!
       if ((processedLine.startsWith('-') || processedLine.startsWith('>')) && !processedLine.startsWith('>>')) {
         const parentHash = currentGroup ? currentGroup.hashLine.toUpperCase() : '';
-        const isProtectedHeaderSubgroup = /^#\s*(?:VACINAS|SOROLOGIAS|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL)\b/i.test(parentHash);
+        const isProtectedHeaderSubgroup = /^#\s*(?:VACINAS|SOROLOGIAS|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+(?:DO\s+(?:PARTO|NASCIMENTO)|PERINATAIS)|ANTECEDENTES\s+(?:PERINATAIS|DO\s+PARTO)|PARTO|NASCIMENTO|TRIAGEM\s+NEONATAL)\b/i.test(parentHash);
         const isUnderAlcoholGroup = /^#\s*(?:ETILISM|[ÁA]LCOOL|USO\s+DE\s+SUBST|DEPEND[ÊE]NCIA|H[ÁA]BITOS)/i.test(parentHash);
         if (!isUnderAlcoholGroup && /^[-*•>]+\s*(?:(?:eventualmente\s+)?consome\s+(?:cerveja|vinho|[áa]lcool|destilado|bebida\s+alco[óo]lica)|etilismo\b)/i.test(processedLine)) {
           unstructuredHeaderLines.push(processedLine);
@@ -842,6 +930,171 @@ window.parsePreviousConsultationData = function(prevRawText) {
     }
   }
   flushUsgEntry();
+
+  // Extrai fallback determinístico de Histórico do parto e Triagem neonatal a partir de texto corrido (SUBJETIVO / texto livre anterior)
+  // sempre com guarda estrita para NÃO confundir Peso/Comprimento/PC atuais do OBJETIVO com medidas ao nascer.
+  const extractPerinatalFallbackFromText = (sourceText) => {
+    const src = String(sourceText || '');
+    if (!src.trim()) return;
+
+    const normSubKey = (s) => String(s || '')
+      .toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, '');
+
+    // Remove o bloco OBJETIVO atual da evolução antiga para jamais capturar medidas antropométricas atuais como se fossem do nascimento
+    const nonObjText = src.replace(/(?:^|\n)[ \t]*(?:O\b|OBJETIVO)\b[^\n]*\n[\s\S]*?(?=\n[ \t]*(?:E\b|EXAMES|ULTRASSONOGRAFIAS?|A\b|AVALIA[ÇC][ÃA]O|P\b|CONDUTA|PLANO)\b|$)/gi, '\n');
+
+    const isBirthHash = (h) => /^#\s*(?:HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+(?:DO\s+(?:PARTO|NASCIMENTO)|PERINATAIS)|ANTECEDENTES\s+(?:PERINATAIS|DO\s+PARTO)|PARTO|NASCIMENTO)\b/i.test(h);
+    const isTriHash = (h) => /^#\s*TRIAGEM\s+NEONATAL\b/i.test(h);
+
+    let birthGroup = headerGroups.find(g => isBirthHash(g.hashLine));
+    const existingBirthText = [
+      ...(birthGroup ? [birthGroup.hashLine, ...birthGroup.subLines] : []),
+      ...headerLines.filter(l => /capurro|apgar|peso\s+ao\s+nascer|\bpn\b|comprimento|intercorr/i.test(l))
+    ].join('\n');
+
+    const birthAdditions = [];
+
+    if (!/(?:capurro|idade\s+gestacional|IG(?:\s+ao\s+nascer|\s+por\s+capurro)?)\s*:?\s*\d{2}/i.test(existingBirthText)) {
+      const igMatch = nonObjText.match(/(?:idade\s+gestacional(?:\s+por\s+capurro)?|idade\s+por\s+capurro|capurro|IG\s+(?:ao\s+nascer|por\s+capurro)|nascid[oa]\s+(?:com|de))(?:\s*:\s*|\s+de\s+|\s+)(\d{2}\s*sem(?:anas?)?(?:\s*e\s*\d+\s*d(?:ias?)?)?)/i)
+        || nonObjText.match(/\b(\d{2}\s*semanas?(?:\s*e\s*\d+\s*dias?)?)\s*(?:por\s+capurro|de\s+capurro|ao\s+nascer|de\s+IG)\b/i);
+      if (igMatch && igMatch[1]) {
+        birthAdditions.push(`- Idade por capurro: ${igMatch[1].trim()}`);
+      }
+    }
+
+    const existingMeasuresText = birthGroup ? birthGroup.subLines.filter(l => /comprimento|estatura|\bpc\b|\bpn\b|peso\s+ao\s+nascer|\bts\b|\bcd\b|coombs/i.test(l)).join(' ') : '';
+    const hasPN = /\b(?:pn|peso\s+ao\s+nascer)\s*:?\s*\d/i.test(existingMeasuresText);
+    const hasBirthComp = /\b(?:comprimento|estatura|comp)\s*:?\s*\d/i.test(existingMeasuresText);
+    const hasBirthPC = /\b(?:pc|per[íi]metro\s+cef[áa]lico)\s*:?\s*\d/i.test(existingMeasuresText);
+
+    if (!hasPN || !hasBirthComp || !hasBirthPC) {
+      const birthSentences = nonObjText
+        .split(/\n+|(?<=\S)\.\s+/)
+        .filter(s => /\b(?:ao\s+nascer|ao\s+nascimento|do\s+nascimento|nasceu\s+(?:com|pesando|medindo)|peso\s+ao\s+nascer|\bpn\b|comprimento\s+ao\s+nascer|pc\s+ao\s+nascer|capurro|apgar)\b/i.test(s));
+      const joinedBirthSentences = birthSentences.join(' | ');
+      const compM = !hasBirthComp ? joinedBirthSentences.match(/\b(?:comprimento(?:\s+ao\s+nascer)?|estatura(?:\s+ao\s+nascer)?|mediu)\s*:?\s*(\d{2}(?:[.,]\d+)?\s*cm)/i) : null;
+      const pcM = !hasBirthPC ? joinedBirthSentences.match(/\b(?:pc(?:\s+ao\s+nascer)?|per[íi]metro\s+cef[áa]lico(?:\s+ao\s+nascer)?)\s*:?\s*(\d{2}(?:[.,]\d+)?\s*cm)/i) : null;
+      const pnM = !hasPN ? joinedBirthSentences.match(/\b(?:pn|peso\s+ao\s+nascer|nasceu\s+pesando|pesou\s+ao\s+nascer)\s*:?\s*(\d+(?:[.,]\d+)?\s*(?:kg|g|gramas?)?)/i) : null;
+      const measureParts = [];
+      if (compM && compM[1]) measureParts.push(`Comprimento: ${compM[1].trim()}`);
+      if (pcM && pcM[1]) measureParts.push(`PC: ${pcM[1].trim()}`);
+      if (pnM && pnM[1]) measureParts.push(`PN: ${pnM[1].trim()}`);
+      if (measureParts.length > 0) {
+        birthAdditions.push(`- ${measureParts.join(' | ')}`);
+      }
+    }
+
+    if (!/\bAPGAR\s*:?\s*\d/i.test(existingBirthText)) {
+      const apgarM = nonObjText.match(/\bAPGAR\s*(?:de)?\s*:?\s*(\d{1,2}\s*\/\s*\d{1,2}(?:\s*\/\s*\d{1,2})?)/i);
+      if (apgarM && apgarM[1]) {
+        birthAdditions.push(`- APGAR: ${apgarM[1].replace(/\s+/g, '')}`);
+      }
+    }
+
+    if (!/\b(?:ces[áa]re|cesariana|parto\s+(?:normal|vaginal|induzido|f[óo]rceps))\b/i.test(existingBirthText)) {
+      const tipoM = nonObjText.match(/(?:via\s+de\s+parto|tipo\s+de\s+parto|nasceu\s+de\s+parto)\s*:?\s*(ces[áa]re[ao]|cesariana|normal|vaginal|induzido(?:\s+por\s+[^.,;\n]+)?)/i)
+        || nonObjText.match(/\b(parto\s+(?:ces[áa]re[ao]|cesariana|normal|vaginal|induzido(?:\s+por\s+[^.,;\n]+)?))\b/i);
+      if (tipoM && tipoM[1]) {
+        const val = tipoM[1].replace(/^parto\s+/i, '').trim();
+        birthAdditions.push(`- Tipo de parto: ${val.charAt(0).toUpperCase()}${val.slice(1)}`);
+      }
+    }
+
+    const existingHasInterc = /\bintercorr[êe]ncia|\b(?:hipoglicemia|icter[íi]cia|fototerapia|uti\s+neonatal|reanima[çc][ãa]o)\b/i.test(existingBirthText);
+    if (!existingHasInterc) {
+      const nonObjSentences = nonObjText.split(/\n+|(?<=\S)\.\s+/).map(s => s.trim()).filter(Boolean);
+      const posIntercSentence = nonObjSentences.find(s =>
+        !/\b(?:nega|sem)\s+intercorr/i.test(s)
+        && /(?:intercorr[êe]ncias?\s+(?:neonata(?:l|is)|ao\s+nascer|no\s+parto|perinatais?))\s*:\s*(?!nenhuma\b|nega\b|sem\b)[^.\n;]{3,}/i.test(s)
+      );
+      const posIntercM = posIntercSentence
+        ? posIntercSentence.match(/(?:intercorr[êe]ncias?\s+(?:neonata(?:l|is)|ao\s+nascer|no\s+parto|perinatais?))\s*:\s*(?!nenhuma\b|nega\b|sem\b)([^.\n;]+)/i)
+        : null;
+      if (posIntercM && posIntercM[1] && posIntercM[1].trim().length > 2) {
+        birthAdditions.push(`- Intercorrências: ${posIntercM[1].trim()}`);
+      } else if (/\b(?:nega|sem)\s+intercorr[êe]ncias?\s*(?:neonata(?:l|is)|perinatais?|ao\s+nascer|no\s+parto)?\b/i.test(nonObjText)) {
+        birthAdditions.push('- Intercorrências: Nenhuma');
+      }
+    }
+
+    if (birthAdditions.length > 0) {
+      if (!birthGroup) {
+        birthGroup = { hashLine: '# Histórico do parto', subLines: [...birthAdditions] };
+        headerGroups.push(birthGroup);
+        headerLines.push('# Histórico do parto', ...birthAdditions);
+      } else {
+        for (const ba of birthAdditions) {
+          if (!birthGroup.subLines.some(s => normSubKey(s) === normSubKey(ba))) {
+            birthGroup.subLines.push(ba);
+            const idx = headerLines.findIndex(l => isBirthHash(l));
+            if (idx >= 0) {
+              let insertPos = idx + 1;
+              while (insertPos < headerLines.length && /^[->>]/.test(headerLines[insertPos].trim())) insertPos++;
+              headerLines.splice(insertPos, 0, ba);
+            } else {
+              headerLines.push(ba);
+            }
+          }
+        }
+      }
+    }
+
+    // Extrai Triagem neonatal de texto corrido (Pezinho, Orelhinha, Olhinho, Coraçãozinho, Linguinha)
+    let triGroup = headerGroups.find(g => isTriHash(g.hashLine));
+    const existingTriText = triGroup ? triGroup.subLines.join('\n') : '';
+    const triAdditions = [];
+    const triSpecs = [
+      { key: 'orelhinha', label: 'Orelhinha', re: /(?:teste\s+da\s+)?\borelhinha\b\s*(?::|com\s+resultado)?\s*(normal(?:\s+bilateral)?|passou|reteste|alterad[oa]|sem\s+altera[çc][õo]es|realizado|pendente)?/i },
+      { key: 'olhinho', label: 'Olhinho', re: /(?:teste\s+do\s+)?\bolhinho\b\s*(?::|com\s+resultado)?\s*(normal(?:\s+bilateral)?|presente(?:\s+bilateral)?|alterad[oa]|sem\s+altera[çc][õo]es|realizado|pendente)?/i },
+      { key: 'coracaozinho', label: 'Coraçãozinho', re: /(?:teste\s+do\s+)?\bcora[çc][ãa]ozinho\b\s*(?::|com\s+resultado)?\s*(normal(?:\s*\([^)]+\))?|negativo|alterad[oa]|sem\s+altera[çc][õo]es|realizado|pendente)?/i },
+      { key: 'pezinho', label: 'Pezinho', re: /(?:teste\s+do\s+)?\bpezinho\b\s*(?::|com\s+resultado)?\s*(normal|alterad[oa]|sem\s+altera[çc][õo]es|realizado|pendente)?/i },
+      { key: 'linguinha', label: 'Linguinha', re: /(?:teste\s+da\s+)?\blinguinha\b\s*(?::|com\s+resultado)?\s*(normal|sem\s+altera[çc][õo]es|alterad[oa]|realizado|pendente)?/i }
+    ];
+
+    for (const spec of triSpecs) {
+      if (new RegExp(`\\b${spec.key === 'coracaozinho' ? 'cora[çc][ãa]ozinho' : spec.key}\\b`, 'i').test(existingTriText)) {
+        continue;
+      }
+      const m = nonObjText.match(spec.re);
+      if (m) {
+        let val = (m[1] || '').trim();
+        if (!val) {
+          const lineWithMatch = nonObjText.split('\n').find(ln => spec.re.test(ln)) || '';
+          if (/\bnorma(?:l|is)\b/i.test(lineWithMatch) && !/\b(?:alterad|anormal|reteste|suspeit)\b/i.test(lineWithMatch)) {
+            val = 'normal';
+          }
+        }
+        if (val) {
+          triAdditions.push(`>> ${spec.label}: ${val}`);
+        }
+      }
+    }
+
+    if (triAdditions.length > 0) {
+      if (!triGroup) {
+        triGroup = { hashLine: '# Triagem neonatal:', subLines: [...triAdditions] };
+        headerGroups.push(triGroup);
+        headerLines.push('# Triagem neonatal:', ...triAdditions);
+      } else {
+        for (const ta of triAdditions) {
+          if (!triGroup.subLines.some(s => normSubKey(s) === normSubKey(ta))) {
+            triGroup.subLines.push(ta);
+            const idx = headerLines.findIndex(l => isTriHash(l));
+            if (idx >= 0) {
+              let insertPos = idx + 1;
+              while (insertPos < headerLines.length && /^[->>]/.test(headerLines[insertPos].trim())) insertPos++;
+              headerLines.splice(insertPos, 0, ta);
+            } else {
+              headerLines.push(ta);
+            }
+          }
+        }
+      }
+    }
+  };
+  extractPerinatalFallbackFromText(raw);
 
   // Se havia medicações com traço "- Omeprazol..." no cabeçalho antigo e não havia "# MUC:" preenchida, monta "# MUC:" automaticamente
   if (extractedMucFromDashLines.length > 0) {
