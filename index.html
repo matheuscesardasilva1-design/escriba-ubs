@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=20261202_119" />
+  <link rel="stylesheet" href="styles.css?v=20261202_120" />
   <script>
     (function() {
       try {
@@ -62,7 +62,7 @@
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </span>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-119</span>
+      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-120</span>
     </button>
 
     <nav class="nav-tabs">
@@ -903,6 +903,19 @@
         <div id="missingInfoStatusMsg" class="missing-finder-status" style="display: none;" role="status" aria-live="polite"></div>
       </div>
 
+      <!-- EVOLUÇÃO ANTERIOR VINCULADA (EDITÁVEL ANTES DE ATUALIZAR) -->
+      <details id="modalPrevConsultationBox" class="transcript-details">
+        <summary id="modalPrevConsultationSummary">Evolução anterior vinculada (clique para conferir/colar e Atualizar)</summary>
+        <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 8px;">
+          <textarea id="modalPrevConsultationEditor" class="textarea-box" rows="5" placeholder="Cole ou ajuste aqui a evolução anterior deste paciente antes de clicar em Atualizar..." autocomplete="off"></textarea>
+          <div style="display: flex; justify-content: flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnApplyPrevAndReprocess" title="Salvar evolução anterior acima e atualizar a evolução agora">
+              Aplicar evolução anterior e Atualizar
+            </button>
+          </div>
+        </div>
+      </details>
+
       <!-- REGISTRO BRUTO EM GAVETA DISCRETA -->
       <details id="rawTranscriptBox" class="transcript-details">
         <summary id="rawTranscriptSummary">Conferir registro literal completo</summary>
@@ -1369,9 +1382,9 @@
   <div class="toast" id="toastNotification" role="status" aria-live="polite"></div>
 
   <!-- SCRIPTS -->
-  <script src="templates.js?v=20261202_119"></script>
-  <script src="zscore.js?v=20261202_119"></script>
-  <script src="db.js?v=20261202_119"></script>
-  <script src="app.js?v=20261202_119"></script>
+  <script src="templates.js?v=20261202_120"></script>
+  <script src="zscore.js?v=20261202_120"></script>
+  <script src="db.js?v=20261202_120"></script>
+  <script src="app.js?v=20261202_120"></script>
 </body>
 </html>

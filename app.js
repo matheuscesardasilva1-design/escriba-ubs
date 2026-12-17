@@ -1868,7 +1868,9 @@
       consult.durationSeconds = finalSeconds;
       consult.examFileCount = attachedExams.length;
       consult.quickNotes = currentNotes;
-      consult.previousConsultationText = currentPrevConsult;
+      consult.previousConsultationText = wasContinuing
+        ? (currentPrevConsult || consult.previousConsultationText || '')
+        : currentPrevConsult;
       consult.preTranscribedExamsText = wasContinuing ? (currentPreTranscribedExams || consult.preTranscribedExamsText || '') : currentPreTranscribedExams;
       consult.zScoreSummary = currentZScore;
       const liveRefText = (document.getElementById('liveReferralResultEditor')?.value || '').trim();
@@ -4479,9 +4481,30 @@ REGRAS INVIOLÁVEIS:
     // 3. Por último (máxima atenção do modelo!), entrega a transcrição integral com âncoras de início/meio/fim
     //    (elimina o efeito "lost-in-the-middle" onde a IA lê o começo e pula a metade/final de consultas longas!)
     if (hasPreTranscribedDialogue) {
+      let prevReinforcementText = '';
+      if (consultation.previousConsultationText && consultation.previousConsultationText.trim()
+        && consultation.templateId !== 'telessaude' && consultation.templateId !== 'ditado_tecnico') {
+        const parsedPrevReinf = window.parsePreviousConsultationData
+          ? window.parsePreviousConsultationData(consultation.previousConsultationText)
+          : null;
+        if (parsedPrevReinf) {
+          if (parsedPrevReinf.hasExplicitHeaderLines && parsedPrevReinf.headerText) {
+            prevReinforcementText = [
+              parsedPrevReinf.headerText,
+              (parsedPrevReinf.promotedFromAvaliacao || []).join('\n')
+            ].filter(Boolean).join('\n');
+          } else {
+            prevReinforcementText = [
+              parsedPrevReinf.headerText,
+              (parsedPrevReinf.nonObjReferenceText || '').slice(0, 1800)
+            ].filter(Boolean).join('\n\n');
+          }
+        }
+      }
       const typedReinforcement = [
         consultation.zScoreSummary ? `DADOS ANTROPOMÉTRICOS / Z-SCORE / CÁLCULO OBSTÉTRICO DIGITADOS PELO MÉDICO (INCLUIR 100% NO TÍTULO/OBJETIVO/SUBJETIVO!):\n${consultation.zScoreSummary}` : '',
-        consultation.quickNotes && consultation.quickNotes.trim() ? `ANOTAÇÕES RÁPIDAS DIGITADAS PELO MÉDICO (INCLUIR 100% NA EVOLUÇÃO!):\n${consultation.quickNotes.trim()}` : ''
+        consultation.quickNotes && consultation.quickNotes.trim() ? `ANOTAÇÕES RÁPIDAS DIGITADAS PELO MÉDICO (INCLUIR 100% NA EVOLUÇÃO!):\n${consultation.quickNotes.trim()}` : '',
+        prevReinforcementText ? `DADOS PERMANENTES DA EVOLUÇÃO ANTERIOR (MANTER 100% NO CABEÇALHO "#" — COMORBIDADES, MUC, ALERGIAS, TABAGISMO, HISTÓRICO DO PARTO, TRIAGEM NEONATAL E VACINAS):\n${prevReinforcementText}` : ''
       ].filter(Boolean).join('\n\n');
       const anchoredTranscript = formatAnchoredTranscriptForPrompt(verbatimTranscript);
       parts.push({
@@ -6611,7 +6634,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     });
 
     // 4. Desagrupa "# VACINAS: DT: 15/10/2026 | DTPA: Pendente | ..." em linhas individuais "- Vacina: status"
-    text = text.replace(/^#\s*VACINAS:\s*([^\n]+)$/gim, (full, inlineContent) => {
+    text = text.replace(/^#\s*VACINAS:[ \t]*([^\n]+)$/gim, (full, inlineContent) => {
       const trimmed = inlineContent.trim();
       if (!trimmed) return '# VACINAS:';
       if (trimmed.includes('|')) {
@@ -6629,7 +6652,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     });
 
     // 5. Desagrupa "# SOROLOGIAS: 29/08/2026: TR HIV NR | ... | 27/10/2026: HTLV..." em uma linha "- DD/MM/AAAA: ..." por data
-    text = text.replace(/^#\s*SOROLOGIAS:\s*([^\n]+)$/gim, (full, inlineContent) => {
+    text = text.replace(/^#\s*SOROLOGIAS:[ \t]*([^\n]+)$/gim, (full, inlineContent) => {
       const trimmed = inlineContent.trim();
       if (!trimmed) return '# SOROLOGIAS:';
       // Quebra sempre que houver "| DD/MM/AAAA:" (nova data de sorologia na mesma linha)
@@ -6781,12 +6804,26 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
           if (isStructuralKey) {
             // 1) Se um campo estrutural de linha única (ex.: # Tabagista: nega, # Alergias: dipirona, # TS: O positivo) ficou em branco na evolução nova, restaura o valor anterior!
-            const kvMatch = block.main.match(/^#\s*(TS|TABAGISTA|ALERGIAS|CONSULTA\s+ODONTOLOGIA)\s*:\s*(.+)$/i);
+            const kvMatch = block.main.match(/^#\s*(TS|TABAGISTA|ALERGIAS?|CONSULTA\s+ODONTOLOGIA)\s*:\s*(.+)$/i);
             if (kvMatch && kvMatch[2].trim()) {
               const keyName = kvMatch[1].trim();
-              const emptyKeyRe = new RegExp(`^#\\s*${keyName.replace(/\s+/g, '\\s+')}\\s*:\\s*$`, 'im');
+              const prevValTrim = kvMatch[2].trim();
+              const emptyKeyRe = new RegExp(`^#[ \\t]*${keyName.replace(/\s+/g, '\\s+')}[ \\t]*:[ \\t]*$`, 'im');
               if (emptyKeyRe.test(headerPart)) {
                 headerPart = headerPart.replace(emptyKeyRe, block.main);
+              } else if (/^Alergias?$/i.test(keyName) && !/^(?:nega|sem|nenhuma?)\b/i.test(prevValTrim)) {
+                const normTodayAlg = `${rawTranscript || ''}\n${quickNotes || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                const deniesAllergyToday = /\b(?:nega\s+alergias?|sem\s+alergias?|nao\s+tem\s+alergias?)\b/i.test(normTodayAlg);
+                if (!deniesAllergyToday && /^#\s*Alergias?\s*:\s*(?:Nega|Sem\s+alergias?|Nenhuma?)\.?\s*$/im.test(headerPart)) {
+                  headerPart = headerPart.replace(/^#\s*Alergias?\s*:\s*(?:Nega|Sem\s+alergias?|Nenhuma?)\.?\s*$/im, block.main);
+                }
+              }
+            }
+            const vacInlineMatch = block.main.match(/^#\s*Vacinas?\s*:\s*(\S.*)$/i);
+            if (vacInlineMatch && vacInlineMatch[1].trim()) {
+              const emptyVacRe = /^#\s*Vacinas?\s*:\s*(?=\n(?:#|\s*$)|$)/im;
+              if (emptyVacRe.test(headerPart)) {
+                headerPart = headerPart.replace(emptyVacRe, `# Vacinas:\n- ${vacInlineMatch[1].trim()}`);
               }
             }
 
@@ -7050,7 +7087,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             continue;
           }
         }
-        if (tr.startsWith('-') && !/^#\s*(?:VACINAS|SOROLOGIAS|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+DO\s+(?:PARTO|NASCIMENTO)|ANTECEDENTES\s+PERINATAIS|TRIAGEM\s+NEONATAL)/i.test(currentHSection)) {
+        if (tr.startsWith('-') && !/^#\s*(?:VACINAS|SOROLOGIAS|HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+(?:DO\s+(?:PARTO|NASCIMENTO)|PERINATAIS)|ANTECEDENTES\s+(?:PERINATAIS|DO\s+PARTO)|PARTO\b|NASCIMENTO\b|TRIAGEM\s+NEONATAL)/i.test(currentHSection)) {
           const isLooseMedicationSubline = /^-\s*[A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+){0,2}\s+\d+(?:[.,]\d+)?\s*(?:mg|mcg|g|ui|ml|%)\b/i.test(tr)
             || /\b\([0-9]+\s*-\s*[0-9]+\s*-\s*[0-9]+\)/.test(tr);
           if (isLooseMedicationSubline) {
@@ -7096,11 +7133,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const prevMucValOnly = prevMucHeaderLine.replace(/^(?:#\s*MUC\s*:|Medica[çc][õo]es\s+em\s+uso\s*:)\s*/i, '').trim();
           const normMucEvidence = `${rawTranscript || ''}\n${quickNotes || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
           const deniesAllMucNow = /\b(?:nao\s+(?:toma|tomo|usa|uso|faz\s+uso\s+de)\s+(?:nenhum(?:a)?\s+)?(?:remedio|medicacao|medicamento)(?:\s+(?:continu|de\s+uso\s+continuo))?|nega\s+(?:muc|uso\s+de\s+medicac))/i.test(normMucEvidence);
-          if (prevMucValOnly && !deniesAllMucNow) {
-            if (/^#\s*MUC\s*:\s*$/im.test(cleanHeader)) {
-              cleanHeader = cleanHeader.replace(/^#\s*MUC\s*:\s*$/im, `# MUC: ${prevMucValOnly}`);
-            } else if (/^Medica[çc][õo]es\s+em\s+uso\s*:\s*$/im.test(cleanHeader)) {
-              cleanHeader = cleanHeader.replace(/^Medica[çc][õo]es\s+em\s+uso\s*:\s*$/im, `Medicações em uso: ${prevMucValOnly}`);
+            if (prevMucValOnly && !/^(?:nega|nenhuma?|sem\s+medica[çc][õo]es|n[ãa]o\s+usa)\b/i.test(prevMucValOnly) && !deniesAllMucNow) {
+            if (/^#[ \t]*MUC[ \t]*:[ \t]*(?:(?:Nega|Nenhuma?|Sem\s+medica[çc][õo]es)\.?[ \t]*)?$/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^#[ \t]*MUC[ \t]*:[ \t]*(?:(?:Nega|Nenhuma?|Sem\s+medica[çc][õo]es)\.?[ \t]*)?$/im, `# MUC: ${prevMucValOnly}`);
+            } else if (/^Medica[çc][õo]es\s+em\s+uso[ \t]*:[ \t]*(?:(?:Nega|Nenhuma?|Sem\s+medica[çc][õo]es)\.?[ \t]*)?$/im.test(cleanHeader)) {
+              cleanHeader = cleanHeader.replace(/^Medica[çc][õo]es\s+em\s+uso[ \t]*:[ \t]*(?:(?:Nega|Nenhuma?|Sem\s+medica[çc][õo]es)\.?[ \t]*)?$/im, `Medicações em uso: ${prevMucValOnly}`);
             }
           }
         }
@@ -10887,6 +10924,18 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     }
     updateVdPendenciesConvertButtonVisibility(editor ? editor.value : '');
 
+    const modalPrevEl = document.getElementById('modalPrevConsultationEditor');
+    const modalPrevSumEl = document.getElementById('modalPrevConsultationSummary');
+    const prevSavedStr = String(consult.previousConsultationText || '').trim();
+    if (modalPrevEl) {
+      modalPrevEl.value = prevSavedStr;
+    }
+    if (modalPrevSumEl) {
+      modalPrevSumEl.textContent = prevSavedStr
+        ? `Evolução anterior vinculada (${prevSavedStr.length} caracteres — usada ao Atualizar)`
+        : 'Evolução anterior vinculada (nenhuma colada — clique para colar e Atualizar)';
+    }
+
     const rawBox = document.getElementById('rawTranscriptBox');
     const rawTextEl = document.getElementById('rawTranscriptText');
     const rawSummaryEl = document.getElementById('rawTranscriptSummary');
@@ -13030,6 +13079,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (!state.activeConsultationId) return;
       const c = await window.ScribeDB.getConsultation(state.activeConsultationId);
       if (c) {
+        const modalPrevEl = document.getElementById('modalPrevConsultationEditor');
+        if (modalPrevEl) {
+          c.previousConsultationText = modalPrevEl.value.trim();
+        }
         const tplSelect = document.getElementById('modalChangeConsultationTemplate');
         const soapSelect = document.getElementById('modalChangeSoapSubtype');
         const interSelect = document.getElementById('modalChangeInterconsultaSubtype');
@@ -13114,6 +13167,29 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     document.getElementById('btnReprocessWithNewTemplate')?.addEventListener('click', triggerReprocessCurrent);
     document.getElementById('btnReprocessConsultation')?.addEventListener('click', triggerReprocessCurrent);
+    document.getElementById('btnApplyPrevAndReprocess')?.addEventListener('click', triggerReprocessCurrent);
+
+    let modalPrevSaveTimer = null;
+    document.getElementById('modalPrevConsultationEditor')?.addEventListener('input', (e) => {
+      const val = e.target.value || '';
+      const trimmedLen = val.trim().length;
+      const sumEl = document.getElementById('modalPrevConsultationSummary');
+      if (sumEl) {
+        sumEl.textContent = trimmedLen > 0
+          ? `Evolução anterior vinculada (${trimmedLen} caracteres — usada ao Atualizar)`
+          : 'Evolução anterior vinculada (nenhuma colada — clique para colar e Atualizar)';
+      }
+      const activeId = state.activeConsultationId;
+      if (!activeId) return;
+      clearTimeout(modalPrevSaveTimer);
+      modalPrevSaveTimer = setTimeout(async () => {
+        const target = await window.ScribeDB.getConsultation(activeId);
+        if (target) {
+          target.previousConsultationText = val.trim();
+          await window.ScribeDB.saveConsultation(target);
+        }
+      }, 350);
+    });
     document.getElementById('btnCancelLiveProcessing')?.addEventListener('click', () => {
       cancelConsultationProcessing(activeProcessingConsultId || state.activeProcessingProgress?.consultId || state.activeConsultationId);
     });
