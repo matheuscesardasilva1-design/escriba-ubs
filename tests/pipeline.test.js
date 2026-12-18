@@ -2597,6 +2597,362 @@
     assert(resNoPunct.auditAlerts.some(a => /Parte 2\/3/i.test(a)), 'Se persistir no-end-punct, alerta da Parte 2/3 deve permanecer visível');
   });
 
+  // CENÁRIO AH: getTodayConsultationsForBatch (data local estrita, exclusão de ativas, elegíveis vs puladas e ordem cronológica)
+  await runScenario('Cenário AH — getTodayConsultationsForBatch filtra apenas hoje (data local), exclui ativas e ordena cronologicamente', async () => {
+    const fixedNow = new Date(2026, 11, 18, 14, 30, 0);
+    const tsTodayMorning = new Date(2026, 11, 18, 8, 15, 0).getTime();
+    const tsTodayNoon = new Date(2026, 11, 18, 12, 5, 0).getTime();
+    const tsTodayLate = new Date(2026, 11, 18, 13, 45, 0).getTime();
+    const tsYesterday = new Date(2026, 11, 17, 23, 55, 0).getTime();
+    const tsTomorrow = new Date(2026, 11, 19, 0, 10, 0).getTime();
+
+    const sampleList = [
+      { id: 'c_yesterday', createdAt: tsYesterday, status: 'done', rawTranscript: 'Médico: Consulta de ontem completa.', chunkCount: 5 },
+      { id: 'c_tomorrow', createdAt: tsTomorrow, status: 'done', rawTranscript: 'Médico: Consulta de amanhã sintética.', chunkCount: 5 },
+      { id: 'c_today_rec', createdAt: tsTodayMorning - 1000, status: 'recording', rawTranscript: 'Médico: Em gravação ainda.', chunkCount: 2 },
+      { id: 'c_today_up', createdAt: tsTodayMorning - 500, status: 'uploading', rawTranscript: 'Médico: Enviando no momento.', chunkCount: 2 },
+      { id: 'c_today_queued', createdAt: tsTodayMorning - 250, status: 'queued', rawTranscript: 'Médico: Na fila aguardando.', chunkCount: 2 },
+      { id: 'c_today_no_text', createdAt: tsTodayMorning + 100, status: 'done', rawTranscript: 'curto', chunkCount: 0 },
+      { id: 'c_today_late', createdAt: tsTodayLate, status: 'done', rawTranscript: '[MÉDICO]: Consulta mais tarde hoje com queixa respiratória.', chunkCount: 0, audioDeleted: true },
+      { id: 'c_today_early', createdAt: tsTodayMorning, status: 'done', rawTranscript: '[MÉDICO]: Consulta da manhã hoje com queixa pressórica.', chunkCount: 4, audioBytes: 4096 },
+      { id: 'c_today_mid_audio_only', createdAt: tsTodayNoon, status: 'error', rawTranscript: '', chunkCount: 2, audioBytes: 2048 }
+    ];
+
+    const reorg = hooks.getTodayConsultationsForBatch(sampleList, fixedNow, 'reorganize', null);
+    assertEqual(reorg.dateKey, '2026-12-18', 'dateKey deve refletir YYYY-MM-DD local de nowDate');
+    assertEqual(reorg.todayTotal, 7, 'Deve contar apenas as 7 consultas de hoje (excluindo ontem e amanhã)');
+    assertEqual(reorg.eligible.map(c => c.id).join(','), 'c_today_early,c_today_late', 'Reorganize deve selecionar somente elegíveis de hoje em ordem cronológica ascendente');
+    assertEqual(reorg.skipped.length, 5, 'Deve registrar 5 puladas hoje (recording, uploading, queued, no-transcript x2)');
+    assert(!reorg.eligible.some(c => c.id === 'c_yesterday' || c.id === 'c_tomorrow'), 'Nunca deve incluir consultas de outros dias');
+
+    const savedMap = {
+      c_today_early: { chunkCount: 4, totalBytes: 4096 },
+      c_today_mid_audio_only: { chunkCount: 2, totalBytes: 2048 }
+    };
+    const retrans = hooks.getTodayConsultationsForBatch(sampleList, fixedNow, 'retranscribe', savedMap);
+    assertEqual(retrans.eligible.map(c => c.id).join(','), 'c_today_early,c_today_mid_audio_only', 'Retranscribe deve selecionar apenas consultas de hoje com áudio no savedAudioMap em ordem cronológica');
+    assertEqual(retrans.skipped.length, 5, 'Retranscribe deve pular as sem áudio ou em status ativo');
+
+    const retransNoMap = hooks.getTodayConsultationsForBatch(sampleList, fixedNow, 'retranscribe', null);
+    assertEqual(retransNoMap.eligible.map(c => c.id).join(','), 'c_today_early,c_today_mid_audio_only', 'Fallback sem savedAudioMap também deve filtrar áudio salvo em ordem cronológica');
+  });
+
+  // CENÁRIO AI: runTodayBatchReprocess('reorganize') — somente Etapa 2, zero chamadas à Etapa 1, backup + sanitização
+  await runScenario('Cenário AI — runTodayBatchReprocess(reorganize) roda só Etapa 2 sequencialmente, grava previousEvolutionBackup e sanitiza cabeçalho/SOAP', async () => {
+    setupTwoSyntheticKeys();
+    idbStores.consultations.clear();
+    idbStores.audio_chunks.clear();
+    idbStores.exam_files.clear();
+
+    const now = new Date();
+    const todayBase = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9, 0, 0).getTime();
+    const yesterdayTs = todayBase - 24 * 60 * 60 * 1000;
+
+    const c1 = {
+      id: 'batch_reorg_1',
+      patientLabel: 'Paciente Lote 1',
+      templateId: 'geral',
+      templateName: 'Consulta Geral (SOAP)',
+      status: 'done',
+      durationSeconds: 180,
+      rawTranscript: '[MÉDICO]: Bom dia, como está a dor lombar hoje? [PACIENTE]: Melhorou após repouso, sem febre, nega alergias medicamentosas.',
+      previousConsultationText: '# MUC: Losartana 50mg 1x/dia\n# Tabagista: Nega\n# Alergias: Nega\n\nSUBJETIVO\nConsulta prévia.',
+      evolutionText: 'Evolução antiga 1 para backup',
+      createdAt: todayBase,
+      updatedAt: todayBase
+    };
+    const c2 = {
+      id: 'batch_reorg_2',
+      patientLabel: 'Paciente Lote 2',
+      templateId: 'geral',
+      templateName: 'Consulta Geral (SOAP)',
+      status: 'done',
+      durationSeconds: 210,
+      rawTranscript: '[MÉDICO]: Recomendo repouso relativo e hidratação oral adequada nesta semana. Alguma dúvida? [PACIENTE]: Não.',
+      previousConsultationText: '',
+      evolutionText: 'Evolução antiga 2 para backup',
+      createdAt: todayBase + 600000,
+      updatedAt: todayBase + 600000
+    };
+    const cSkipped = {
+      id: 'batch_reorg_skip',
+      patientLabel: 'Paciente Sem Transcrição',
+      templateId: 'geral',
+      status: 'done',
+      rawTranscript: '',
+      evolutionText: 'Evolução intocada sem transcrição',
+      createdAt: todayBase + 900000,
+      updatedAt: todayBase + 900000
+    };
+    const cYesterday = {
+      id: 'batch_reorg_yesterday',
+      patientLabel: 'Paciente Ontem',
+      templateId: 'geral',
+      status: 'done',
+      rawTranscript: '[MÉDICO]: Diálogo de ontem preservado.',
+      evolutionText: 'Evolução de ontem intocada',
+      createdAt: yesterdayTs,
+      updatedAt: yesterdayTs
+    };
+    for (const c of [c1, c2, cSkipped, cYesterday]) {
+      await window.ScribeDB.saveConsultation(c);
+    }
+
+    let stage1AudioCalls = 0;
+    let stage2TextCalls = 0;
+    const processedOrder = [];
+    globalThis.fetch = async (url, init) => {
+      if (url.includes('/v1beta/models?')) {
+        return makeMockResponse(200, {
+          models: [{ name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 }]
+        });
+      }
+      const body = JSON.parse(init.body);
+      const allParts = (body.contents || []).flatMap(ct => ct.parts || []);
+      const hasAudioPart = allParts.some(p => Boolean(p.inlineData || p.fileData));
+      if (hasAudioPart) {
+        stage1AudioCalls++;
+      } else {
+        stage2TextCalls++;
+      }
+      const fullPrompt = allParts.map(p => p.text || '').join('\n');
+      const isSecond = fullPrompt.includes('hidratação oral adequada');
+      processedOrder.push(isSecond ? 'batch_reorg_2' : 'batch_reorg_1');
+      const evoOut = isSecond
+        ? '## DEMANDA ESPONTÂNEA ##\n# MUC: Nega\n# Tabagista: Nega\n# Alergias:\n\nSUBJETIVO\nComparece para orientação de rotina.\n\nOBJETIVO\nBEG, LOC, MUC.\n\nAVALIAÇÃO\nRotina clínica.\n\nCONDUTA\nOrientações gerais.'
+        : '## DEMANDA ESPONTÂNEA ##\n# MUC: Losartana 50mg 1x/dia\n# Tabagista: Nega\n# Alergias: Nega\n\nSUBJETIVO\nDor lombar em melhora.\n\nOBJETIVO\nBEG, LOC, MUC.\n\nAVALIAÇÃO\nLombalgia mecânica.\n\nCONDUTA\nManter medidas clínicas.';
+      return makeMockResponse(200, {
+        candidates: [{
+          finishReason: 'STOP',
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                evolucao_completa: evoOut,
+                codigos_cid_ciap: ['M54.5'],
+                alertas_auditoria: []
+              })
+            }]
+          }
+        }],
+        usageMetadata: { totalTokenCount: 150 }
+      });
+    };
+
+    const summary = await hooks.runTodayBatchReprocess('reorganize', { nowDate: now, silentUi: true });
+    assertEqual(stage1AudioCalls, 0, 'Modo reorganize NÃO pode fazer nenhuma chamada à Etapa 1 com áudio');
+    assertEqual(stage2TextCalls, 2, 'Modo reorganize deve chamar apenas Etapa 2 para as 2 consultas elegíveis');
+    assertEqual(processedOrder.join(','), 'batch_reorg_1,batch_reorg_2', 'Lote deve rodar em ordem cronológica ascendente');
+    assertEqual(summary.updated, 2, 'summary.updated deve ser 2');
+    assertEqual(summary.skipped, 1, 'summary.skipped deve ser 1');
+    assertEqual(summary.failed, 0, 'summary.failed deve ser 0');
+
+    const saved1 = await window.ScribeDB.getConsultation('batch_reorg_1');
+    const saved2 = await window.ScribeDB.getConsultation('batch_reorg_2');
+    const savedSkip = await window.ScribeDB.getConsultation('batch_reorg_skip');
+    const savedYesterday = await window.ScribeDB.getConsultation('batch_reorg_yesterday');
+
+    assertEqual(saved1.previousEvolutionBackup, 'Evolução antiga 1 para backup', 'Consulta 1 deve guardar backup da evolução anterior antes de sobrescrever');
+    assert(saved1.previousEvolutionBackupAt > 0, 'Consulta 1 deve registrar previousEvolutionBackupAt');
+    assert(saved1.evolutionText.includes('# MUC: Losartana 50mg 1x/dia'), 'Consulta 1 deve manter # MUC do histórico');
+    assertEqual(saved1.rawTranscript, c1.rawTranscript, 'Modo reorganize deve preservar rawTranscript');
+    assertEqual(saved1.previousConsultationText, c1.previousConsultationText, 'Modo reorganize deve preservar previousConsultationText');
+
+    assertEqual(saved2.previousEvolutionBackup, 'Evolução antiga 2 para backup', 'Consulta 2 deve guardar backup da evolução anterior');
+    assert(!/#\s*MUC:\s*Nega\b/i.test(saved2.evolutionText), 'Sanitização pós-Etapa 2 deve limpar falso "# MUC: Nega" gerado por encerramento');
+    assert(!/#\s*Tabagista:\s*Nega\b/i.test(saved2.evolutionText), 'Sanitização pós-Etapa 2 deve limpar falso "# Tabagista: Nega" não citado na transcrição');
+    assert(saved2.evolutionText.includes('BEG, LOC, MUC'), 'Baseline OBJETIVO deve ser preservado');
+
+    assertEqual(savedSkip.evolutionText, 'Evolução intocada sem transcrição', 'Consulta pulada não pode ser alterada');
+    assertEqual(savedYesterday.evolutionText, 'Evolução de ontem intocada', 'Consulta de ontem não pode ser alterada');
+  });
+
+  // CENÁRIO AJ: runTodayBatchReprocess('retranscribe') — estritamente 1 por vez + resiliência a erro preservando evolução original
+  await runScenario('Cenário AJ — runTodayBatchReprocess(retranscribe) roda 1 por vez, preserva evolução original em falha e continua demais', async () => {
+    setupTwoSyntheticKeys();
+    idbStores.consultations.clear();
+    idbStores.audio_chunks.clear();
+    idbStores.exam_files.clear();
+
+    const now = new Date();
+    const todayBase = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 10, 0, 0).getTime();
+
+    const cFail = {
+      id: 'batch_retrans_fail',
+      patientLabel: 'Paciente Falha',
+      templateId: 'geral',
+      templateName: 'Consulta Geral (SOAP)',
+      status: 'done',
+      durationSeconds: 40,
+      chunkCount: 0,
+      audioBytes: 0,
+      evolutionText: 'EVOLUÇÃO ORIGINAL SEGURA DA CONSULTA 1',
+      rawTranscript: '[MÉDICO]: Transcrição original 1 preservada.',
+      createdAt: todayBase,
+      updatedAt: todayBase
+    };
+    const cOk = {
+      id: 'batch_retrans_ok',
+      patientLabel: 'Paciente Sucesso',
+      templateId: 'geral',
+      templateName: 'Consulta Geral (SOAP)',
+      status: 'done',
+      durationSeconds: 45,
+      chunkCount: 0,
+      audioBytes: 0,
+      evolutionText: 'EVOLUÇÃO ANTERIOR DA CONSULTA 2',
+      rawTranscript: '[MÉDICO]: Transcrição antiga 2.',
+      createdAt: todayBase + 300000,
+      updatedAt: todayBase + 300000
+    };
+    await window.ScribeDB.saveConsultation(cFail);
+    await window.ScribeDB.saveConsultation(cOk);
+    await window.ScribeDB.saveAudioChunk('batch_retrans_fail', 0, new MockBlob([new Uint8Array(4096)], { type: 'audio/webm' }), 'audio/webm');
+    await window.ScribeDB.saveAudioChunk('batch_retrans_ok', 0, new MockBlob([new Uint8Array(4096)], { type: 'audio/webm' }), 'audio/webm');
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let consultIdx = 0;
+    globalThis.fetch = async (url, init) => {
+      if (url.includes('/v1beta/models?')) {
+        return makeMockResponse(200, {
+          models: [{ name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 }]
+        });
+      }
+      inFlight++;
+      if (inFlight > maxInFlight) maxInFlight = inFlight;
+      try {
+        await new Promise(r => setTimeout(r, 15));
+        const body = JSON.parse(init.body);
+        const allParts = (body.contents || []).flatMap(ct => ct.parts || []);
+        const hasAudioPart = allParts.some(p => Boolean(p.inlineData || p.fileData));
+        if (consultIdx === 0 && hasAudioPart) {
+          return makeMockResponse(400, { error: { message: 'Falha sintética não recuperável no teste' } });
+        }
+        if (hasAudioPart) {
+          return makeMockResponse(200, {
+            candidates: [{
+              finishReason: 'STOP',
+              content: { parts: [{ text: '[MÉDICO]: Como está o controle glicêmico? [PACIENTE]: Estável com metformina 850mg.' }] }
+            }],
+            usageMetadata: { totalTokenCount: 110 }
+          });
+        }
+        return makeMockResponse(200, {
+          candidates: [{
+            finishReason: 'STOP',
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  evolucao_completa: '## SEGUIMENTO ##\n# MUC: Metformina 850mg\n\nSUBJETIVO\nControle glicêmico estável.\n\nOBJETIVO\nBEG, LOC, MUC.\n\nAVALIAÇÃO\nDiabetes tipo 2 compensado.\n\nCONDUTA\nManter metformina 850mg.',
+                  codigos_cid_ciap: ['E11'],
+                  alertas_auditoria: []
+                })
+              }]
+            }
+          }],
+          usageMetadata: { totalTokenCount: 140 }
+        });
+      } finally {
+        inFlight--;
+      }
+    };
+
+    const summary = await hooks.runTodayBatchReprocess('retranscribe', {
+      nowDate: now,
+      silentUi: true,
+      onItemDone: () => { consultIdx++; }
+    });
+
+    assertEqual(maxInFlight, 1, 'Retranscrição em lote deve rodar estritamente 1 requisição/consulta por vez');
+    assertEqual(summary.total, 2, 'Duas consultas com áudio elegíveis');
+    assertEqual(summary.failed, 1, 'Consulta 1 deve contabilizar 1 falha');
+    assertEqual(summary.updated, 1, 'Consulta 2 deve concluir e atualizar após falha da consulta 1');
+
+    const savedFail = await window.ScribeDB.getConsultation('batch_retrans_fail');
+    const savedOk = await window.ScribeDB.getConsultation('batch_retrans_ok');
+    assertEqual(savedFail.evolutionText, 'EVOLUÇÃO ORIGINAL SEGURA DA CONSULTA 1', 'Falha não pode sobrescrever nem apagar evolução original');
+    assertEqual(savedFail.rawTranscript, '[MÉDICO]: Transcrição original 1 preservada.', 'Falha não deve corromper rawTranscript original');
+    assertEqual(savedOk.previousEvolutionBackup, 'EVOLUÇÃO ANTERIOR DA CONSULTA 2', 'Consulta 2 deve salvar backup antes de sobrescrever');
+    assert(savedOk.evolutionText.includes('Controle glicêmico estável'), 'Consulta 2 deve conter nova evolução retranscrita');
+  });
+
+  // CENÁRIO AK: Cancelamento no meio do lote interrompe após a consulta atual preservando as já concluídas
+  await runScenario('Cenário AK — cancelTodayBatchReprocess interrompe após consulta atual preservando concluídas', async () => {
+    setupTwoSyntheticKeys();
+    idbStores.consultations.clear();
+    idbStores.audio_chunks.clear();
+    idbStores.exam_files.clear();
+
+    const now = new Date();
+    const todayBase = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 11, 0, 0).getTime();
+
+    for (let i = 1; i <= 3; i++) {
+      await window.ScribeDB.saveConsultation({
+        id: `batch_cancel_${i}`,
+        patientLabel: `Paciente Cancel ${i}`,
+        templateId: 'geral',
+        templateName: 'Consulta Geral (SOAP)',
+        status: 'done',
+        durationSeconds: 120,
+        rawTranscript: `[MÉDICO]: Queixa clínica ${i}? [PACIENTE]: Evolução detalhada do paciente número ${i} hoje.`,
+        evolutionText: `Evolução prévia ${i}`,
+        createdAt: todayBase + i * 60000,
+        updatedAt: todayBase + i * 60000
+      });
+    }
+
+    const calledTexts = [];
+    globalThis.fetch = async (url, init) => {
+      if (url.includes('/v1beta/models?')) {
+        return makeMockResponse(200, {
+          models: [{ name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 }]
+        });
+      }
+      const body = JSON.parse(init.body);
+      const txt = (body.contents || []).flatMap(c => c.parts || []).map(p => p.text || '').join('\n');
+      calledTexts.push(txt);
+      return makeMockResponse(200, {
+        candidates: [{
+          finishReason: 'STOP',
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                evolucao_completa: '## DEMANDA ESPONTÂNEA ##\n\nSUBJETIVO\nAtualizada 1.\n\nOBJETIVO\nBEG, LOC, MUC.\n\nAVALIAÇÃO\nEstável.\n\nCONDUTA\nOrientado.',
+                codigos_cid_ciap: ['Z00'],
+                alertas_auditoria: []
+              })
+            }]
+          }
+        }],
+        usageMetadata: { totalTokenCount: 100 }
+      });
+    };
+
+    const summary = await hooks.runTodayBatchReprocess('reorganize', {
+      nowDate: now,
+      silentUi: true,
+      onItemDone: ({ index }) => {
+        if (index === 0) {
+          const cancelledOk = hooks.cancelTodayBatchReprocess();
+          assertEqual(cancelledOk, true, 'cancelTodayBatchReprocess deve retornar true enquanto lote está ativo');
+        }
+      }
+    });
+
+    assertEqual(summary.cancelled, true, 'summary.cancelled deve ser true');
+    assertEqual(summary.updated, 1, 'Somente a 1ª consulta concluída antes do cancelamento deve atualizar');
+    assertEqual(calledTexts.length, 1, 'Consultas 2 e 3 não devem ser enviadas após cancelamento');
+    assertEqual(hooks.getBatchReprocessStateForTest().running, false, 'Estado do lote deve voltar para running=false após cancelar');
+
+    const c1After = await window.ScribeDB.getConsultation('batch_cancel_1');
+    const c2After = await window.ScribeDB.getConsultation('batch_cancel_2');
+    const c3After = await window.ScribeDB.getConsultation('batch_cancel_3');
+    assertEqual(c1After.previousEvolutionBackup, 'Evolução prévia 1', '1ª consulta concluída deve manter backup');
+    assert(c1After.evolutionText.includes('Atualizada 1'), '1ª consulta deve preservar atualização concluída');
+    assertEqual(c2After.evolutionText, 'Evolução prévia 2', '2ª consulta deve permanecer intacta após cancelamento');
+    assertEqual(c3After.evolutionText, 'Evolução prévia 3', '3ª consulta deve permanecer intacta após cancelamento');
+  });
+
   const failed = results.filter(r => r.status !== 'PASS');
   log(`\nRESUMO: ${results.length - failed.length}/${results.length} cenários passaram.`);
   if (failed.length > 0) {

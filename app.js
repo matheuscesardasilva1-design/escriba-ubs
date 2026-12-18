@@ -3963,7 +3963,7 @@ REGRAS INVIOLÁVEIS:
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261218_124', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261218_125', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -4872,7 +4872,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     let hasAudioAttached = false;
     let audioPartsPrepared = false;
 
-    const validLocalChunks = await getValidLocalAudioChunks(consultation);
+    const forceStage2Only = Boolean(consultation && consultation._forceStage2Only);
+    const validLocalChunks = forceStage2Only ? [] : await getValidLocalAudioChunks(consultation);
     if (validLocalChunks.length > 0) {
       if (consultation.isMultiFileExternalAudio) {
         for (const rec of validLocalChunks) {
@@ -4888,7 +4889,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
       }
     }
-    if (!hasAudioAttached && consultation.remoteFileUri) {
+    if (!forceStage2Only && !hasAudioAttached && consultation.remoteFileUri) {
       hasAudioAttached = true;
     }
 
@@ -4972,9 +4973,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     // Se a Etapa 1 já foi concluída anteriormente para este áudio (ex.: Etapa 1 ok, Etapa 2 deu 503 temporário e está retentando),
     // reaproveita a transcrição salva e pula direto para a Etapa 2 — economiza tempo e cota!
-    const hasAlreadyCompletedStage1 = isStage1TranscriptComplete(consultation);
+    const hasAlreadyCompletedStage1 = forceStage2Only
+      ? Boolean(String(consultation.rawTranscript || '').trim().length >= 15)
+      : isStage1TranscriptComplete(consultation);
     if (hasAlreadyCompletedStage1) {
       verbatimTranscript = String(consultation.rawTranscript || '').trim();
+      if (forceStage2Only) {
+        stage1CompleteFlag = consultation._stage1Complete !== false;
+        diagTelemetry.stage1Chars = verbatimTranscript.length;
+      }
       if (consultation._diagTelemetry) {
         diagTelemetry.stage1Model = consultation._diagTelemetry.stage1Model || '';
         diagTelemetry.stage1KeySlot = consultation._diagTelemetry.stage1KeySlot || '';
@@ -13164,6 +13171,450 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     out.innerHTML = lines.map(l => escapeHtml(l)).join('<br>');
   }
 
+  function getLocalDateKeyForBatch(inputDate) {
+    if (inputDate === null || inputDate === undefined || inputDate === '') return '';
+    const dt = (inputDate instanceof Date) ? inputDate : new Date(inputDate);
+    if (!(dt instanceof Date) || Number.isNaN(dt.getTime())) return '';
+    const yyyy = dt.getFullYear();
+    const mm = String(dt.getMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function getTodayConsultationsForBatch(consultations, nowDate = new Date(), mode = 'reorganize', savedAudioMap = null) {
+    const normalizedMode = (mode === 'retranscribe') ? 'retranscribe' : 'reorganize';
+    const targetDateKey = getLocalDateKeyForBatch(nowDate instanceof Date ? nowDate : new Date(nowDate || Date.now()));
+    const list = Array.isArray(consultations) ? consultations : [];
+    const eligible = [];
+    const skipped = [];
+    let todayTotal = 0;
+
+    for (const c of list) {
+      if (!c || !c.id) continue;
+      const itemDateKey = getLocalDateKeyForBatch(c.createdAt || c.updatedAt);
+      if (!targetDateKey || itemDateKey !== targetDateKey) continue;
+      todayTotal++;
+
+      if (c.status === 'recording' || c.status === 'uploading' || c.status === 'queued') {
+        skipped.push({ consultation: c, reason: `status-${c.status}` });
+        continue;
+      }
+
+      if (normalizedMode === 'reorganize') {
+        const hasTranscript = String(c.rawTranscript || '').trim().length >= 15;
+        if (hasTranscript) {
+          eligible.push(c);
+        } else {
+          skipped.push({ consultation: c, reason: 'no-transcript' });
+        }
+      } else {
+        const audioInfo = (savedAudioMap && typeof savedAudioMap === 'object') ? savedAudioMap[c.id] : null;
+        const hasAudioFromMap = Boolean(audioInfo && ((audioInfo.chunkCount || 0) > 0 || (audioInfo.totalBytes || 0) > 0));
+        const hasAudioFallback = (savedAudioMap === null || savedAudioMap === undefined)
+          && Boolean(!c.audioDeleted && ((c.chunkCount || 0) > 0 || (c.audioBytes || 0) > 0 || c.hasAudio));
+        if (hasAudioFromMap || hasAudioFallback || Boolean(c.remoteFileUri)) {
+          eligible.push(c);
+        } else {
+          skipped.push({ consultation: c, reason: 'no-audio' });
+        }
+      }
+    }
+
+    eligible.sort((a, b) => {
+      const ta = Number(a.createdAt || a.updatedAt || 0);
+      const tb = Number(b.createdAt || b.updatedAt || 0);
+      if (ta !== tb) return ta - tb;
+      return String(a.id).localeCompare(String(b.id));
+    });
+
+    return {
+      dateKey: targetDateKey,
+      mode: normalizedMode,
+      todayTotal,
+      eligible,
+      skipped
+    };
+  }
+
+  const batchReprocessState = {
+    running: false,
+    cancelRequested: false,
+    mode: '',
+    total: 0,
+    currentIndex: 0,
+    updated: 0,
+    skipped: 0,
+    failed: 0,
+    currentConsultId: null,
+    currentPatientLabel: '',
+    lastSummary: null
+  };
+
+  function updateBatchReprocessUI() {
+    const btnMain = document.getElementById('btnBatchReprocessToday');
+    const btnCancel = document.getElementById('btnCancelBatchReprocessToday');
+    if (batchReprocessState.running) {
+      const verb = batchReprocessState.mode === 'retranscribe' ? 'Retranscrevendo' : 'Reorganizando';
+      const idx = Math.max(1, batchReprocessState.currentIndex || 1);
+      const total = Math.max(1, batchReprocessState.total || 1);
+      if (btnMain) {
+        btnMain.textContent = batchReprocessState.cancelRequested
+          ? `${verb} ${idx}/${total} (cancelando...)`
+          : `${verb} ${idx}/${total}...`;
+        btnMain.disabled = false;
+      }
+      if (btnCancel) {
+        btnCancel.style.display = 'inline-flex';
+        btnCancel.disabled = batchReprocessState.cancelRequested;
+        btnCancel.textContent = batchReprocessState.cancelRequested ? 'Cancelando...' : 'Cancelar lote';
+      }
+    } else {
+      if (btnMain) {
+        btnMain.textContent = 'Reprocessar hoje';
+        btnMain.disabled = false;
+      }
+      if (btnCancel) {
+        btnCancel.style.display = 'none';
+        btnCancel.disabled = false;
+        btnCancel.textContent = 'Cancelar lote';
+      }
+    }
+  }
+
+  function cancelTodayBatchReprocess() {
+    if (!batchReprocessState.running) return false;
+    batchReprocessState.cancelRequested = true;
+    updateBatchReprocessUI();
+    showToast('Cancelamento solicitado — interrompendo após a consulta atual.', 'warn');
+    return true;
+  }
+
+  async function runSingleConsultationInTodayBatch(consultation, mode, apiKey, onItemProgress = null) {
+    const normalizedMode = (mode === 'retranscribe') ? 'retranscribe' : 'reorganize';
+    const fresh = (await window.ScribeDB.getConsultation(consultation.id)) || { ...consultation };
+
+    const originalSnapshot = {
+      status: fresh.status,
+      errorMessage: fresh.errorMessage || '',
+      rawTranscript: fresh.rawTranscript || '',
+      previousEvolutionText: fresh.previousEvolutionText || '',
+      forceCloudAudioTranscription: Boolean(fresh.forceCloudAudioTranscription),
+      _stage1Complete: fresh._stage1Complete,
+      _stage1CompletedSegments: Array.isArray(fresh._stage1CompletedSegments) ? [...fresh._stage1CompletedSegments] : [],
+      _stage1SegmentStates: Array.isArray(fresh._stage1SegmentStates) ? fresh._stage1SegmentStates.map(s => ({ ...s })) : [],
+      _stage1AudioSignature: fresh._stage1AudioSignature || '',
+      _diagTelemetry: fresh._diagTelemetry || null
+    };
+
+    const runToken = issueConsultationRunToken(fresh.id);
+    let workConsult = null;
+
+    if (normalizedMode === 'reorganize') {
+      const savedRaw = String(fresh.rawTranscript || '').trim();
+      if (savedRaw.length < 15) {
+        throw new Error('Consulta sem transcrição salva para reorganizar.');
+      }
+      workConsult = {
+        ...fresh,
+        forceCloudAudioTranscription: false,
+        _forceStage2Only: true,
+        _stage1Complete: true
+      };
+      const prevAnchor = computeTranscriptAnchorHash(fresh.previousRawTranscript || '');
+      const rawAnchor = computeTranscriptAnchorHash(savedRaw);
+      if (fresh.previousRawTranscript && fresh.previousRawTranscript.length >= 50
+        && ((prevAnchor && rawAnchor && prevAnchor === rawAnchor) || (prevAnchor && Array.isArray(fresh._appendedSegmentIds) && fresh._appendedSegmentIds.includes(prevAnchor)))) {
+        workConsult.previousEvolutionText = '';
+      }
+    } else {
+      const validChunks = await getValidLocalAudioChunks(fresh);
+      const hasAudio = validChunks.length > 0 || Boolean(fresh.remoteFileUri);
+      if (!hasAudio) {
+        throw new Error('Áudio não encontrado no disco local.');
+      }
+      workConsult = {
+        ...fresh,
+        forceCloudAudioTranscription: true,
+        _forceStage2Only: false,
+        _stage1Complete: false,
+        _stage1CompletedSegments: [],
+        _stage1SegmentStates: [],
+        _stage1AudioSignature: '',
+        _diagTelemetry: null,
+        rawTranscript: fresh.previousRawTranscript || ''
+      };
+      if (fresh.previousRawTranscript && fresh.previousRawTranscript.length >= 50) {
+        workConsult.previousEvolutionText = '';
+      }
+    }
+
+    try {
+      const result = await processSingleConsultationWithGemini(workConsult, apiKey, onItemProgress, null, runToken);
+      const nowTs = Date.now();
+      const savedItem = await saveConsultationFields(fresh.id, (cur) => {
+        const oldEvo = String(cur.evolutionText || '');
+        if (oldEvo.trim().length > 0) {
+          cur.previousEvolutionBackup = oldEvo;
+          cur.previousEvolutionBackupAt = nowTs;
+          const prevBackups = Array.isArray(cur.evolutionBackups) ? cur.evolutionBackups : [];
+          cur.evolutionBackups = [{ at: nowTs, text: oldEvo }, ...prevBackups].slice(0, 5);
+        }
+        cur.status = 'done';
+        cur.errorMessage = '';
+        cur.evolutionText = result.evolutionText;
+        cur.cidCiapCodes = result.cidCiapCodes || [];
+        cur.soapParts = result.soapParts;
+        cur.auditAlerts = result.auditAlerts || [];
+        cur.suggestedSpecialty = result.suggestedSpecialty || '';
+        cur.tokensUsed = result.tokensUsed || 0;
+        cur.modelUsed = result.modelUsed || '';
+        if (result.diagTelemetry) {
+          cur._diagTelemetry = result.diagTelemetry;
+        }
+        if (normalizedMode === 'retranscribe') {
+          const prevRawKept = String(cur.previousRawTranscript || '');
+          const newRaw = String(result.rawTranscript || '');
+          const existingAppendedIds = Array.isArray(cur._appendedSegmentIds) ? cur._appendedSegmentIds : [];
+          const newAppendedIds = Array.isArray(result.appendedSegmentIds) ? result.appendedSegmentIds : [];
+          const mergedAppendedIds = [...new Set([...existingAppendedIds, ...newAppendedIds])];
+          const prevAnchor = computeTranscriptAnchorHash(prevRawKept);
+          const newAnchor = computeTranscriptAnchorHash(newRaw);
+          const alreadyContainsPrev = Boolean(result.includesPreviousRaw)
+            || Boolean(prevAnchor && newAnchor && prevAnchor === newAnchor)
+            || Boolean(prevAnchor && mergedAppendedIds.includes(prevAnchor));
+          cur.rawTranscript = (prevRawKept && !alreadyContainsPrev)
+            ? `${prevRawKept}\n\n--- [CONTINUAÇÃO DO ATENDIMENTO] ---\n${newRaw}`
+            : newRaw;
+          cur._appendedSegmentIds = mergedAppendedIds;
+          cur._stage1Complete = result.stage1Complete !== false;
+          cur.forceCloudAudioTranscription = false;
+          if (Array.isArray(result.stage1SegmentStates)) cur._stage1SegmentStates = result.stage1SegmentStates;
+          if (Array.isArray(result.stage1CompletedSegments)) cur._stage1CompletedSegments = result.stage1CompletedSegments;
+          if (result.stage1AudioSignature !== undefined) cur._stage1AudioSignature = result.stage1AudioSignature;
+        } else {
+          cur._stage1Complete = cur._stage1Complete !== false;
+        }
+        cur.updatedAt = nowTs;
+      }, fresh);
+
+      addDailyTokenUsage(result.tokensUsed || 0);
+      const finalConsult = savedItem || fresh;
+      if (state.activeConsultationId === fresh.id) {
+        await renderActiveConsultationView(finalConsult);
+      }
+      await refreshQueueSidebar();
+      return { ok: true, consultation: finalConsult, result };
+    } catch (err) {
+      if (normalizedMode === 'retranscribe') {
+        await saveConsultationFields(fresh.id, (cur) => {
+          cur.status = originalSnapshot.status;
+          cur.errorMessage = originalSnapshot.errorMessage;
+          cur.rawTranscript = originalSnapshot.rawTranscript;
+          cur.previousEvolutionText = originalSnapshot.previousEvolutionText;
+          cur.forceCloudAudioTranscription = originalSnapshot.forceCloudAudioTranscription;
+          cur._stage1Complete = originalSnapshot._stage1Complete;
+          cur._stage1CompletedSegments = originalSnapshot._stage1CompletedSegments;
+          cur._stage1SegmentStates = originalSnapshot._stage1SegmentStates;
+          cur._stage1AudioSignature = originalSnapshot._stage1AudioSignature;
+          cur._diagTelemetry = originalSnapshot._diagTelemetry;
+        }, fresh).catch(() => {});
+      }
+      const errMsg = sanitizeDiagnosticText(String(err?.message || err || 'erro desconhecido'));
+      pushTechnicalError('batch-reprocess', `${normalizedMode}: ${errMsg.slice(0, 140)}`);
+      throw err;
+    }
+  }
+
+  async function runTodayBatchReprocess(mode = 'reorganize', options = {}) {
+    const normalizedMode = (mode === 'retranscribe') ? 'retranscribe' : 'reorganize';
+    if (batchReprocessState.running) {
+      if (!options.silentUi) showToast('Já existe um reprocessamento em lote em andamento.', 'warn');
+      return { alreadyRunning: true };
+    }
+    if (state.queueRunning) {
+      if (!options.silentUi) showToast('Aguarde o processamento em andamento terminar antes de iniciar o lote.', 'warn');
+      return { busyQueue: true };
+    }
+
+    const apiKey = options.apiKey || getSavedApiKey();
+    if (!apiKey) {
+      if (!options.silentUi) openApiKeyModal();
+      return { abortedNoApiKey: true };
+    }
+
+    const all = await window.ScribeDB.getAllConsultations();
+    const savedAudioMap = (window.ScribeDB && window.ScribeDB.getSavedAudioSummaryByConsultation)
+      ? await window.ScribeDB.getSavedAudioSummaryByConsultation().catch(() => ({}))
+      : {};
+    const nowRef = options.nowDate || new Date();
+    const selection = getTodayConsultationsForBatch(all, nowRef, normalizedMode, savedAudioMap);
+
+    if (selection.eligible.length === 0) {
+      const emptyMsg = normalizedMode === 'reorganize'
+        ? `Nenhuma consulta de hoje elegível para reorganizar (${selection.skipped.length} puladas).`
+        : `Nenhuma consulta de hoje com áudio salvo para retranscrever (${selection.skipped.length} puladas).`;
+      if (!options.silentUi) showToast(emptyMsg, 'warn');
+      return {
+        mode: normalizedMode,
+        dateKey: selection.dateKey,
+        total: 0,
+        updated: 0,
+        skipped: selection.skipped.length,
+        failed: 0,
+        cancelled: false,
+        errors: []
+      };
+    }
+
+    batchReprocessState.running = true;
+    batchReprocessState.cancelRequested = false;
+    batchReprocessState.mode = normalizedMode;
+    batchReprocessState.total = selection.eligible.length;
+    batchReprocessState.currentIndex = 0;
+    batchReprocessState.updated = 0;
+    batchReprocessState.skipped = selection.skipped.length;
+    batchReprocessState.failed = 0;
+    batchReprocessState.currentConsultId = null;
+    batchReprocessState.currentPatientLabel = '';
+    updateBatchReprocessUI();
+
+    const errors = [];
+    let cancelled = false;
+
+    try {
+      for (let i = 0; i < selection.eligible.length; i++) {
+        if (batchReprocessState.cancelRequested) {
+          cancelled = true;
+          break;
+        }
+        const item = selection.eligible[i];
+        batchReprocessState.currentIndex = i + 1;
+        batchReprocessState.currentConsultId = item.id;
+        batchReprocessState.currentPatientLabel = item.patientLabel || `Atendimento ${i + 1}`;
+        updateBatchReprocessUI();
+
+        let itemOk = false;
+        try {
+          await runSingleConsultationInTodayBatch(item, normalizedMode, apiKey, options.onProgress || null);
+          batchReprocessState.updated++;
+          itemOk = true;
+        } catch (err) {
+          batchReprocessState.failed++;
+          errors.push({
+            id: item.id,
+            message: sanitizeDiagnosticText(String(err?.message || err || 'erro'))
+          });
+        }
+
+        if (typeof options.onItemDone === 'function') {
+          await options.onItemDone({
+            index: i,
+            consultation: item,
+            ok: itemOk,
+            state: { ...batchReprocessState }
+          });
+        }
+
+        if (batchReprocessState.cancelRequested) {
+          cancelled = true;
+          break;
+        }
+      }
+    } finally {
+      const summary = {
+        mode: normalizedMode,
+        dateKey: selection.dateKey,
+        total: selection.eligible.length,
+        updated: batchReprocessState.updated,
+        skipped: batchReprocessState.skipped,
+        failed: batchReprocessState.failed,
+        cancelled,
+        errors
+      };
+      batchReprocessState.lastSummary = summary;
+      batchReprocessState.running = false;
+      batchReprocessState.cancelRequested = false;
+      batchReprocessState.currentConsultId = null;
+      batchReprocessState.currentPatientLabel = '';
+      updateBatchReprocessUI();
+      await refreshQueueSidebar().catch(() => {});
+      if (!options.silentUi) {
+        const cancelNote = cancelled ? ' (cancelado pelo usuário)' : '';
+        showToast(
+          `Concluído: ${summary.updated} atualizadas, ${summary.skipped} puladas, ${summary.failed} com erro${cancelNote}.`,
+          summary.failed > 0 || cancelled ? 'warn' : 'success'
+        );
+      }
+    }
+
+    return batchReprocessState.lastSummary;
+  }
+
+  async function openBatchReprocessTodayModal() {
+    if (batchReprocessState.running) {
+      cancelTodayBatchReprocess();
+      return;
+    }
+    const modal = document.getElementById('batchReprocessTodayModal');
+    const summaryEl = document.getElementById('batchReprocessTodaySummary');
+    const btnReorg = document.getElementById('btnConfirmBatchReorganize');
+    const btnRetrans = document.getElementById('btnConfirmBatchRetranscribe');
+    if (!modal) return;
+
+    const all = await window.ScribeDB.getAllConsultations();
+    const savedAudioMap = (window.ScribeDB && window.ScribeDB.getSavedAudioSummaryByConsultation)
+      ? await window.ScribeDB.getSavedAudioSummaryByConsultation().catch(() => ({}))
+      : {};
+    const now = new Date();
+    const reorgSel = getTodayConsultationsForBatch(all, now, 'reorganize', savedAudioMap);
+    const retransSel = getTodayConsultationsForBatch(all, now, 'retranscribe', savedAudioMap);
+
+    if (summaryEl) {
+      summaryEl.innerHTML = `<strong>Hoje: ${reorgSel.eligible.length} consulta(s) com transcrição | ${retransSel.eligible.length} com áudio salvo</strong> (total de hoje: ${reorgSel.todayTotal}). Cada consulta tem backup prévio automático da evolução antes de atualizar.`;
+    }
+    if (btnReorg) btnReorg.disabled = reorgSel.eligible.length === 0;
+    if (btnRetrans) btnRetrans.disabled = retransSel.eligible.length === 0;
+    modal.style.display = 'flex';
+  }
+
+  function closeBatchReprocessTodayModal() {
+    const modal = document.getElementById('batchReprocessTodayModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function bindBatchReprocessTodayEvents() {
+    document.getElementById('btnBatchReprocessToday')?.addEventListener('click', () => {
+      if (batchReprocessState.running) {
+        cancelTodayBatchReprocess();
+      } else {
+        openBatchReprocessTodayModal();
+      }
+    });
+    document.getElementById('btnCancelBatchReprocessToday')?.addEventListener('click', () => {
+      cancelTodayBatchReprocess();
+    });
+    document.getElementById('btnConfirmBatchReorganize')?.addEventListener('click', () => {
+      closeBatchReprocessTodayModal();
+      runTodayBatchReprocess('reorganize');
+    });
+    document.getElementById('btnConfirmBatchRetranscribe')?.addEventListener('click', () => {
+      closeBatchReprocessTodayModal();
+      runTodayBatchReprocess('retranscribe');
+    });
+    document.getElementById('btnCancelBatchModal')?.addEventListener('click', closeBatchReprocessTodayModal);
+    document.getElementById('btnCloseBatchReprocessModal')?.addEventListener('click', closeBatchReprocessTodayModal);
+    document.getElementById('batchReprocessTodayModal')?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'batchReprocessTodayModal') {
+        closeBatchReprocessTodayModal();
+      }
+    });
+  }
+
+  if (typeof window !== 'undefined') {
+    window.runTodayBatchReprocess = runTodayBatchReprocess;
+    window.cancelTodayBatchReprocess = cancelTodayBatchReprocess;
+  }
+
   async function retryAllPendingConsultations() {
     const all = await window.ScribeDB.getAllConsultations();
     let count = 0;
@@ -16669,6 +17120,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     bindClinicalCopilotEvents();
     // Busca cirúrgica na transcrição para completar o que faltou
     bindMissingInfoFinderEvents();
+    // Reprocessamento em lote das consultas de hoje (somente por clique explícito + confirmação)
+    bindBatchReprocessTodayEvents();
   }
 
   let bugReportContextConsultId = null;
@@ -17793,6 +18246,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       saveConsultationFields,
       triggerReprocessCurrent: () => triggerReprocessCurrentRef && triggerReprocessCurrentRef(),
       retranscribeConsultationAudioById: (...args) => retranscribeConsultationAudioByIdRef && retranscribeConsultationAudioByIdRef(...args),
+      getTodayConsultationsForBatch,
+      runTodayBatchReprocess,
+      cancelTodayBatchReprocess,
+      getBatchReprocessStateForTest: () => ({ ...batchReprocessState }),
       setWhisperCapsForTest: (caps) => { whisperCachedCaps = caps; },
       getStateForTest: () => state,
       getInternalState: () => ({
@@ -17843,6 +18300,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         activeProcessingAbortController = null;
         activeProcessingRunToken = null;
         state.queueRunning = false;
+        batchReprocessState.running = false;
+        batchReprocessState.cancelRequested = false;
+        batchReprocessState.mode = '';
+        batchReprocessState.total = 0;
+        batchReprocessState.currentIndex = 0;
+        batchReprocessState.updated = 0;
+        batchReprocessState.skipped = 0;
+        batchReprocessState.failed = 0;
+        batchReprocessState.currentConsultId = null;
+        batchReprocessState.currentPatientLabel = '';
+        batchReprocessState.lastSummary = null;
       }
     };
   }
