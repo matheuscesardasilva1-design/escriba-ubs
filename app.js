@@ -293,16 +293,37 @@
       || clean.includes('gemma');
   }
 
-  function estimateRequestTokens(requestBody) {
+  function estimateRequestTokens(requestBody, meta = {}) {
     let textChars = 0;
-    let binaryBytes = 0;
+    let nonAudioBinaryBytes = 0;
+    let audioTokens = 0;
+    let usedExplicitAudioDuration = false;
+    const explicitDurationSec = typeof meta.audioDurationSec === 'number' && meta.audioDurationSec > 0 ? meta.audioDurationSec : 0;
     const addParts = (parts) => {
       if (!Array.isArray(parts)) return;
       for (const p of parts) {
         if (!p) continue;
         if (typeof p.text === 'string') textChars += p.text.length;
         if (p.inlineData && typeof p.inlineData.data === 'string') {
-          binaryBytes += Math.floor((p.inlineData.data.length * 3) / 4);
+          const bLen = Math.floor((p.inlineData.data.length * 3) / 4);
+          const mime = String(p.inlineData.mimeType || '').toLowerCase();
+          if (mime.startsWith('audio/')) {
+            if (explicitDurationSec > 0 && !usedExplicitAudioDuration) {
+              // Taxa real do Gemini para áudio (~32 tokens/segundo, independente de WAV PCM vs WebM)
+              audioTokens += Math.ceil(explicitDurationSec * 32);
+              usedExplicitAudioDuration = true;
+            } else if (!usedExplicitAudioDuration) {
+              if (/wav|pcm|l16/.test(mime)) {
+                // WAV 16kHz 16-bit mono = ~32.000 B/s -> ~1.000 B/token de áudio (~32 tok/s)
+                audioTokens += Math.ceil(bLen / 1000);
+              } else {
+                // Áudio comprimido (WebM/OGG/MP4/MP3) ~4.000 B/s -> ~125 B/token (~32 tok/s)
+                audioTokens += Math.ceil(bLen / 125);
+              }
+            }
+          } else {
+            nonAudioBinaryBytes += bLen;
+          }
         }
       }
     };
@@ -310,7 +331,7 @@
     if (Array.isArray(requestBody?.contents)) {
       for (const c of requestBody.contents) addParts(c?.parts);
     }
-    return Math.ceil(textChars / 3.5) + Math.ceil(binaryBytes / 32);
+    return Math.ceil(textChars / 3.5) + audioTokens + Math.ceil(nonAudioBinaryBytes / 32);
   }
 
   function getKeyShortHash(apiKey) {
@@ -3704,7 +3725,7 @@ REGRAS INVIOLÁVEIS:
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261218_121', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261218_122', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -4416,12 +4437,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 2. ORGANIZAR POR EIXO TEMÁTICO COM COMPLETUDE E SEPARAÇÃO DE HISTÓRICO:
    - CABEÇALHO "#": Mantenha "# MUC:", "# Tabagista:" e "# Alergias:" VAZIOS quando não houver menção explícita na consulta ou na evolução anterior. É PROIBIDO preencher "Nega" a partir de respostas genéricas de encerramento (ex.: "Alguma dúvida? Não.").
    - SUBJETIVO: Parágrafos completos e claros agrupados por tema clínico (HDA detalhada e todas as queixas principais/secundárias -> negativos pertinentes -> antecedentes, hábitos/alimentação, sono, desenvolvimento -> adesão terapêutica e demandas), sem misturar condutas médicas e sem ruído puramente social.
-   - OBJETIVO: Limpo e fiel, contendo APENAS os dados vitais, medidas/Z-scores e sistemas do exame físico realmente avaliados/citados HOJE. BASELINE DINÂMICO NA CONSULTA PRESENCIAL GERAL: na consulta presencial (template geral), utilize "BEG, LOC, MUC" como baseline do OBJETIVO quando não houver indicação explícita de ausência de exame (como teleconsulta, renovação de receita sem exame, "não examinado" ou "sem exame físico" — nesses casos escreva "Não referido / não examinado"). SUBSTITUIÇÃO POR COMPONENTE (NUNCA deixar siglas contraditórias nem duplicadas como "BEG, LOC, MUC, REG" ou "BEG, LOC, MUC, mucosas hipocoradas"): avalie BEG, LOC e MUC separadamente: (a) BEG -> troque por "REG" ou "MEG" (ou termo citado) se houver menção afirmativa (não negada por "nega"/"sem") a regular/mau estado geral, queda do estado geral, prostração ou aspecto toxemiado; (b) LOC -> remova "LOC" e substitua pelo achado exato se houver menção afirmativa objetiva ao exame a desorientado, confuso, torporoso, comatoso, agitado, letárgico, sonolento ao exame ou alteração de Glasgow/coerência (NÃO remova "LOC" por queixa subjetiva como "cansaço" ou "vontade de só dormir"); (c) MUC (mucosas úmidas e coradas — nunca confundir com "# MUC:") -> remova "MUC" e substitua pelo achado exato se houver menção afirmativa (não negada) a mucosas hipocoradas, descoradas, pálidas, secas, desidratadas, ictéricas ou cianóticas (ex.: "BEG, LOC, mucosas hipocoradas 2+/4+"). EXPANSÃO DE AUSCULTA CARDÍACA: quando a transcrição citar explicitamente "ausculta cardíaca sem alterações" ou "AC sem alterações / normal", PODE expandir para "AC: BNF, 2T, RR, sem sopros". Continue NÃO inventando outros sistemas não citados (PA, AC, AP, ABD, MMII) e NUNCA copie achados de evolução anterior.
+   - OBJETIVO: Limpo e fiel, contendo APENAS os dados vitais, medidas/Z-scores e sistemas do exame físico realmente avaliados/citados HOJE. BASELINE DINÂMICO NA CONSULTA PRESENCIAL GERAL: na consulta presencial (template geral), utilize "BEG, LOC, MUC" como baseline do OBJETIVO quando não houver indicação explícita de ausência de exame (como teleconsulta, renovação de receita sem exame, "não examinado" ou "sem exame físico" — nesses casos escreva "Não referido / não examinado"). SUBSTITUIÇÃO POR COMPONENTE APENAS POR ACHADO OBJETIVO ATUAL (NUNCA deixar siglas contraditórias nem duplicadas como "BEG, LOC, MUC, REG" ou "BEG, LOC, MUC, mucosas hipocoradas"): avalie BEG, LOC e MUC separadamente considerando SOMENTE achados afirmativos do exame físico/estado objetivo atual ("ao exame", "exame físico", "apresenta-se", "encontra-se", "mucosas"), NUNCA por queixa subjetiva, efeito colateral de medicação ou histórico ("quadros de agitação e ansiedade", "relata/refere", "associa a", "sonolência com...", "fica agitado", "vontade de só dormir") e NUNCA transforme o substantivo "agitação" de relato ansioso em "agitado": (a) BEG -> troque por "REG" ou "MEG" (ou termo citado) se houver menção objetiva afirmativa (não negada por "nega"/"sem") a regular/mau estado geral, queda do estado geral, prostração ou aspecto toxemiado; (b) LOC -> remova "LOC" e substitua pelo achado exato se houver menção objetiva afirmativa ao exame a desorientado, confuso, torporoso, comatoso, agitado, letárgico, sonolento ao exame ou alteração de Glasgow/coerência; (c) MUC (mucosas úmidas e coradas — nunca confundir com "# MUC:") -> remova "MUC" e substitua pelo achado exato se houver menção objetiva afirmativa (não negada) a mucosas hipocoradas, descoradas, pálidas, secas, desidratadas, ictéricas ou cianóticas (ex.: "BEG, LOC, mucosas hipocoradas 2+/4+"). EXPANSÃO DE AUSCULTA CARDÍACA: quando a transcrição citar explicitamente "ausculta cardíaca sem alterações" ou "AC sem alterações / normal", PODE expandir para "AC: BNF, 2T, RR, sem sopros". Continue NÃO inventando outros sistemas não citados (PA, AC, AP, ABD, MMII) e NUNCA copie achados de evolução anterior.
    - EXAMES COMPLEMENTARES: Inclua APENAS exames novos avaliados hoje (ou exames pré-natais se template Pré-Natal). NUNCA importe/copie exames laboratoriais ou de imagem de evolution/previousConsultationText para a consulta geral de hoje.
-   - AVALIAÇÃO: Completa e direta (cada diagnóstico, hipótese sindrômica ou problema ativo abordado hoje). NÃO INFERIR DIAGNÓSTICO OU RESPOSTA TERAPÊUTICA: não acrescentar "sem melhora", "sem resolução completa" ou "sem resolução satisfatória" se não foi dito na consulta, e manter a expressão clínica fiel (ex.: manter "Dor em membros inferiores" quando paciente referir "dor nas pernas" em vez de converter automaticamente em "Mialgia" sem menção explícita).
+   - AVALIAÇÃO: Completa e direta (cada diagnóstico, hipótese sindrômica ou problema ativo abordado hoje). NÃO INFERIR DIAGNÓSTICO, CAUSALIDADE OU CONTROLE ("SEM EDITORIALIZAÇÃO"): não inventar qualificadores causais ou de controle não afirmados (ex.: NUNCA acrescentar "(controle glicêmico inadequado por dieta)" ou "descompensado" se não foi dito / diante de exames estáveis — hábito alimentar fica no SUBJETIVO/CONDUTA), não acrescentar "sem melhora", "sem resolução completa" ou "sem resolução satisfatória" se não foi dito, e manter a expressão clínica fiel (ex.: manter "Dor em membros inferiores" quando paciente referir "dor nas pernas" em vez de converter em "Mialgia").
    - CONDUTA: Todas as ações agrupadas logicamente em 1ª pessoa (prescrições com concentrações, doses e posologias exatas -> solicitações de exames/encaminhamentos/atestados/declarações -> orientações detalhadas e sinais de alarme -> plano de retorno). Não copie prescrições antigas da evolução anterior se o médico não as renovou/prescreveu hoje. FIDELIDADE NUMÉRICA E DE DOSE: transcreva EXATAMENTE a expressão falada (ex.: "Dipirona, dois comprimidos de 1g, de 6/6h" ou "2 comprimidos de 1g"), sem prefixar outra dose redundante (PROIBIDO escrever "Dipirona 1g (dois comprimidos de 1g)") e PROIBIDO "corrigir", recalcular, reduzir, converter em número de comprimidos/gotas/mL/embalagem ou substituir concentração/apresentação (ex.: proibido trocar "2 comprimidos de 1g" por "1g (02 comprimidos de 500mg)"). Se uma dose parecer incomum/alta, mantenha o texto literal no SUBJETIVO/CONDUTA e apenas sinalize em "alertas_auditoria".
    - PLANO: Todas as ações e metas combinadas para consultas futuras.
-3. REGRA DE OURO (ZERO OMISSÃO CLÍNICA + ORGANIZAÇÃO LIMPA + FIDELIDADE LITERAL): Na dúvida se uma informação é clinicamente relevante, INCLUA-A no tópico correto — nunca enxugue ou resuma a ponto de apagar fatos clínicos reais. Descarte APENAS saudações/conversa social sem valor clínico ou repetição literal idêntica. É erro grave omitir qualquer queixa secundária, sintoma negado relevante, dado digitado pelo médico, medicamento, dose, exame, encaminhamento, atestado/declaração ou orientação falados no início, meio ou final da consulta. É TERMINANTEMENTE PROIBIDO inventar "# MUC: Nega" sem menção, prefixar dose redundante ou converter dose em comprimidos de 500mg, deixar siglas contraditórias/duplicadas no OBJETIVO ("BEG, LOC, MUC, REG" ou "MUC" junto de "mucosas hipocoradas"), ou inferir "sem resolução completa" / "sem resolução satisfatória" / "Mialgia" sem menção explícita.
+3. REGRA DE OURO (ZERO OMISSÃO CLÍNICA + ORGANIZAÇÃO LIMPA + FIDELIDADE LITERAL): Na dúvida se uma informação é clinicamente relevante, INCLUA-A no tópico correto — nunca enxugue ou resuma a ponto de apagar fatos clínicos reais. Descarte APENAS saudações/conversa social sem valor clínico ou repetição literal idêntica. É erro grave omitir qualquer queixa secundária, sintoma negado relevante, dado digitado pelo médico, medicamento, dose, exame, encaminhamento, atestado/declaração ou orientação falados no início, meio ou final da consulta. É TERMINANTEMENTE PROIBIDO inventar "# MUC: Nega" sem menção, prefixar dose redundante ou converter dose em comprimidos de 500mg, deixar siglas contraditórias/duplicadas ou usar queixa subjetiva ("quadros de agitação e ansiedade") no OBJETIVO ("BEG, agitado, MUC"), editorializar a AVALIAÇÃO ("controle glicêmico inadequado por dieta"), ou inferir "sem resolução completa" / "sem resolução satisfatória" / "Mialgia" sem menção explícita.
 4. É TERMINANTEMENTE PROIBIDO escrever "Médico orientou/reforçou/explicou" ou colocar condutas, orientações ou prescrições dentro do SUBJETIVO.`
       }]
     };
@@ -4559,6 +4580,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       stage1KeySlot: '',
       stage1FinishReason: '',
       stage1EstTokens: 0,
+      stage1Segments: 0,
+      stage1AudioBytes: 0,
+      stage1MimeType: '',
       stage1Chars: 0,
       stage1Complete: false,
       stage2Model: '',
@@ -4580,6 +4604,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         diagTelemetry.stage1KeySlot = consultation._diagTelemetry.stage1KeySlot || '';
         diagTelemetry.stage1FinishReason = consultation._diagTelemetry.stage1FinishReason || 'CACHED';
         diagTelemetry.stage1EstTokens = consultation._diagTelemetry.stage1EstTokens || 0;
+        diagTelemetry.stage1Segments = consultation._diagTelemetry.stage1Segments || 0;
+        diagTelemetry.stage1AudioBytes = consultation._diagTelemetry.stage1AudioBytes || 0;
+        diagTelemetry.stage1MimeType = consultation._diagTelemetry.stage1MimeType || '';
       }
       if (onProgressMilestone) {
         onProgressMilestone(58, '⚡ Transcrição já pronta! Pulando direto para organização clínica (Etapa 2/2)...');
@@ -4627,6 +4654,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         diagTelemetry.stage1Model = whisperRes.modelLabel || 'whisper-local';
         diagTelemetry.stage1KeySlot = 'local';
         diagTelemetry.stage1FinishReason = stage1CompleteFlag ? 'STOP' : 'INCOMPLETE';
+        diagTelemetry.stage1Segments = Math.max(1, Math.ceil((consultation.durationSeconds || 0) / 28));
+        diagTelemetry.stage1AudioBytes = localAudioBlobs.reduce((acc, b) => acc + (b?.size || 0), 0);
+        diagTelemetry.stage1MimeType = (localAudioBlobs[0]?.type || 'audio/webm').split(';')[0].trim();
         consultation.transcriptionEngine = 'whisper-local';
         consultation.whisperModelUsed = whisperRes.modelLabel;
         consultation.forceCloudAudioTranscription = false;
@@ -4767,6 +4797,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (st.status === 'ok') return st.text;
             return '';
           });
+          const segEstTokensByIdx = new Array(totalSegs).fill(0);
+          diagTelemetry.stage1Segments = totalSegs;
+          diagTelemetry.stage1MimeType = 'audio/wav';
+          diagTelemetry.stage1AudioBytes = segmentedWavs.reduce((acc, s) => acc + (s?.blob?.size || 0), 0);
 
           const persistSegmentedCheckpoint = async (isDoneFlag = false) => {
             consultation._stage1Complete = isDoneFlag;
@@ -4871,8 +4905,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
             let segRes = null;
             let primaryCallErr = null;
-            const estSegTokens = estimateRequestTokens(segBody);
-            diagTelemetry.stage1EstTokens += estSegTokens;
+            const estSegTokens = estimateRequestTokens(segBody, { audioDurationSec: segItem.durationSec || 0 });
+            segEstTokensByIdx[sIdx] = estSegTokens;
+            diagTelemetry.stage1EstTokens = segEstTokensByIdx.reduce((a, b) => a + b, 0);
             if (typeof console.debug === 'function') {
               console.debug(`[Stage1 TPM] Parte ${sIdx + 1}/${totalSegs} | audioBytes=${segItem.blob?.size || 0} | base64Bytes=${segBase64.length} | durationSec=${Math.round(segItem.durationSec || 0)} | estTokens≈${estSegTokens}`);
             }
@@ -5185,8 +5220,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               }
             };
             // TODO: Conectar futuramente transporte PCM 16 kHz dedicado para Gemini Transcribe Live 1 / Gemini Transcribe 1
-            const estNonSegTokens = estimateRequestTokens(stage1Body);
+            const estNonSegTokens = estimateRequestTokens(stage1Body, { audioDurationSec: consultation.durationSeconds || 0 });
             diagTelemetry.stage1EstTokens = estNonSegTokens;
+            diagTelemetry.stage1Segments = audioParts.length || 1;
+            diagTelemetry.stage1AudioBytes = localAudioBlobs.reduce((acc, b) => acc + (b?.size || 0), 0);
+            diagTelemetry.stage1MimeType = (localAudioBlobs[0]?.type || 'audio/webm').split(';')[0].trim();
             if (typeof console.debug === 'function') {
               console.debug(`[Stage1 TPM] Monolítico | parts=${audioParts.length} | durationSec=${Math.round(consultation.durationSeconds || 0)} | estTokens≈${estNonSegTokens}`);
             }
@@ -5463,7 +5501,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       ].filter(Boolean).join('\n\n');
       const anchoredTranscript = formatAnchoredTranscriptForPrompt(verbatimTranscript);
       parts.push({
-        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL DE COMPLETUDE E FIDELIDADE CLÍNICA (ZERO OMISSÃO): Leia a consulta do primeiro ao último trecho (INÍCIO, MEIO e FINAL), COMPREENDA o caso como um todo e conecte assuntos espalhados sobre o mesmo tema sem perder NENHUM detalhe clínico. REGRA DE OURO: Na dúvida se uma informação é clinicamente relevante, INCLUA-A no parágrafo temático correto; descarte APENAS ruído puramente social sem relação clínica ou repetição literal. É proibido omitir qualquer queixa principal ou secundária, sintoma negado relevante, cronologia, hábito de vida/alimentação, marco do desenvolvimento, histórico familiar/prenatal, Controle de HGT/PA, exame físico realmente avaliado, dado digitado acima, dose/concentração/posologia exata, exame solicitado, atestado/declaração, encaminhamento, retorno ou orientação do início ao fim da consulta.\nSEPARAÇÃO OBRIGATÓRIA DE HISTÓRICO vs HOJE E BASELINE DINÂMICO DO OBJETIVO: A evolução anterior serve APENAS como histórico permanente do cabeçalho "#" (e, no Pré-Natal, exames pré-natais). É PROIBIDO copiar exames complementares, achados de exame físico ou prescrições antigas da evolução anterior para os blocos de HOJE (exceto quando o médico explicitamente reavaliou/citou na transcrição ou notas de hoje). NO OBJETIVO (template geral presencial): use "BEG, LOC, MUC" como baseline quando não houver indicação explícita de teleconsulta, renovação sem exame, "não examinado" ou "sem exame físico" (nesses casos escreva "Não referido / não examinado"). Substitua cada sigla por componente sem contradição/duplicação: BEG -> REG/MEG (se regular/mau estado geral, queda do estado geral ou prostração); LOC -> achado objetivo citado (desorientado, confuso, torporoso, comatoso, agitado, letárgico — nunca por queixa subjetiva de cansaço/sono); MUC -> achado citado de mucosa (hipocoradas, descoradas, pálidas, secas, desidratadas, ictéricas ou cianóticas — sem deixar "MUC" junto).\nFIDELIDADE LITERAL DE CABEÇALHO, DOSE, SEMIOLOGIA E DIAGNÓSTICO: 1) Deixe "# MUC:", "# Tabagista:" e "# Alergias:" VAZIOS se não houve menção explícita na consulta (proibido preencher "Nega" por encerramento como "Alguma dúvida? Não."). 2) Em dose falada como quantidade + concentração (ex.: "dois comprimidos de 1g"), mantenha apenas a expressão literal ("Dipirona, dois comprimidos de 1g") sem prefixo redundante ("Dipirona 1g (dois comprimidos de 1g)") nem conversão para "(02 comprimidos de 500mg)"; se incomum/alta, mantenha literal e sinalize em "alertas_auditoria". 3) Quando citar "ausculta cardíaca sem alterações" / "AC normal", pode expandir para "AC: BNF, 2T, RR, sem sopros"; não invente outros sistemas não citados (PA, AP, ABD, MMII). 4) Não acrescente "sem melhora / sem resolução completa / sem resolução satisfatória" se não foi dito e mantenha "Dor em membros inferiores" quando referir "dor nas pernas" em vez de inferir "Mialgia".`
+        text: `=== TRANSCRIÇÃO LITERAL COMPLETA DO ÁUDIO DA CONSULTA DE HOJE ===\n${anchoredTranscript}\n${typedReinforcement ? `\n=== REFORÇO FINAL OBRIGATÓRIO — DADOS DIGITADOS PELO MÉDICO HOJE ===\n${typedReinforcement}\n` : ''}\nLEMBRETE FINAL DE COMPLETUDE E FIDELIDADE CLÍNICA (ZERO OMISSÃO): Leia a consulta do primeiro ao último trecho (INÍCIO, MEIO e FINAL), COMPREENDA o caso como um todo e conecte assuntos espalhados sobre o mesmo tema sem perder NENHUM detalhe clínico. REGRA DE OURO: Na dúvida se uma informação é clinicamente relevante, INCLUA-A no parágrafo temático correto; descarte APENAS ruído puramente social sem relação clínica ou repetição literal. É proibido omitir qualquer queixa principal ou secundária, sintoma negado relevante, cronologia, hábito de vida/alimentação, marco do desenvolvimento, histórico familiar/prenatal, Controle de HGT/PA, exame físico realmente avaliado, dado digitado acima, dose/concentração/posologia exata, exame solicitado, atestado/declaração, encaminhamento, retorno ou orientação do início ao fim da consulta.\nSEPARAÇÃO OBRIGATÓRIA DE HISTÓRICO vs HOJE E BASELINE DINÂMICO DO OBJETIVO: A evolução anterior serve APENAS como histórico permanente do cabeçalho "#" (e, no Pré-Natal, exames pré-natais). É PROIBIDO copiar exames complementares, achados de exame físico ou prescrições antigas da evolução anterior para os blocos de HOJE (exceto quando o médico explicitamente reavaliou/citou na transcrição ou notas de hoje). NO OBJETIVO (template geral presencial): use "BEG, LOC, MUC" como baseline quando não houver indicação explícita de teleconsulta, renovação sem exame, "não examinado" ou "sem exame físico" (nesses casos escreva "Não referido / não examinado"). Substitua cada sigla SOMENTE por achado objetivo afirmativo do exame físico atual ("ao exame", "exame físico", "apresenta-se", "encontra-se", "mucosas"), NUNCA por queixa subjetiva, efeito colateral ou histórico ("quadros de agitação e ansiedade", "associa a", "sonolência com...", "vontade de só dormir"): BEG -> REG/MEG (regular/mau estado geral, queda do estado geral ou prostração ao exame); LOC -> achado objetivo citado (desorientado, confuso, torporoso, comatoso, agitado, letárgico); MUC -> achado objetivo de mucosa (hipocoradas, descoradas, pálidas, secas, desidratadas, ictéricas ou cianóticas — sem deixar "MUC" junto).\nFIDELIDADE LITERAL DE CABEÇALHO, DOSE, SEMIOLOGIA E DIAGNÓSTICO: 1) Deixe "# MUC:", "# Tabagista:" e "# Alergias:" VAZIOS se não houve menção explícita na consulta (proibido preencher "Nega" por encerramento como "Alguma dúvida? Não."). 2) Em dose falada como quantidade + concentração (ex.: "dois comprimidos de 1g"), mantenha apenas a expressão literal ("Dipirona, dois comprimidos de 1g") sem prefixo redundante ("Dipirona 1g (dois comprimidos de 1g)") nem conversão para "(02 comprimidos de 500mg)"; se incomum/alta, mantenha literal e sinalize em "alertas_auditoria". 3) Quando citar "ausculta cardíaca sem alterações" / "AC normal", pode expandir para "AC: BNF, 2T, RR, sem sopros"; não invente outros sistemas não citados (PA, AP, ABD, MMII). 4) Não editorialize a AVALIAÇÃO com qualificadores causais/de controle não ditos (ex.: proibido "(controle glicêmico inadequado por dieta)" diante de exames estáveis), não acrescente "sem melhora / sem resolução completa / sem resolução satisfatória" e mantenha "Dor em membros inferiores" quando referir "dor nas pernas" em vez de inferir "Mialgia".`
       });
     } else if (hasAudioAttached && audioParts.length > 0) {
       parts.push(...audioParts);
@@ -5707,7 +5745,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           ? `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, MUC...", "Peso:", "Comprimento:", "PC:", "IMC:", "AP:", "AC:", "ABD:", "Extremidades:", "Fontanelas normotensas", "Sem sinais de desidratação") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:", "Aparato Osteoarticular:", "Cabeça e Pescoço:", "Hidratação:" ou "Perímetro Cefálico (PC):"!\n3) Insira apenas queixas, negativos pertinentes, hábitos/alimentação, doses/posologias exatas (mg, mcg, ml, gotas, jatos) ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente Ortolani/Barlow, marcas comerciais inexistentes (ex.: cremes/fórmulas) nem sintomas negados pelo paciente (como febre).`
           : (isLgbtAudit
             ? `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE a estrutura do modelo LGBTQIAP+ ("## ATENDIMENTO DA PESSOA LGBTQIAP+ ... ##", "IDENTIFICAÇÃO E ORIGEM", "DOCUMENTAÇÃO E CONSENTIMENTO", "HISTÓRICO CLÍNICO E COMORBIDADES", "SUBJETIVO", "TERAPIA HORMONAL", "OBJETIVO (EXAME FÍSICO)", "RASTREAMENTOS", "SOROLOGIAS", "AVALIAÇÃO E CRITÉRIOS", "CONDUTA" e "PLANO"), SEM adicionar linhas duplicadas "# Tabagista:", "# Alergias:" ou "# MUC:".\n2) No OBJETIVO (EXAME FÍSICO), comece com "BEG, LOC, MUC" e inclua apenas medidas realmente aferidas hoje (sem inventar valores e sem deixar "PA: —" solto). Em RASTREAMENTOS, respeite os órgãos presentes e idade (não marque pendente o que não se aplica).\n3) Insira todos os detalhes clínicos, histórico familiar, rede de apoio, saúde mental, doses exatas de medicações, encaminhamentos com datas/nomes ditos e plano de retorno que tenham ficado de fora da transcrição ou notas.\n4) NUNCA invente achados, doses ou sintomas negados.`
-            : `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# MUC:, # Tabagista:, # Alergias:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje e deixe VAZIO se não foi mencionado (nunca preencha "Nega" por encerramento "Alguma dúvida? Não.").\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, LOC, MUC" como baseline presencial ou com substituição limpa por componente BEG->REG/MEG, LOC->alteração objetiva, MUC->mucosa alterada sem contradição/duplicação; "Não referido / não examinado" apenas se teleconsulta, renovação sem exame ou "sem exame físico"/"não examinado"; "AC: BNF, 2T, RR, sem sopros" quando ausculta cardíaca sem alterações foi citada; "PA:", "FC:", "Peso:", "AU:", "BCF:", "AP:", "AC:", "ABD:", "MMII:") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:" ou "Aparato Osteoarticular:" e NUNCA invente outros sistemas não aferidos hoje!\n3) Insira apenas queixas, negativos pertinentes, doses/posologias exatamente como faladas/escritas (ex.: "Dipirona, dois comprimidos de 1g" — NUNCA prefixe dose redundante como "Dipirona 1g (dois comprimidos de 1g)" nem converta em "(02 comprimidos de 500mg)"), exames citados hoje, encaminhamentos ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente achados físicos não citados, diagnóstico ("Mialgia" se falou "dor nas pernas"), falha terapêutica ("sem resolução completa" / "sem resolução satisfatória"), exames ou sintomas negados pelo paciente.`);
+            : `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# MUC:, # Tabagista:, # Alergias:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje e deixe VAZIO se não foi mencionado (nunca preencha "Nega" por encerramento "Alguma dúvida? Não.").\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, LOC, MUC" como baseline presencial ou com substituição limpa por achado objetivo atual do exame físico BEG->REG/MEG, LOC->alteração objetiva ao exame, MUC->mucosa alterada — NUNCA por queixa subjetiva/histórico como "quadros de agitação e ansiedade"; "Não referido / não examinado" apenas se teleconsulta, renovação sem exame ou "sem exame físico"/"não examinado"; "AC: BNF, 2T, RR, sem sopros" quando ausculta cardíaca sem alterações foi citada; "PA:", "FC:", "Peso:", "AU:", "BCF:", "AP:", "AC:", "ABD:", "MMII:") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:" ou "Aparato Osteoarticular:" e NUNCA invente outros sistemas não aferidos hoje!\n3) Insira apenas queixas, negativos pertinentes, doses/posologias exatamente como faladas/escritas (ex.: "Dipirona, dois comprimidos de 1g" — NUNCA prefixe dose redundante como "Dipirona 1g (dois comprimidos de 1g)" nem converta em "(02 comprimidos de 500mg)"), exames citados hoje, encaminhamentos ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente achados físicos não citados, diagnóstico ("Mialgia" se falou "dor nas pernas"), editorialização na AVALIAÇÃO ("controle glicêmico inadequado por dieta"), falha terapêutica ("sem resolução completa" / "sem resolução satisfatória"), exames ou sintomas negados pelo paciente.`);
         expandParts.push({
           text: `REVISÃO CIRÚRGICA DE COMPLETUDE: Compare o rascunho acima com a transcrição completa e as Notas Rápidas do médico.${missingFactsHint}\n${expandRulesText}\nResponda em JSON válido com a chave "evolucao_completa".`
         });
@@ -9485,13 +9523,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           return kept.length > 0 ? kept : ['Não referido / não examinado'];
         }
 
-        const findAffirmativeMatch = (normText, rawText, regex) => {
+        const isSubjectiveOrHistoricalClause = (txt) => /\b(?:quadros?\s+de|episodios?\s+de|crises?\s+de|relata|relatou|refere|referiu|queixa(?:-?se)?|historic[oa]|antecedente|associa(?:ndo)?(?:\s+\w+){0,4}\s+a|em\s+casa|a\s+noite|fica\s+(?:muito\s+)?(?:agitad|confus|sonolent|prostrad)|ficou\s+(?:agitad|confus|sonolent|prostrad)|sonolencia\s+com|causou\s+sonolencia|efeito\s+colateral|sinto|sente|sentindo|vontade\s+de\s+(?:so\s+)?dormir|ansiedade|estresse|nervosismo)\b/i.test(txt || '');
+        const hasObjectiveExamMarker = (txt) => /\b(?:ao\s+exame(?:\s+fisico)?|exame\s+fisico|ectoscopia|apresenta-?se|encontra-?se|paciente\s+(?:esta|chega|chegou)|no\s+momento|neste\s+momento|nota-?se|observo|observa-?se|mucosas?|estado\s+geral|glasgow|\breg\b|\bmeg\b)\b/i.test(txt || '');
+
+        const findAffirmativeMatch = (normText, rawText, regex, opts = {}) => {
           if (!normText) return '';
+          const requireObjectiveContext = Boolean(opts.requireObjectiveContext);
           const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`;
           const re = new RegExp(regex.source, flags);
           let m;
           while ((m = re.exec(normText)) !== null) {
-            const rawBefore = normText.slice(Math.max(0, m.index - 65), m.index);
+            const rawBefore = normText.slice(Math.max(0, m.index - 85), m.index);
             let clause = rawBefore.split(/[.!?\n;\/]|(?:\b(?:mas|porem|entretanto|contudo)\b)/).pop() || '';
             if (clause.includes(',')) {
               const afterComma = clause.split(',').pop() || '';
@@ -9506,6 +9548,25 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (/\b(?:nega|negou|negando|negativ[oa]|sem\b|ausencia\s+de|nao\s+(?:esta|apresenta|apresentou|tem|teve|refere|referiu|ha|mostra|parece|possui)|livre\s+de)\b/i.test(clause)) {
               continue;
             }
+            if (requireObjectiveContext) {
+              const afterMatch = normText.slice(m.index + m[0].length, m.index + m[0].length + 45).split(/[.!?\n;]/)[0] || '';
+              const fullSentenceBefore = normText.slice(Math.max(0, m.index - 110), m.index).split(/[.!?\n;]/).pop() || '';
+              const windowFull = `${fullSentenceBefore} ${m[0]} ${afterMatch}`;
+              const lastSubjIdx = Math.max(
+                fullSentenceBefore.search(/\b(?:quadros?\s+de|episodios?\s+de|crises?\s+de|relata|relatou|refere|referiu|queixa(?:-?se)?|historic[oa]|antecedente|associa(?:ndo)?(?:\s+\w+){0,4}\s+a|efeito\s+colateral|sonolencia\s+com|vontade\s+de)\b/i),
+                fullSentenceBefore.search(/\bfic(?:a|ou)\s+(?:muito\s+)?(?:agitad|confus|sonolent|prostrad)\b/i)
+              );
+              const lastObjIdx = fullSentenceBefore.search(/\b(?:ao\s+exame(?:\s+fisico)?|exame\s+fisico|ectoscopia|apresenta-?se|encontra-?se)\b/i);
+              if (lastSubjIdx >= 0 && lastObjIdx < lastSubjIdx) {
+                continue;
+              }
+              if (isSubjectiveOrHistoricalClause(`${clause} ${m[0]} ${afterMatch}`) && lastObjIdx < 0) {
+                continue;
+              }
+              if (!hasObjectiveExamMarker(windowFull)) {
+                continue;
+              }
+            }
             if (rawText && normText.length === rawText.length) {
               return rawText.slice(m.index, m.index + m[0].length).trim();
             }
@@ -9519,16 +9580,30 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
         const megRe = /\b(?:meg\b|mau\s+estado\s+geral|pessimo\s+estado\s+geral|toxemiad[oa]|aspecto\s+toxemiad[oa]|estado\s+geral\s+(?:grave|comprometido|ruim|mau))\b/gi;
         const regRe = /\b(?:reg\b|regular\s+estado\s+geral|estado\s+geral\s+regular|queda\s+do\s+estado\s+geral|prostrad[oa]s?|prostracao)\b/gi;
-        const locObjRe = /\b(?:desorientad[oa]s?(?:\s+(?:no|em)\s+(?:tempo|espaco)(?:\s+e\s+(?:no|em\s+)?(?:tempo|espaco))?)?|confus[oa]s?(?:\s+mentalmente)?|confusao\s+mental|torporos[oa]s?|torpor\b|comatos[oa]s?|coma\b|agitad[oa]s?(?:\s+psicomotor)?|agitacao\s+psicomotora|letargic[oa]s?|letargia\b|sonolent[oa]\s+(?:ao\s+exame|na\s+consulta|durante\s+o\s+exame)|rebaixamento\s+(?:do\s+nivel\s+de\s+)?consciencia|glasgow\s*(?:<|menor\s+que|de|=)?\s*(?:[3-9]|1[0-4])\b|alteracao\s+(?:de|no)\s+(?:glasgow|nivel\s+de\s+consciencia|coerencia)|discurso\s+incoerente)\b/gi;
-        const locInObjRe = /\b(?:desorientad[oa]s?(?:\s+(?:no|em)\s+(?:tempo|espaco)(?:\s+e\s+(?:no|em\s+)?(?:tempo|espaco))?)?|confus[oa]s?(?:\s+mentalmente)?|confusao\s+mental|torporos[oa]s?|torpor\b|comatos[oa]s?|coma\b|agitad[oa]s?(?:\s+psicomotor)?|agitacao\s+psicomotora|letargic[oa]s?|letargia\b|sonolent[oa]s?|rebaixamento\s+(?:do\s+nivel\s+de\s+)?consciencia|glasgow\s*(?:<|menor\s+que|de|=)?\s*(?:[3-9]|1[0-4])\b|alteracao\s+(?:de|no)\s+(?:glasgow|nivel\s+de\s+consciencia|coerencia)|discurso\s+incoerente)\b/gi;
+        const locObjRe = /\b(?:desorientad[oa]s?(?:\s+(?:no|em)\s+(?:tempo|espaco)(?:\s+e\s+(?:no|em\s+)?(?:tempo|espaco))?)?|agitad[oa]s?\s+e\s+confus[oa]s?|confus[oa]s?(?:\s+mentalmente)?|confusao\s+mental|torporos[oa]s?|torpor\b|comatos[oa]s?|coma\b|agitad[oa]s?(?:\s+psicomotor)?|agitacao\s+psicomotora|letargic[oa]s?|letargia\b|sonolent[oa]\s+(?:ao\s+exame|na\s+consulta|durante\s+o\s+exame)|rebaixamento\s+(?:do\s+nivel\s+de\s+)?consciencia|glasgow\s*(?:<|menor\s+que|de|=)?\s*(?:[3-9]|1[0-4])\b|alteracao\s+(?:de|no)\s+(?:glasgow|nivel\s+de\s+consciencia|coerencia)|discurso\s+incoerente)\b/gi;
+        const locInObjRe = /\b(?:desorientad[oa]s?(?:\s+(?:no|em)\s+(?:tempo|espaco)(?:\s+e\s+(?:no|em\s+)?(?:tempo|espaco))?)?|agitad[oa]s?\s+e\s+confus[oa]s?|confus[oa]s?(?:\s+mentalmente)?|confusao\s+mental|torporos[oa]s?|torpor\b|comatos[oa]s?|coma\b|agitad[oa]s?(?:\s+psicomotor)?|agitacao\s+psicomotora|letargic[oa]s?|letargia\b|sonolent[oa]s?|rebaixamento\s+(?:do\s+nivel\s+de\s+)?consciencia|glasgow\s*(?:<|menor\s+que|de|=)?\s*(?:[3-9]|1[0-4])\b|alteracao\s+(?:de|no)\s+(?:glasgow|nivel\s+de\s+consciencia|coerencia)|discurso\s+incoerente)\b/gi;
         const mucRe = /\b(?:(?:mucosas?\s+)?(?:hipocorad[oa]s?|descorad[oa]s?|palid[oa]s?|secas?|ressecad[oa]s?|desidratad[oa]s?|icteric[oa]s?|cianotic[oa]s?)(?:\s*\d\s*\+\s*\/\s*4\s*\+|\s*\+\/\s*4\+)?|palidez(?:\s+cutaneo-?mucosa)?|desidratacao|ictericia|cianose)\b/gi;
 
-        const hasMeg = Boolean(findAffirmativeMatch(objOnlyNorm, objOnlyRaw, megRe) || findAffirmativeMatch(cleanEvNorm, cleanEvRaw, megRe));
-        const hasReg = !hasMeg && Boolean(findAffirmativeMatch(objOnlyNorm, objOnlyRaw, regRe) || findAffirmativeMatch(cleanEvNorm, cleanEvRaw, regRe));
+        const evMegMatch = findAffirmativeMatch(cleanEvNorm, cleanEvRaw, megRe, { requireObjectiveContext: true });
+        const evRegMatch = findAffirmativeMatch(cleanEvNorm, cleanEvRaw, regRe, { requireObjectiveContext: true });
+        const objMegMatch = findAffirmativeMatch(objOnlyNorm, objOnlyRaw, megRe);
+        const objRegMatch = findAffirmativeMatch(objOnlyNorm, objOnlyRaw, regRe);
+        const isSubjectiveOnlyStem = (stemRe) => {
+          const m = cleanEvNorm.match(stemRe);
+          if (!m) return false;
+          return isSubjectiveOrHistoricalClause(cleanEvNorm.slice(Math.max(0, m.index - 85), m.index + m[0].length + 40));
+        };
+        const hasMeg = Boolean(evMegMatch || (objMegMatch && (!hasEvidenceToAudit || !isSubjectiveOnlyStem(/\b(?:mau\s+estado|toxemiad)/i))));
+        const hasReg = !hasMeg && Boolean(evRegMatch || (objRegMatch && (!hasEvidenceToAudit || !isSubjectiveOnlyStem(/\b(?:prostrad|prostrac|queda\s+do\s+estado)/i))));
         const begToken = hasMeg ? 'MEG' : (hasReg ? 'REG' : 'BEG');
 
-        const locFinding = findAffirmativeMatch(objOnlyNorm, objOnlyRaw, locInObjRe) || findAffirmativeMatch(cleanEvNorm, cleanEvRaw, locObjRe);
-        const mucFinding = findAffirmativeMatch(objOnlyNorm, objOnlyRaw, mucRe) || findAffirmativeMatch(cleanEvNorm, cleanEvRaw, mucRe);
+        const evLocMatch = findAffirmativeMatch(cleanEvNorm, cleanEvRaw, locObjRe, { requireObjectiveContext: true });
+        const objLocMatch = findAffirmativeMatch(objOnlyNorm, objOnlyRaw, locInObjRe);
+        const locFinding = evLocMatch || ((objLocMatch && (!hasEvidenceToAudit || !isSubjectiveOrHistoricalClause(cleanEvNorm))) ? objLocMatch : '');
+
+        const evMucMatch = findAffirmativeMatch(cleanEvNorm, cleanEvRaw, mucRe, { requireObjectiveContext: true });
+        const objMucMatch = findAffirmativeMatch(objOnlyNorm, objOnlyRaw, mucRe);
+        const mucFinding = evMucMatch || ((objMucMatch && (!hasEvidenceToAudit || !isSubjectiveOnlyStem(/\b(?:hipocorad|descorad|palid|palidez|desidrat|icteric|cianot)/i))) ? objMucMatch : '');
 
         const stripLeadingPatientPrefix = (s) => String(s || '').replace(/^paciente\s+/i, '').trim();
         const locClean = stripLeadingPatientPrefix(locFinding);
@@ -9543,6 +9618,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           if (!nt || seenNormTokens.has(nt)) return;
           // Ignora siglas base ou substitutos que serão montados na linha principal de forma limpa
           if (/^(?:beg|reg|meg|loc|muc|bom\s+estado\s+geral|regular\s+estado\s+geral|mau\s+estado\s+geral|lucid[oa]\s+e\s+orientad[oa]|mucosas?\s+umidas\s+e\s+coradas|normocorad[oa]s?|hidratad[oa]s?)$/i.test(nt)) return;
+          // Impede que alucinações subjetivas descartadas (ex.: "agitado" / "sonolento") vazem como token extra
+          if (!locClean && locInObjRe.test(nt)) {
+            locInObjRe.lastIndex = 0;
+            return;
+          }
+          locInObjRe.lastIndex = 0;
+          if (!mucClean && mucRe.test(nt)) {
+            mucRe.lastIndex = 0;
+            return;
+          }
+          mucRe.lastIndex = 0;
           if (locClean && (nt === normStr(locClean) || normStr(locClean).includes(nt))) return;
           if (mucClean && (nt === normStr(mucClean) || normStr(mucClean).includes(nt))) return;
           if (begToken !== 'BEG' && /^(?:queda\s+do\s+estado\s+geral|estado\s+geral\s+regular)$/i.test(nt)) return;
@@ -10277,9 +10363,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const isStage2TextCall = !hasAudioInBody
       && serializedLength <= 2500000
       && (options.preferFullModel || String(callStageLabel || '').startsWith('stage2') || typeof options.fastFailoverTimeoutMs === 'number');
+    const isStage1AudioCall = hasAudioInBody
+      && (options.preferLiteFirst || String(callStageLabel || '').startsWith('stage1') || typeof options.stage1FailoverTimeoutMs === 'number');
     if (!isLastInPlan && isStage2TextCall) {
       const fastFailoverCap = typeof options.fastFailoverTimeoutMs === 'number' ? options.fastFailoverTimeoutMs : 24000;
       baseTimeoutMs = Math.min(baseTimeoutMs, fastFailoverCap);
+    } else if (!isLastInPlan && isStage1AudioCall) {
+      const stage1Cap = typeof options.stage1FailoverTimeoutMs === 'number' ? options.stage1FailoverTimeoutMs : 50000;
+      baseTimeoutMs = Math.min(baseTimeoutMs, stage1Cap);
     } else if (!isLastInPlan && !hasAudioInBody && String(model || '').startsWith('gemini-4')) {
       baseTimeoutMs = Math.min(baseTimeoutMs, 45000);
     }
@@ -15646,6 +15737,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             `- durationSeconds: ${c.durationSeconds || 0}s | chunks: ${c.chunkCount || 0} | anexos: ${c.examFileCount || 0}`,
             `- stage1Model: ${inferredStage1Model || 'n/a'} | stage1KeySlot: ${dt.stage1KeySlot || 'n/a'} | stage1FinishReason: ${dt.stage1FinishReason || 'n/a'}`,
             `- stage1EstTokens: ${dt.stage1EstTokens || 0} | stage1Chars: ${inferredStage1Chars} | stage1Complete: ${typeof dt.stage1Complete === 'boolean' ? dt.stage1Complete : (c._stage1Complete === true)}`,
+            `- stage1Segments: ${dt.stage1Segments || 0} | stage1AudioBytes: ${dt.stage1AudioBytes || 0} | stage1MimeType: ${sanitizeDiagnosticText(dt.stage1MimeType || 'n/a')}`,
             `- stage2Model: ${dt.stage2Model || 'n/a'} | stage2KeySlot: ${dt.stage2KeySlot || 'n/a'} | stage2FinishReason: ${dt.stage2FinishReason || 'n/a'} | stage2ElapsedMs: ${dt.stage2ElapsedMs || 0}`,
             `- hasPreviousConsultation: ${inferredHasPrev} | previousConsultationChars: ${inferredPrevChars}`,
             `- auditAlerts (${summarizedAlerts.length}): ${alertsText}`,
