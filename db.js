@@ -47,6 +47,48 @@ window.ScribeDB = (function() {
     });
   }
 
+  // Atualiza apenas campos específicos dentro de uma única transação readwrite,
+  // evitando sobrescrever edições concorrentes com objetos antigos (stale).
+  async function patchConsultation(id, updaterFn) {
+    if (!id || typeof updaterFn !== 'function') return null;
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('consultations', 'readwrite');
+      const store = tx.objectStore('consultations');
+      const getReq = store.get(id);
+      let updatedRecord = null;
+      let abortedByUpdater = false;
+
+      getReq.onsuccess = () => {
+        const current = getReq.result;
+        if (!current) {
+          abortedByUpdater = true;
+          return;
+        }
+        const clone = { ...current };
+        try {
+          const result = updaterFn(clone);
+          if (result && typeof result.then === 'function') {
+            abortedByUpdater = true;
+            throw new Error('patchConsultation updaterFn deve ser síncrona');
+          }
+          if (result === false) {
+            abortedByUpdater = true;
+            return;
+          }
+          updatedRecord = (result && typeof result === 'object') ? result : clone;
+          store.put(updatedRecord);
+        } catch (err) {
+          abortedByUpdater = true;
+          reject(err);
+        }
+      };
+      getReq.onerror = (e) => reject(e.target.error);
+      tx.oncomplete = () => resolve(abortedByUpdater ? null : updatedRecord);
+      tx.onerror = (e) => reject(e.target.error);
+    });
+  }
+
   async function getConsultation(id) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
@@ -360,6 +402,7 @@ window.ScribeDB = (function() {
   return {
     openDB,
     saveConsultation,
+    patchConsultation,
     getConsultation,
     getAllConsultations,
     saveAudioChunk,
