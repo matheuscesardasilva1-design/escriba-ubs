@@ -27,6 +27,8 @@
     try {
       const entry = {
         at: evt?.at || new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        consultationId: String(evt?.consultationId || ''),
+        runId: String(evt?.runId || ''),
         stage: String(evt?.stage || ''),
         model: String(evt?.model || ''),
         keySlot: String(evt?.keySlot || ''),
@@ -74,6 +76,11 @@
         const m = s.match(/Parte \d+\/\d+/i);
         const r = s.match(/\b(MAX_TOKENS|SAFETY|RECITATION|OTHER|ERROR|INCOMPLETE|MISSING)\b/i);
         return { code: 'STAGE1_SEGMENT_INCOMPLETE', summary: `Etapa 1 ${m ? m[0] : 'parte'} incompleta${r ? ` (${r[1]})` : ''}` };
+      }
+      if (/baixa densidade.*transcri[çc][ãa]o/i.test(s)) {
+        const m = s.match(/Parte \d+\/\d+/i);
+        const cps = s.match(/\d+(?:[.,]\d+)?\s*chars\/s/i);
+        return { code: 'STAGE1_LOW_DENSITY', summary: `Etapa 1 ${m ? m[0] : 'global'}: baixa densidade${cps ? ` (${cps[0]})` : ''}` };
       }
       if (/Etapa 1 possivelmente incompleta/i.test(s)) {
         const r = s.match(/\b(MAX_TOKENS|SAFETY|RECITATION|OTHER|ERROR|INCOMPLETE|MISSING)\b/i);
@@ -162,6 +169,7 @@
     'gemini-2.5-flash-lite'
   ];
 
+  const STAGE1_HEALTHY_PAIR_STORAGE_KEY = 'ubs_last_healthy_stage1_pair_v1';
   const STAGE2_HEALTHY_PAIR_STORAGE_KEY = 'ubs_last_healthy_stage2_pair_v1';
   const PAIR_OVERLOAD_STATE_STORAGE_KEY = 'ubs_pair_overload_state_v1';
   const cachedDiscoveredModelsByKey = {};
@@ -171,11 +179,61 @@
   const pairOverloadStreak = {};
   const globalUnavailableModels = new Set();
   const lastHealthyPair = { keyHash: '', model: '', updatedAt: 0 };
+  const lastHealthyStage1Pair = { keyHash: '', model: '', updatedAt: 0, elapsedMs: 0 };
   const lastHealthyStage2Pair = { keyHash: '', model: '', updatedAt: 0, elapsedMs: 0 };
+
+  function getStage1HealthyPairTtlMs(modelName) {
+    return isLiteModelName(modelName) ? (45 * 60 * 1000) : (25 * 60 * 1000);
+  }
+
+  function isLastHealthyStage1PairFresh(now = Date.now()) {
+    return Boolean(
+      lastHealthyStage1Pair.keyHash
+      && lastHealthyStage1Pair.model
+      && (now - lastHealthyStage1Pair.updatedAt) < getStage1HealthyPairTtlMs(lastHealthyStage1Pair.model)
+    );
+  }
+
+  function recordLastHealthyStage1Pair(apiKey, modelName, elapsedMs = 0) {
+    const kHash = getKeyShortHash(apiKey);
+    const cleanModel = String(modelName || '').replace(/^models\//, '').trim();
+    if (!kHash || !cleanModel) return;
+    lastHealthyStage1Pair.keyHash = kHash;
+    lastHealthyStage1Pair.model = cleanModel;
+    lastHealthyStage1Pair.updatedAt = Date.now();
+    lastHealthyStage1Pair.elapsedMs = Math.max(1, Math.round(elapsedMs || 0));
+    persistRoutingState();
+  }
+
+  function invalidateLastHealthyStage1Pair(apiKey = null, modelName = null) {
+    const cleanModel = modelName ? String(modelName).replace(/^models\//, '').trim() : '';
+    const kHash = apiKey ? getKeyShortHash(apiKey) : '';
+    if (!lastHealthyStage1Pair.keyHash && !lastHealthyStage1Pair.model) return;
+    const modelMatches = !cleanModel || lastHealthyStage1Pair.model === cleanModel;
+    const keyMatches = !kHash || lastHealthyStage1Pair.keyHash === kHash;
+    if (modelMatches && keyMatches) {
+      lastHealthyStage1Pair.keyHash = '';
+      lastHealthyStage1Pair.model = '';
+      lastHealthyStage1Pair.updatedAt = 0;
+      lastHealthyStage1Pair.elapsedMs = 0;
+      persistRoutingState();
+    }
+  }
 
   function persistRoutingState() {
     try {
       const now = Date.now();
+      if (isLastHealthyStage1PairFresh(now)) {
+        safeLocalStorageSet(STAGE1_HEALTHY_PAIR_STORAGE_KEY, JSON.stringify({
+          keyHash: lastHealthyStage1Pair.keyHash,
+          model: lastHealthyStage1Pair.model,
+          updatedAt: lastHealthyStage1Pair.updatedAt,
+          elapsedMs: lastHealthyStage1Pair.elapsedMs || 0
+        }));
+      } else if (typeof localStorage !== 'undefined' && localStorage.removeItem) {
+        localStorage.removeItem(STAGE1_HEALTHY_PAIR_STORAGE_KEY);
+      }
+
       if (lastHealthyStage2Pair.keyHash && lastHealthyStage2Pair.model && (now - lastHealthyStage2Pair.updatedAt) < 30 * 60 * 1000) {
         safeLocalStorageSet(STAGE2_HEALTHY_PAIR_STORAGE_KEY, JSON.stringify({
           keyHash: lastHealthyStage2Pair.keyHash,
@@ -223,11 +281,25 @@
     Object.keys(pairCooldownUntil).forEach(k => delete pairCooldownUntil[k]);
     Object.keys(pairOverloadStreak).forEach(k => delete pairOverloadStreak[k]);
     Object.keys(modelCooldownUntil).forEach(k => delete modelCooldownUntil[k]);
+    lastHealthyStage1Pair.keyHash = '';
+    lastHealthyStage1Pair.model = '';
+    lastHealthyStage1Pair.updatedAt = 0;
+    lastHealthyStage1Pair.elapsedMs = 0;
     lastHealthyStage2Pair.keyHash = '';
     lastHealthyStage2Pair.model = '';
     lastHealthyStage2Pair.updatedAt = 0;
     lastHealthyStage2Pair.elapsedMs = 0;
     try {
+      const rawStage1Pair = typeof localStorage !== 'undefined' ? localStorage.getItem(STAGE1_HEALTHY_PAIR_STORAGE_KEY) : null;
+      if (rawStage1Pair) {
+        const parsedS1 = JSON.parse(rawStage1Pair);
+        if (parsedS1 && parsedS1.keyHash && parsedS1.model && parsedS1.updatedAt && (now - Number(parsedS1.updatedAt)) < getStage1HealthyPairTtlMs(parsedS1.model)) {
+          lastHealthyStage1Pair.keyHash = String(parsedS1.keyHash);
+          lastHealthyStage1Pair.model = String(parsedS1.model);
+          lastHealthyStage1Pair.updatedAt = Number(parsedS1.updatedAt) || now;
+          lastHealthyStage1Pair.elapsedMs = Number(parsedS1.elapsedMs) || 0;
+        }
+      }
       const rawPair = typeof localStorage !== 'undefined' ? localStorage.getItem(STAGE2_HEALTHY_PAIR_STORAGE_KEY) : null;
       if (rawPair) {
         const parsed = JSON.parse(rawPair);
@@ -420,6 +492,12 @@
       lastHealthyPair.model = '';
       lastHealthyPair.updatedAt = 0;
     }
+    if (effectiveScope !== 'text' && lastHealthyStage1Pair.keyHash === kHash && lastHealthyStage1Pair.model === cleanModel) {
+      lastHealthyStage1Pair.keyHash = '';
+      lastHealthyStage1Pair.model = '';
+      lastHealthyStage1Pair.updatedAt = 0;
+      lastHealthyStage1Pair.elapsedMs = 0;
+    }
     if (effectiveScope !== 'audio' && lastHealthyStage2Pair.keyHash === kHash && lastHealthyStage2Pair.model === cleanModel) {
       lastHealthyStage2Pair.keyHash = '';
       lastHealthyStage2Pair.model = '';
@@ -503,13 +581,22 @@
     const clean = String(modelName || '').replace(/^models\//, '').trim();
     if (clean) {
       globalUnavailableModels.add(clean);
+      let changed = false;
+      if (lastHealthyStage1Pair.model === clean) {
+        lastHealthyStage1Pair.keyHash = '';
+        lastHealthyStage1Pair.model = '';
+        lastHealthyStage1Pair.updatedAt = 0;
+        lastHealthyStage1Pair.elapsedMs = 0;
+        changed = true;
+      }
       if (lastHealthyStage2Pair.model === clean) {
         lastHealthyStage2Pair.keyHash = '';
         lastHealthyStage2Pair.model = '';
         lastHealthyStage2Pair.updatedAt = 0;
         lastHealthyStage2Pair.elapsedMs = 0;
-        persistRoutingState();
+        changed = true;
       }
+      if (changed) persistRoutingState();
     }
   }
 
@@ -557,13 +644,22 @@
     if (localStorage.getItem(workKey) === clean) {
       localStorage.removeItem(workKey);
     }
+    let changed = false;
+    if (lastHealthyStage1Pair.keyHash === getKeyShortHash(apiKey) && lastHealthyStage1Pair.model === clean) {
+      lastHealthyStage1Pair.keyHash = '';
+      lastHealthyStage1Pair.model = '';
+      lastHealthyStage1Pair.updatedAt = 0;
+      lastHealthyStage1Pair.elapsedMs = 0;
+      changed = true;
+    }
     if (lastHealthyStage2Pair.keyHash === getKeyShortHash(apiKey) && lastHealthyStage2Pair.model === clean) {
       lastHealthyStage2Pair.keyHash = '';
       lastHealthyStage2Pair.model = '';
       lastHealthyStage2Pair.updatedAt = 0;
       lastHealthyStage2Pair.elapsedMs = 0;
-      persistRoutingState();
+      changed = true;
     }
+    if (changed) persistRoutingState();
   }
 
   function getDailyExhaustedModelsKey(apiKey) {
@@ -592,13 +688,22 @@
     if (localStorage.getItem(workKey) === clean) {
       localStorage.removeItem(workKey);
     }
+    let changed = false;
+    if (lastHealthyStage1Pair.keyHash === getKeyShortHash(apiKey) && lastHealthyStage1Pair.model === clean) {
+      lastHealthyStage1Pair.keyHash = '';
+      lastHealthyStage1Pair.model = '';
+      lastHealthyStage1Pair.updatedAt = 0;
+      lastHealthyStage1Pair.elapsedMs = 0;
+      changed = true;
+    }
     if (lastHealthyStage2Pair.keyHash === getKeyShortHash(apiKey) && lastHealthyStage2Pair.model === clean) {
       lastHealthyStage2Pair.keyHash = '';
       lastHealthyStage2Pair.model = '';
       lastHealthyStage2Pair.updatedAt = 0;
       lastHealthyStage2Pair.elapsedMs = 0;
-      persistRoutingState();
+      changed = true;
     }
+    if (changed) persistRoutingState();
   }
 
   function rememberWorkingModelForKey(modelName, apiKey) {
@@ -3079,8 +3184,11 @@
 
   const STAGE1_SILENCE_SENTINEL = '__SILENCE_SEGMENT__';
 
-  function joinStage1SegmentsText(segments) {
-    if (!Array.isArray(segments)) return '';
+  function joinStage1SegmentsText(segments, metaOut = null) {
+    if (!Array.isArray(segments)) {
+      if (metaOut && typeof metaOut === 'object') metaOut.trimmedChars = 0;
+      return '';
+    }
     const normOverlapLine = (line) => String(line || '')
       .toLowerCase()
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -3089,7 +3197,31 @@
       .replace(/\s+/g, ' ')
       .trim();
 
+    const stripLeadingOverlapWordsFromLine = (rawLine, wordsToStrip) => {
+      const lineStr = String(rawLine || '');
+      if (!lineStr || wordsToStrip <= 0) return lineStr;
+      const spMatch = lineStr.match(/^(\s*\[(?:M[ÉE]DICO|PACIENTE|ACOMPANHANTE)\]\s*:\s*)/i);
+      const speakerPrefix = spMatch ? spMatch[1] : '';
+      const body = spMatch ? lineStr.slice(speakerPrefix.length) : lineStr;
+      const wordRe = /[\p{L}\p{M}\p{N}]+/gu;
+      let count = 0;
+      let cutIdx = 0;
+      let m;
+      while ((m = wordRe.exec(body)) !== null) {
+        count++;
+        if (count === wordsToStrip) {
+          cutIdx = m.index + m[0].length;
+          break;
+        }
+      }
+      if (count < wordsToStrip || cutIdx <= 0) return lineStr;
+      const tailRaw = body.slice(cutIdx).replace(/^[\s.,;:!?…"')\]—-]+/, '').trim();
+      if (!tailRaw) return '';
+      return speakerPrefix ? `${speakerPrefix}${tailRaw}` : tailRaw;
+    };
+
     let combined = '';
+    let totalTrimmedChars = 0;
     for (const rawSeg of segments) {
       if (rawSeg === STAGE1_SILENCE_SENTINEL) continue;
       const seg = String(rawSeg || '').trim();
@@ -3109,18 +3241,29 @@
           if (!curNorm) break;
           const curWords = curNorm.split(' ').filter(Boolean);
           const isExactLongDuplicate = curNorm.length >= 15 && lastPrevNorm === curNorm;
-          let hasWordBoundaryOverlap = false;
+          let matchedOverlapWords = 0;
           if (!isExactLongDuplicate && prevWords.length >= 4 && curWords.length >= 4) {
             const maxW = Math.min(prevWords.length, curWords.length, 20);
             for (let w = maxW; w >= 4; w--) {
               if (prevWords.slice(-w).join(' ') === curWords.slice(0, w).join(' ')) {
-                hasWordBoundaryOverlap = true;
+                matchedOverlapWords = w;
                 break;
               }
             }
           }
-          if (isExactLongDuplicate || hasWordBoundaryOverlap) {
+          if (isExactLongDuplicate || (matchedOverlapWords >= 4 && curWords.length <= matchedOverlapWords)) {
+            totalTrimmedChars += segLines[k].length;
             dropCount = k + 1;
+          } else if (matchedOverlapWords >= 4 && curWords.length > matchedOverlapWords) {
+            const trimmedLine = stripLeadingOverlapWordsFromLine(segLines[k], matchedOverlapWords);
+            if (!trimmedLine) {
+              totalTrimmedChars += segLines[k].length;
+              dropCount = k + 1;
+            } else {
+              totalTrimmedChars += Math.max(0, segLines[k].length - trimmedLine.length);
+              segLines[k] = trimmedLine;
+            }
+            break;
           } else {
             break;
           }
@@ -3130,6 +3273,9 @@
       if (keptSeg) {
         combined = `${combined}\n\n${keptSeg}`;
       }
+    }
+    if (metaOut && typeof metaOut === 'object') {
+      metaOut.trimmedChars = totalTrimmedChars;
     }
     return combined.trim();
   }
@@ -3817,7 +3963,7 @@ REGRAS INVIOLÁVEIS:
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261218_123', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261218_124', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -4609,6 +4755,30 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     };
   }
 
+  function evaluateStage1SegmentDensity({
+    segText = '',
+    activeSpeechSec = 0,
+    durationSec = 0,
+    modelUsed = '',
+    isFinalSegment = false
+  } = {}) {
+    const chars = String(segText || '').trim().length;
+    const speechSec = Math.max(0, Number(activeSpeechSec || 0));
+    const charsPerSec = speechSec > 0 ? chars / speechSec : 0;
+    const eligible = speechSec >= 30 || (Boolean(isFinalSegment) && speechSec >= 12);
+    const isLowDensity = eligible && charsPerSec < 7.0;
+    const isWeakLiteModel = /3\.1-flash-lite|2\.5-flash-lite/i.test(String(modelUsed || ''));
+    return {
+      eligible,
+      isLowDensity,
+      isWeakLiteModel,
+      chars,
+      speechSec: Math.round(speechSec),
+      durationSec: Math.round(durationSec || 0),
+      charsPerSec: Number(charsPerSec.toFixed(1))
+    };
+  }
+
   function buildStage1SegmentSummary(segmentStates) {
     if (!Array.isArray(segmentStates) || segmentStates.length === 0) return 'n/a';
     const counts = { ok: 0, truncated: 0, failed: 0, silence: 0, pending: 0 };
@@ -4619,9 +4789,16 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       if (Object.prototype.hasOwnProperty.call(counts, status)) counts[status]++;
       else counts.pending++;
       const modelTag = st.modelUsed ? String(st.modelUsed).replace(/^models\//, '') : 'n/a';
-      const keyTag = st.keySlot ? `(${st.keySlot})` : '';
-      const statusTag = status !== 'ok' ? `[${status}]` : '';
-      perSeg.push(`P${i + 1}:${modelTag}${keyTag}${statusTag}`);
+      const rawKey = String(st.keySlot || '').trim();
+      const keyShort = rawKey
+        ? (/^Chave\s+(\d+)/i.test(rawKey) ? `/C${rawKey.match(/^Chave\s+(\d+)/i)[1]}` : `/${rawKey}`)
+        : '';
+      const durSec = typeof st.durationSec === 'number' ? Math.max(0, Math.round(st.durationSec)) : 0;
+      const chars = typeof st.chars === 'number' ? Math.max(0, st.chars) : String(st.text || '').length;
+      const statusTag = st.rescued
+        ? '[rescued]'
+        : (st.verifiedSparse ? '[verified-sparse]' : (status !== 'ok' ? `[${status}]` : ''));
+      perSeg.push(`P${i + 1}:${modelTag}${keyShort}(${durSec}s,${chars}c)${statusTag}`);
     }
     const countsStr = Object.entries(counts)
       .filter(([, v]) => v > 0)
@@ -4637,8 +4814,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     return `stage1 (${s1.length}): ${s1.length ? s1.join(', ') : 'nenhum'} | stage2 (${s2.length}): ${s2.length ? s2.join(', ') : 'nenhum'}`;
   }
 
-  function buildTranscriptFromSegmentStates(segmentStates) {
-    if (!Array.isArray(segmentStates) || segmentStates.length === 0) return '';
+  function buildTranscriptFromSegmentStates(segmentStates, metaOut = null) {
+    if (!Array.isArray(segmentStates) || segmentStates.length === 0) {
+      if (metaOut && typeof metaOut === 'object') metaOut.trimmedChars = 0;
+      return '';
+    }
     const total = segmentStates.length;
     const orderedParts = [];
     for (let i = 0; i < total; i++) {
@@ -4655,7 +4835,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         orderedParts.push(`[PARTE ${i + 1}/${total} INCOMPLETA/FALHOU]`);
       }
     }
-    return joinStage1SegmentsText(orderedParts);
+    return joinStage1SegmentsText(orderedParts, metaOut);
   }
 
   // --- Envio Multimodal (Áudio + PDFs de Exames + Notas) para o Gemini ---
@@ -4765,6 +4945,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const stage1SegmentWarnings = [];
     const consultFallbackEvents = [];
     const diagTelemetry = {
+      consultationId: consultation.id,
+      runId: String(runToken || Date.now()),
+      recordedAt: Date.now(),
       stage1Model: '',
       stage1KeySlot: '',
       stage1FinishReason: '',
@@ -4773,6 +4956,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       stage1AudioBytes: 0,
       stage1MimeType: '',
       stage1Chars: 0,
+      stage1CharsPerSec: 0,
+      stage1OverlapTrimmedChars: 0,
       stage1Complete: false,
       stage1SegmentSummary: '',
       activeCooldownsAtStart: { stage1: [], stage2: [] },
@@ -4798,6 +4983,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         diagTelemetry.stage1Segments = consultation._diagTelemetry.stage1Segments || 0;
         diagTelemetry.stage1AudioBytes = consultation._diagTelemetry.stage1AudioBytes || 0;
         diagTelemetry.stage1MimeType = consultation._diagTelemetry.stage1MimeType || '';
+        diagTelemetry.stage1CharsPerSec = consultation._diagTelemetry.stage1CharsPerSec || 0;
+        diagTelemetry.stage1OverlapTrimmedChars = consultation._diagTelemetry.stage1OverlapTrimmedChars || 0;
         diagTelemetry.stage1SegmentSummary = consultation._diagTelemetry.stage1SegmentSummary || '';
         if (consultation._diagTelemetry.activeCooldownsAtStart) {
           diagTelemetry.activeCooldownsAtStart = {
@@ -4977,19 +5164,27 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 modelUsed: st?.modelUsed || '',
                 keySlot: st?.keySlot || '',
                 attempts: st?.attempts || 0,
+                durationSec: typeof st?.durationSec === 'number' ? st.durationSec : Math.round(segmentedWavs[idx]?.durationSec || 0),
+                activeSpeechSec: typeof st?.activeSpeechSec === 'number' ? st.activeSpeechSec : Math.round(segmentedWavs[idx]?.activeSpeechSec || 0),
+                chars: typeof st?.chars === 'number' ? st.chars : String(st?.text || '').length,
+                rescued: Boolean(st?.rescued),
+                verifiedSparse: Boolean(st?.verifiedSparse),
                 error: st?.error || ''
               }))
             : new Array(totalSegs).fill(null).map((_, idx) => {
+                const durSec = Math.round(segmentedWavs[idx]?.durationSec || 0);
+                const speechSec = Math.round(segmentedWavs[idx]?.activeSpeechSec || 0);
                 const legacyTxt = (hasMatchingSignature && Array.isArray(consultation._stage1CompletedSegments))
                   ? consultation._stage1CompletedSegments[idx]
                   : '';
                 if (legacyTxt === SILENCE_SEGMENT_SENTINEL) {
-                  return { index: idx, status: 'silence', text: '', finishReason: 'STOP', modelUsed: '', keySlot: '', attempts: 0, error: '' };
+                  return { index: idx, status: 'silence', text: '', finishReason: 'STOP', modelUsed: '', keySlot: '', attempts: 0, durationSec: durSec, activeSpeechSec: speechSec, chars: 0, error: '' };
                 }
                 if (legacyTxt && String(legacyTxt).trim().length >= 5) {
-                  return { index: idx, status: 'ok', text: String(legacyTxt).trim(), finishReason: 'STOP', modelUsed: '', keySlot: '', attempts: 1, error: '' };
+                  const trimmedLegacy = String(legacyTxt).trim();
+                  return { index: idx, status: 'ok', text: trimmedLegacy, finishReason: 'STOP', modelUsed: '', keySlot: '', attempts: 1, durationSec: durSec, activeSpeechSec: speechSec, chars: trimmedLegacy.length, error: '' };
                 }
-                return { index: idx, status: 'pending', text: '', finishReason: '', modelUsed: '', keySlot: '', attempts: 0, error: '' };
+                return { index: idx, status: 'pending', text: '', finishReason: '', modelUsed: '', keySlot: '', attempts: 0, durationSec: durSec, activeSpeechSec: speechSec, chars: 0, error: '' };
               });
 
           const savedSegments = segmentStates.map(st => {
@@ -5044,6 +5239,16 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           };
 
           let madeNetworkCallInPrevSeg = false;
+          const triedPairsBySeg = new Array(totalSegs).fill(null).map(() => new Set());
+          const allStage1Keys = getSavedApiKeysList(apiKey);
+          const findKeyBySlotOrDefault = (slotStr, keyIdxNum) => {
+            if (typeof keyIdxNum === 'number' && keyIdxNum >= 1 && allStage1Keys[keyIdxNum - 1]) {
+              return allStage1Keys[keyIdxNum - 1];
+            }
+            const mSlot = String(slotStr || '').match(/Chave\s+(\d+)/i);
+            if (mSlot && allStage1Keys[Number(mSlot[1]) - 1]) return allStage1Keys[Number(mSlot[1]) - 1];
+            return apiKey;
+          };
           for (let sIdx = 0; sIdx < totalSegs; sIdx++) {
             checkCancelled();
             const segItem = segmentedWavs[sIdx];
@@ -5067,6 +5272,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 modelUsed: '',
                 keySlot: '',
                 attempts: 0,
+                durationSec: Math.round(segItem.durationSec || 0),
+                activeSpeechSec: Math.round(segItem.activeSpeechSec || 0),
+                chars: 0,
                 error: ''
               };
               savedSegments[sIdx] = SILENCE_SEGMENT_SENTINEL;
@@ -5105,6 +5313,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
             let segRes = null;
             let primaryCallErr = null;
+            const segFallbackStartIdx = consultFallbackEvents.length;
             const estSegTokens = estimateRequestTokens(segBody, { audioDurationSec: segItem.durationSec || 0 });
             segEstTokensByIdx[sIdx] = estSegTokens;
             diagTelemetry.stage1EstTokens = segEstTokensByIdx.reduce((a, b) => a + b, 0);
@@ -5125,6 +5334,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 fastTimeoutMs: 110000,
                 overallTimeoutMs: 240000,
                 stageLabel: 'stage1',
+                consultationId: consultation.id,
+                runId: diagTelemetry.runId,
                 fallbackEventsOut: consultFallbackEvents,
                 signal: cancelSignal
               });
@@ -5133,6 +5344,16 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 throw err;
               }
               primaryCallErr = err;
+            }
+
+            const segFailedPairs = [];
+            for (const fbEvt of consultFallbackEvents.slice(segFallbackStartIdx)) {
+              if (fbEvt && fbEvt.model && fbEvt.keySlot) {
+                triedPairsBySeg[sIdx].add(`${fbEvt.model}|${fbEvt.keySlot}`);
+                if (!segFailedPairs.some(p => p.model === fbEvt.model && p.keySlot === fbEvt.keySlot)) {
+                  segFailedPairs.push({ model: fbEvt.model, keySlot: fbEvt.keySlot });
+                }
+              }
             }
 
             if (segRes) {
@@ -5163,10 +5384,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             }
 
             const isNoSpeechMarker = (t) => !t || t.trim().length < 5 || /^\[?\s*(?:sem\s+fala|sil[êe]ncio|ru[íi]do\s+ambiente|inaud[íi]vel)\s*\]?\.?$/i.test(t.trim());
+            const isFinalSeg = (sIdx === totalSegs - 1);
             const activeSpeechSec = typeof segItem.activeSpeechSec === 'number' ? segItem.activeSpeechSec : (segItem.durationSec || 0);
             const expectedMinChars = activeSpeechSec >= 20
               ? Math.max(80, Math.round(activeSpeechSec * 5))
-              : ((segItem.durationSec && segItem.durationSec >= 45) ? Math.min(450, Math.round(segItem.durationSec * 3)) : 60);
+              : (isFinalSeg && activeSpeechSec >= 10
+                ? Math.max(60, Math.round(activeSpeechSec * 5))
+                : ((segItem.durationSec && segItem.durationSec >= 45) ? Math.min(450, Math.round(segItem.durationSec * 3)) : 60));
             const segDiagBeforeRetry = diagnoseStage1SegmentIncompleteness({
               segVal,
               segText,
@@ -5176,12 +5400,37 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               segErrorMsg,
               isNoSpeech: isNoSpeechMarker(segText)
             });
+            const segDensityBefore = evaluateStage1SegmentDensity({
+              segText,
+              activeSpeechSec,
+              durationSec: segItem.durationSec || 0,
+              modelUsed: segModelUsed,
+              isFinalSegment: isFinalSeg
+            });
             const segNeedsRetry = !segRes
               || segDiagBeforeRetry.incomplete
               || (activeSpeechSec >= 12 && segText.length < expectedMinChars)
               || isNoSpeechMarker(segText);
+            const needsDensityUpgradeRetry = Boolean(
+              segRes
+              && !segNeedsRetry
+              && segDensityBefore.isLowDensity
+              && (segDensityBefore.isWeakLiteModel || segDensityBefore.charsPerSec < 6.5)
+            );
 
-            if (segNeedsRetry) {
+            if (segRes && segModelUsed && segKeySlot) {
+              triedPairsBySeg[sIdx].add(`${segModelUsed}|${segKeySlot}`);
+            }
+
+            if (segNeedsRetry || needsDensityUpgradeRetry) {
+              if (segRes && segModelUsed && segKeySlot) {
+                if (!segFailedPairs.some(p => p.model === segModelUsed && p.keySlot === segKeySlot)) {
+                  segFailedPairs.push({ model: segModelUsed, keySlot: segKeySlot });
+                }
+                if (segNeedsRetry) {
+                  invalidateLastHealthyStage1Pair(findKeyBySlotOrDefault(segKeySlot, segRes.keyIndex), segModelUsed);
+                }
+              }
               try {
                 const silenceAllowance = activeSpeechSec < 8
                   ? ' Se realmente houver APENAS silêncio sem nenhuma palavra audível, responda: [SEM FALA].'
@@ -5191,7 +5440,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                     role: 'user',
                     parts: [
                       { inlineData: { mimeType: 'audio/wav', data: segBase64 } },
-                      { text: `${segPrompt}\n\nATENÇÃO CRÍTICA: A tentativa anterior omitiu, truncou ou retornou vazio neste trecho (parte ${sIdx + 1}/${totalSegs}). Transcreva 100% de TODAS as palavras audíveis deste bloco do início ao último segundo, sem resumir!${silenceAllowance}` }
+                      { text: `${segPrompt}\n\nATENÇÃO CRÍTICA: A tentativa anterior omitiu, resumiu em excesso, truncou ou retornou vazio neste trecho (parte ${sIdx + 1}/${totalSegs}). Transcreva 100% de TODAS as palavras audíveis deste bloco do início ao último segundo, sem resumir!${silenceAllowance}` }
                     ]
                   }],
                   generationConfig: {
@@ -5199,28 +5448,40 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                     maxOutputTokens: 65536
                   }
                 };
-                // Se bloqueou ou atingiu MAX_TOKENS, exclui o modelo; se voltou truncado/incompleto com STOP (low-density/repeat/no-end-punct), desprioritiza o par atual para tentar o próximo par saudável primeiro!
-                const shouldExcludePrevModel = Boolean(segRes?.modelUsed && (segVal.isTruncated || segVal.isBlocked));
+                // Se bloqueou/MAX_TOKENS ou teve baixa densidade (<7 chars/s), exclui o modelo atual para subir de modelo; se apenas truncou/STOP normal no par, exclui os pares que já falharam/truncaram neste segmento e limita o orçamento quando há rescuePass ao final.
+                const shouldExcludePrevModel = Boolean(segRes?.modelUsed && (segVal.isTruncated || segVal.isBlocked || needsDensityUpgradeRetry));
+                const upgradeExcludeModels = needsDensityUpgradeRetry
+                  ? (segDensityBefore.isWeakLiteModel ? [segRes.modelUsed] : [segRes.modelUsed, 'gemini-3.1-flash-lite'])
+                  : (shouldExcludePrevModel ? [segRes.modelUsed] : []);
                 const deprioritizePrevPair = (!shouldExcludePrevModel && segRes?.modelUsed && segKeySlot)
                   ? [{ keySlot: segKeySlot, model: segRes.modelUsed }]
                   : [];
+                const hasRescueBudget = totalSegs > 1;
                 const retryRes = await callGeminiWithFallbackAndRetry(retrySegBody, apiKey, null, {
                   allowLiveFallback: false,
-                  preferLiteFirst: true,
+                  preferLiteFirst: needsDensityUpgradeRetry ? segDensityBefore.isWeakLiteModel : true,
                   maxRounds: 1,
                   disableThinking: true,
-                  stickyModel: (!shouldExcludePrevModel && deprioritizePrevPair.length === 0) ? (consultationStickyModelRef.value || segRes?.modelUsed || undefined) : undefined,
-                  excludeModels: shouldExcludePrevModel ? [segRes.modelUsed] : [],
+                  stickyModel: (!shouldExcludePrevModel && !needsDensityUpgradeRetry && deprioritizePrevPair.length === 0) ? (consultationStickyModelRef.value || segRes?.modelUsed || undefined) : undefined,
+                  excludeModels: upgradeExcludeModels,
+                  excludePairs: segFailedPairs,
                   deprioritizePairs: deprioritizePrevPair,
-                  fastTimeoutMs: 110000,
-                  overallTimeoutMs: 180000,
+                  fastTimeoutMs: hasRescueBudget ? 60000 : 110000,
+                  stage1FailoverTimeoutMs: hasRescueBudget ? 35000 : undefined,
+                  overallTimeoutMs: hasRescueBudget ? 70000 : 180000,
                   stageLabel: 'stage1',
+                  consultationId: consultation.id,
+                  runId: diagTelemetry.runId,
                   fallbackEventsOut: consultFallbackEvents,
                   signal: cancelSignal
                 });
                 const retryVal = validateGeminiResponse(retryRes.responseJson);
                 totalTokensUsed += retryRes.responseJson?.usageMetadata?.totalTokenCount || 0;
                 segAttempts += (retryRes.attempts || 1);
+                const retrySlotUsed = retryRes.keySlot || (retryRes.keyIndex ? `Chave ${retryRes.keyIndex}` : '');
+                if (retryRes.modelUsed && retrySlotUsed) {
+                  triedPairsBySeg[sIdx].add(`${retryRes.modelUsed}|${retrySlotUsed}`);
+                }
                 if (retryRes.downgradedFrom) {
                   stage1SegmentWarnings.push(`⚠️ Parte ${sIdx + 1}/${totalSegs} (retry): fallback de tier (${retryRes.downgradedFrom} → ${formatModelName(retryRes.modelUsed)}).`);
                 }
@@ -5240,7 +5501,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                   segVal = retryVal;
                   effectiveFinishReason = retryVal.effectiveReason;
                   segModelUsed = retryRes.modelUsed || segModelUsed;
-                  segKeySlot = retryRes.keySlot || (retryRes.keyIndex ? `Chave ${retryRes.keyIndex}` : segKeySlot);
+                  segKeySlot = retrySlotUsed || segKeySlot;
                   segErrorMsg = '';
                   lastModelUsed = retryRes.modelUsed || lastModelUsed;
                 } else if (retryVal.isBlocked || retryVal.isTruncated) {
@@ -5278,6 +5539,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 modelUsed: segModelUsed,
                 keySlot: segKeySlot,
                 attempts: segAttempts,
+                durationSec: Math.round(segItem.durationSec || 0),
+                activeSpeechSec: Math.round(activeSpeechSec || 0),
+                chars: 0,
                 error: `Bloqueado (${effectiveFinishReason})`
               };
               savedSegments[sIdx] = '';
@@ -5295,6 +5559,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 modelUsed: segModelUsed,
                 keySlot: segKeySlot,
                 attempts: segAttempts,
+                durationSec: Math.round(segItem.durationSec || 0),
+                activeSpeechSec: Math.round(activeSpeechSec || 0),
+                chars: cleanPartial.length,
                 incompleteReason: finalReason,
                 error: finalReason
               };
@@ -5313,6 +5580,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 modelUsed: segModelUsed,
                 keySlot: segKeySlot,
                 attempts: segAttempts,
+                durationSec: Math.round(segItem.durationSec || 0),
+                activeSpeechSec: Math.round(activeSpeechSec || 0),
+                chars: 0,
                 error: ''
               };
               savedSegments[sIdx] = SILENCE_SEGMENT_SENTINEL;
@@ -5329,12 +5599,22 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 modelUsed: segModelUsed,
                 keySlot: segKeySlot,
                 attempts: segAttempts,
+                durationSec: Math.round(segItem.durationSec || 0),
+                activeSpeechSec: Math.round(activeSpeechSec || 0),
+                chars: cleanPartial.length,
                 error: `finishReason=${effectiveFinishReason || 'MISSING'}`
               };
               savedSegments[sIdx] = '';
               stage1SegmentWarnings.push(`⚠️ Parte ${sIdx + 1}/${totalSegs} encerrou com finishReason=${effectiveFinishReason || 'MISSING'} — possível corte.`);
             } else {
               const normalizedSeg = normalizeTranscriptSpeakerLabels(segText);
+              const finalDensity = evaluateStage1SegmentDensity({
+                segText: normalizedSeg,
+                activeSpeechSec,
+                durationSec: segItem.durationSec || 0,
+                modelUsed: segModelUsed,
+                isFinalSegment: isFinalSeg
+              });
               segmentStates[sIdx] = {
                 index: sIdx,
                 status: 'ok',
@@ -5343,22 +5623,251 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 modelUsed: segModelUsed,
                 keySlot: segKeySlot,
                 attempts: segAttempts,
+                durationSec: Math.round(segItem.durationSec || 0),
+                activeSpeechSec: Math.round(activeSpeechSec || 0),
+                chars: normalizedSeg.length,
+                lowDensity: finalDensity.isLowDensity,
+                charsPerSec: finalDensity.charsPerSec,
                 error: ''
               };
+              if (finalDensity.isLowDensity) {
+                stage1SegmentWarnings.push(`⚠️ Etapa 1 (Parte ${sIdx + 1}/${totalSegs}): baixa densidade de transcrição (${finalDensity.charsPerSec.toFixed(1)} chars/s, ${normalizedSeg.length} chars em ${Math.round(segItem.durationSec || 0)}s com ${segModelUsed || 'n/a'}) — conferir possível omissão.`);
+                pushTechnicalError('stage1-low-density', `Parte ${sIdx + 1}/${totalSegs} | ${finalDensity.charsPerSec.toFixed(1)} chars/s | chars=${normalizedSeg.length} | dur=${Math.round(segItem.durationSec || 0)}s | speech=${Math.round(activeSpeechSec)}s | model=${segModelUsed || 'n/a'} | keySlot=${segKeySlot || 'n/a'}`);
+              }
               savedSegments[sIdx] = normalizedSeg;
             }
 
-            console.info(`[Stage1 Seg ${sIdx + 1}/${totalSegs}] status=${segmentStates[sIdx].status} keySlot=${segmentStates[sIdx].keySlot || '-'} model=${segmentStates[sIdx].modelUsed || '-'} attempts=${segmentStates[sIdx].attempts} finishReason=${segmentStates[sIdx].finishReason || '-'}`);
+            console.info(`[Stage1 Seg ${sIdx + 1}/${totalSegs}] status=${segmentStates[sIdx].status} keySlot=${segmentStates[sIdx].keySlot || '-'} model=${segmentStates[sIdx].modelUsed || '-'} attempts=${segmentStates[sIdx].attempts} finishReason=${segmentStates[sIdx].finishReason || '-'} chars=${segmentStates[sIdx].chars || 0}`);
+            if (segmentStates[sIdx].status === 'truncated' || segmentStates[sIdx].status === 'failed') {
+              if (segmentStates[sIdx].modelUsed && segmentStates[sIdx].keySlot) {
+                invalidateLastHealthyStage1Pair(findKeyBySlotOrDefault(segmentStates[sIdx].keySlot), segmentStates[sIdx].modelUsed);
+              }
+            }
             if (segmentStates[sIdx].modelUsed) diagTelemetry.stage1Model = segmentStates[sIdx].modelUsed;
             if (segmentStates[sIdx].keySlot) diagTelemetry.stage1KeySlot = segmentStates[sIdx].keySlot;
             if (segmentStates[sIdx].finishReason) diagTelemetry.stage1FinishReason = segmentStates[sIdx].finishReason;
             await persistSegmentedCheckpoint(false);
           }
 
+          // Passe de resgate ao final da Etapa 1: se algum segmento ficou truncated/failed e um par diferente concluiu segmentos com sucesso, refaz no par vencedor
+          const rescueIndices = segmentStates
+            .map((st, idx) => (st && (st.status === 'truncated' || st.status === 'failed')) ? idx : -1)
+            .filter(idx => idx >= 0);
+          if (rescueIndices.length > 0) {
+            const winningPairStats = new Map();
+            for (const st of segmentStates) {
+              if (!st || st.status !== 'ok' || !st.modelUsed || !st.keySlot || st.lowDensity) continue;
+              const pKey = `${st.modelUsed}|${st.keySlot}`;
+              const prev = winningPairStats.get(pKey) || { model: st.modelUsed, keySlot: st.keySlot, okCount: 0 };
+              prev.okCount++;
+              winningPairStats.set(pKey, prev);
+            }
+            const winningPairs = Array.from(winningPairStats.values()).sort((a, b) => {
+              if (b.okCount !== a.okCount) return b.okCount - a.okCount;
+              const aLite = isLiteModelName(a.model) ? 1 : 0;
+              const bLite = isLiteModelName(b.model) ? 1 : 0;
+              if (aLite !== bLite) return aLite - bLite;
+              return scoreGeminiModelPriority(b.model) - scoreGeminiModelPriority(a.model);
+            });
+            if (isLastHealthyStage1PairFresh()) {
+              const healthyKeyIdx = allStage1Keys.findIndex(k => getKeyShortHash(k) === lastHealthyStage1Pair.keyHash);
+              if (healthyKeyIdx >= 0) {
+                const healthySlot = `Chave ${healthyKeyIdx + 1}`;
+                const healthyKey = allStage1Keys[healthyKeyIdx];
+                const hasCooldown = Boolean(getPairCooldownInfo(healthyKey, lastHealthyStage1Pair.model, Date.now(), 'audio'));
+                if (!hasCooldown && !winningPairs.some(p => p.model === lastHealthyStage1Pair.model && p.keySlot === healthySlot)) {
+                  winningPairs.push({ model: lastHealthyStage1Pair.model, keySlot: healthySlot, okCount: 0 });
+                }
+              }
+            }
+
+            const isNoSpeechRescue = (t) => !t || t.trim().length < 5 || /^\[?\s*(?:sem\s+fala|sil[êe]ncio|ru[íi]do\s+ambiente|inaud[íi]vel)\s*\]?\.?$/i.test(t.trim());
+            const stripSegmentWarningsForIndex = (segIndex) => {
+              const segNumRe = new RegExp(`Parte\\s+${segIndex + 1}\\/${totalSegs}\\b`, 'i');
+              for (let wIdx = stage1SegmentWarnings.length - 1; wIdx >= 0; wIdx--) {
+                const w = stage1SegmentWarnings[wIdx];
+                if (segNumRe.test(w) && /(?:truncad|falhou|bloqueada|baixa densidade|finishReason|incompleta)/i.test(w)) {
+                  stage1SegmentWarnings.splice(wIdx, 1);
+                }
+              }
+            };
+
+            for (const rIdx of rescueIndices) {
+              checkCancelled();
+              const curSt = segmentStates[rIdx];
+              const segItem = segmentedWavs[rIdx];
+              if (!curSt || !segItem || !segItem.blob) continue;
+              const curPairKey = (curSt.modelUsed && curSt.keySlot) ? `${curSt.modelUsed}|${curSt.keySlot}` : '';
+              const candidateRescuePairs = winningPairs
+                .filter(p => {
+                  const pk = `${p.model}|${p.keySlot}`;
+                  if (curPairKey && pk === curPairKey) return false;
+                  if (triedPairsBySeg[rIdx] && triedPairsBySeg[rIdx].has(pk)) return false;
+                  return true;
+                })
+                .slice(0, 2)
+                .map(p => ({ model: p.model, keySlot: p.keySlot }));
+              if (candidateRescuePairs.length === 0) continue;
+
+              if (onProgressMilestone) {
+                onProgressMilestone(56, `🩺 Resgatando Parte ${rIdx + 1}/${totalSegs} em ${formatModelName(candidateRescuePairs[0].model)} (${candidateRescuePairs[0].keySlot})...`);
+              }
+              try {
+                const rescueBase64 = await blobToBase64(segItem.blob);
+                const rescueSegPrompt = `${baseVerbatimPrompt}\n\n[PARTE ${rIdx + 1} DE ${totalSegs} DESTA CONSULTA LONGA]: Transcreva 100% do áudio deste trecho do primeiro ao último segundo sem resumir nem pular falas, iniciando TODA linha de fala com "[MÉDICO]: ", "[PACIENTE]: " ou "[ACOMPANHANTE]: ".\n\nATENÇÃO CRÍTICA (RESGATE): A parte ${rIdx + 1}/${totalSegs} ficou incompleta ou truncada em tentativa anterior. Transcreva integralmente TODAS as falas audíveis até o último segundo, com pontuação final completa.`;
+                const rescueSegBody = {
+                  contents: [{
+                    role: 'user',
+                    parts: [
+                      { inlineData: { mimeType: 'audio/wav', data: rescueBase64 } },
+                      { text: rescueSegPrompt }
+                    ]
+                  }],
+                  generationConfig: {
+                    temperature: 0.0,
+                    maxOutputTokens: 65536
+                  }
+                };
+                const rescueRes = await callGeminiWithFallbackAndRetry(rescueSegBody, apiKey, null, {
+                  allowLiveFallback: false,
+                  preferLiteFirst: false,
+                  preferredPairs: candidateRescuePairs,
+                  onlyPairs: true,
+                  maxRounds: 1,
+                  disableThinking: true,
+                  fastTimeoutMs: 70000,
+                  overallTimeoutMs: 90000,
+                  stageLabel: 'stage1-rescue',
+                  consultationId: consultation.id,
+                  runId: diagTelemetry.runId,
+                  fallbackEventsOut: consultFallbackEvents,
+                  signal: cancelSignal
+                });
+                const rescueVal = validateGeminiResponse(rescueRes.responseJson);
+                totalTokensUsed += rescueRes.responseJson?.usageMetadata?.totalTokenCount || 0;
+                const rescueModel = rescueRes.modelUsed || candidateRescuePairs[0].model;
+                const rescueSlot = rescueRes.keySlot || (rescueRes.keyIndex ? `Chave ${rescueRes.keyIndex}` : candidateRescuePairs[0].keySlot);
+                const rescueText = normalizeTranscriptSpeakerLabels(rescueVal.text || '');
+                const rescueSpeechSec = typeof segItem.activeSpeechSec === 'number' ? segItem.activeSpeechSec : (segItem.durationSec || 0);
+                const isFinalRescue = (rIdx === totalSegs - 1);
+                const rescueExpectedMin = rescueSpeechSec >= 20
+                  ? Math.max(80, Math.round(rescueSpeechSec * 5))
+                  : (isFinalRescue && rescueSpeechSec >= 10
+                    ? Math.max(60, Math.round(rescueSpeechSec * 5))
+                    : ((segItem.durationSec && segItem.durationSec >= 45) ? Math.min(450, Math.round(segItem.durationSec * 3)) : 60));
+                const rescueDiag = diagnoseStage1SegmentIncompleteness({
+                  segVal: rescueVal,
+                  segText: rescueText,
+                  activeSpeechSec: rescueSpeechSec,
+                  durationSec: segItem.durationSec || 0,
+                  expectedMinChars: rescueExpectedMin,
+                  isNoSpeech: isNoSpeechRescue(rescueText)
+                });
+                const rescueDensity = evaluateStage1SegmentDensity({
+                  segText: rescueText,
+                  activeSpeechSec: rescueSpeechSec,
+                  durationSec: segItem.durationSec || 0,
+                  modelUsed: rescueModel,
+                  isFinalSegment: isFinalRescue
+                });
+                const rescueIsMainModel = !isLiteModelName(rescueModel);
+                const prevReason = String(curSt.incompleteReason || curSt.error || '');
+                const hadNoEndOrEmpty = /no-end-punct|empty-or-no-speech/i.test(prevReason);
+                const substantialRecovery = hadNoEndOrEmpty
+                  && !rescueDiag.noEndPunct
+                  && rescueText.length >= Math.max((curSt.chars || 0) + 120, Math.round((curSt.chars || 0) * 1.6));
+                const isFullRescue = !rescueVal.isBlocked
+                  && !rescueVal.isTruncated
+                  && !rescueVal.isAbnormalFinish
+                  && !rescueDiag.hasRepeat
+                  && !isNoSpeechRescue(rescueText)
+                  && (!rescueDiag.incomplete || substantialRecovery);
+                const isVerifiedSparse = !isFullRescue
+                  && rescueIsMainModel
+                  && rescueVal.isComplete
+                  && !rescueVal.isBlocked
+                  && !rescueVal.isTruncated
+                  && !rescueVal.isAbnormalFinish
+                  && !rescueDiag.hasRepeat
+                  && !rescueDiag.noEndPunct
+                  && !isNoSpeechRescue(rescueText)
+                  && rescueText.length > 0;
+
+                if (isFullRescue) {
+                  segmentStates[rIdx] = {
+                    ...curSt,
+                    status: 'ok',
+                    text: rescueText,
+                    finishReason: rescueVal.effectiveReason || 'STOP',
+                    modelUsed: rescueModel,
+                    keySlot: rescueSlot,
+                    attempts: (curSt.attempts || 1) + (rescueRes.attempts || 1),
+                    durationSec: Math.round(segItem.durationSec || 0),
+                    activeSpeechSec: Math.round(rescueSpeechSec || 0),
+                    chars: rescueText.length,
+                    rescued: true,
+                    verifiedSparse: false,
+                    lowDensity: rescueDensity.isLowDensity && !rescueIsMainModel,
+                    charsPerSec: rescueDensity.charsPerSec,
+                    incompleteReason: '',
+                    error: ''
+                  };
+                  savedSegments[rIdx] = rescueText;
+                  stripSegmentWarningsForIndex(rIdx);
+                  diagTelemetry.stage1Model = rescueModel;
+                  diagTelemetry.stage1KeySlot = rescueSlot;
+                  diagTelemetry.stage1FinishReason = rescueVal.effectiveReason || 'STOP';
+                  lastModelUsed = rescueModel || lastModelUsed;
+                } else if (isVerifiedSparse) {
+                  segmentStates[rIdx] = {
+                    ...curSt,
+                    status: 'ok',
+                    text: rescueText,
+                    finishReason: 'STOP',
+                    modelUsed: rescueModel,
+                    keySlot: rescueSlot,
+                    attempts: (curSt.attempts || 1) + (rescueRes.attempts || 1),
+                    durationSec: Math.round(segItem.durationSec || 0),
+                    activeSpeechSec: Math.round(rescueSpeechSec || 0),
+                    chars: rescueText.length,
+                    rescued: false,
+                    verifiedSparse: true,
+                    lowDensity: false,
+                    charsPerSec: rescueDensity.charsPerSec,
+                    incompleteReason: '',
+                    error: ''
+                  };
+                  savedSegments[rIdx] = rescueText;
+                  stripSegmentWarningsForIndex(rIdx);
+                  diagTelemetry.stage1Model = rescueModel;
+                  diagTelemetry.stage1KeySlot = rescueSlot;
+                  diagTelemetry.stage1FinishReason = 'STOP';
+                  lastModelUsed = rescueModel || lastModelUsed;
+                } else if (rescueDiag.noEndPunct || rescueVal.isTruncated || rescueVal.isBlocked || rescueDiag.hasRepeat) {
+                  invalidateLastHealthyStage1Pair(findKeyBySlotOrDefault(rescueSlot, rescueRes.keyIndex), rescueModel);
+                }
+              } catch (rescueErr) {
+                if (rescueErr?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+                  throw rescueErr;
+                }
+                pushTechnicalError('stage1-rescue', `Parte ${rIdx + 1}/${totalSegs}: ${sanitizeDiagnosticText(rescueErr?.message || String(rescueErr))}`);
+              }
+            }
+          }
+
           diagTelemetry.stage1SegmentSummary = buildStage1SegmentSummary(segmentStates);
           const hasIncompleteOrFailed = segmentStates.some(s => s.status === 'failed' || s.status === 'truncated');
           const hasAnyUsableSegment = segmentStates.some(s => s.status === 'ok' || (s.status === 'truncated' && s.text.length >= 15));
-          const combinedSegText = buildTranscriptFromSegmentStates(segmentStates);
+          const joinMeta = { trimmedChars: 0 };
+          const combinedSegText = buildTranscriptFromSegmentStates(segmentStates, joinMeta);
+          diagTelemetry.stage1OverlapTrimmedChars = joinMeta.trimmedChars || 0;
+          const totalActiveSpeechSec = segmentStates.reduce((acc, st) => acc + (st && st.status !== 'silence' ? (Number(st.activeSpeechSec || 0) || Number(st.durationSec || 0)) : 0), 0);
+          if (combinedSegText.length > 0 && totalActiveSpeechSec >= 60 && !stage1SegmentWarnings.some(w => /baixa densidade/i.test(w))) {
+            const overallCps = combinedSegText.length / totalActiveSpeechSec;
+            if (overallCps < 7.0) {
+              stage1SegmentWarnings.push(`⚠️ Etapa 1: baixa densidade global de transcrição (${overallCps.toFixed(1)} chars/s, ${combinedSegText.length} chars em ${Math.round(consultation.durationSeconds || totalActiveSpeechSec)}s) — conferir possível omissão.`);
+            }
+          }
 
           if (hasAnyUsableSegment && combinedSegText.length >= 15) {
             const prevRaw = String(consultation.previousRawTranscript || '').trim();
@@ -5393,9 +5902,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               cur._stage1AudioSignature = consultation._stage1AudioSignature;
               cur._appendedSegmentIds = consultation._appendedSegmentIds;
               cur.rawTranscript = consultation.rawTranscript;
-              if (stage1SegmentWarnings.length > 0) {
-                cur.auditAlerts = [...new Set([...(cur.auditAlerts || []), ...stage1SegmentWarnings])];
-              }
+              const resolvedPartsSet = new Set(
+                segmentStates
+                  .map((st, idx) => (st && (st.rescued || st.verifiedSparse)) ? (idx + 1) : -1)
+                  .filter(n => n > 0)
+              );
+              const existingAlerts = (Array.isArray(cur.auditAlerts) ? cur.auditAlerts : []).filter(a => {
+                if (resolvedPartsSet.size === 0) return true;
+                const mPart = String(a || '').match(/Parte\s+(\d+)\//i);
+                return !(mPart && resolvedPartsSet.has(Number(mPart[1])) && /(?:truncad|falhou|bloqueada|baixa densidade|finishReason|incompleta)/i.test(String(a || '')));
+              });
+              cur.auditAlerts = [...new Set([...existingAlerts, ...stage1SegmentWarnings])];
             });
           } else {
             await persistSegmentedCheckpoint(false);
@@ -5465,7 +5982,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               if (onProgressMilestone) {
                 onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
               }
-            }, { allowLiveFallback: false, preferLiteFirst: true, maxRounds: 2, disableThinking: true, fastTimeoutMs: 140000, overallTimeoutMs: 240000, stageLabel: 'stage1', fallbackEventsOut: consultFallbackEvents, signal: cancelSignal });
+            }, { allowLiveFallback: false, preferLiteFirst: true, maxRounds: 2, disableThinking: true, fastTimeoutMs: 140000, overallTimeoutMs: 240000, stageLabel: 'stage1', consultationId: consultation.id, runId: diagTelemetry.runId, fallbackEventsOut: consultFallbackEvents, signal: cancelSignal });
             let stage1Val = validateGeminiResponse(stage1Res.responseJson);
             let stage1Text = stage1Val.text;
             totalTokensUsed += stage1Res.responseJson?.usageMetadata?.totalTokenCount || 0;
@@ -5473,7 +5990,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             diagTelemetry.stage1Model = stage1Res.modelUsed || diagTelemetry.stage1Model;
             diagTelemetry.stage1KeySlot = stage1Res.keySlot || (stage1Res.keyIndex ? `Chave ${stage1Res.keyIndex}` : diagTelemetry.stage1KeySlot);
             diagTelemetry.stage1FinishReason = stage1Val.effectiveReason || diagTelemetry.stage1FinishReason;
-            diagTelemetry.stage1SegmentSummary = `${stage1Val.isTruncated || stage1Val.isBlocked || stage1Val.isAbnormalFinish ? 'truncated=1' : 'ok=1'} | segs: P1:${diagTelemetry.stage1Model || 'n/a'}${diagTelemetry.stage1KeySlot ? `(${diagTelemetry.stage1KeySlot})` : ''}${stage1Val.isTruncated || stage1Val.isBlocked || stage1Val.isAbnormalFinish ? '[truncated]' : ''}`;
+            const monoDur = Math.round(consultation.durationSeconds || 0);
+            diagTelemetry.stage1SegmentSummary = `${stage1Val.isTruncated || stage1Val.isBlocked || stage1Val.isAbnormalFinish ? 'truncated=1' : 'ok=1'} | segs: P1:${diagTelemetry.stage1Model || 'n/a'}${diagTelemetry.stage1KeySlot ? (/^Chave\s+(\d+)/i.test(diagTelemetry.stage1KeySlot) ? `/C${diagTelemetry.stage1KeySlot.match(/^Chave\s+(\d+)/i)[1]}` : `/${diagTelemetry.stage1KeySlot}`) : ''}(${monoDur}s,${stage1Text.length}c)${stage1Val.isTruncated || stage1Val.isBlocked || stage1Val.isAbnormalFinish ? '[truncated]' : ''}`;
             if (stage1Res.downgradedFrom) {
               stage1SegmentWarnings.push(`⚠️ Etapa 1: fallback de tier (${stage1Res.downgradedFrom} → ${formatModelName(stage1Res.modelUsed)}).`);
             }
@@ -5768,6 +6286,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const stage2ThinkingBudget = !isFreeDictation
       ? (verbatimTranscript.length >= 8000 ? 1024 : 512)
       : 0;
+    const stage2InputChars = (verbatimTranscript || '').length + (consultation.quickNotes || '').length;
     const stage2StartedAt = Date.now();
     diagTelemetry.activeCooldownsAtStart.stage2 = snapshotActiveCooldowns(getSavedApiKeysList(apiKey), Date.now(), 'text');
     const stage2Res = await callGeminiWithFallbackAndRetry(requestBody, apiKey, (statusMsg) => {
@@ -5778,11 +6297,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0),
       preferFullModel: true,
       lockMainModelsBeforeLite: hasPreTranscribedDialogue,
+      stage2InputChars,
       disableThinking: isFreeDictation,
       thinkingBudget: stage2ThinkingBudget || undefined,
       fastTimeoutMs: 65000,
       overallTimeoutMs: 180000,
       stageLabel: 'stage2',
+      consultationId: consultation.id,
+      runId: diagTelemetry.runId,
       fallbackEventsOut: consultFallbackEvents,
       signal: cancelSignal
     });
@@ -6003,7 +6525,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { preferFullModel: true, lockMainModelsBeforeLite: true, thinkingBudget: 512, fastTimeoutMs: 65000, overallTimeoutMs: 180000, stageLabel: 'stage2-expand', fallbackEventsOut: consultFallbackEvents, signal: cancelSignal });
+          }, { preferFullModel: true, lockMainModelsBeforeLite: true, stage2InputChars, thinkingBudget: 512, fastTimeoutMs: 65000, overallTimeoutMs: 180000, stageLabel: 'stage2-expand', consultationId: consultation.id, runId: diagTelemetry.runId, fallbackEventsOut: consultFallbackEvents, signal: cancelSignal });
           const expandVal = validateGeminiResponse(expandRes.responseJson, { expectJson: true });
           const expandRaw = expandVal.text;
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
@@ -6123,8 +6645,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     }
 
     const finalRawTranscript = fixBrazilianMedicationSpelling(transcriptCandidate || parsed.transcricao_literal_do_audio || '');
+    const totalDurForCps = Math.max(1, Number(consultation.durationSeconds || 0));
     diagTelemetry.stage1Chars = finalRawTranscript.length;
+    diagTelemetry.stage1CharsPerSec = finalRawTranscript.length > 0 ? Number((finalRawTranscript.length / totalDurForCps).toFixed(1)) : 0;
     diagTelemetry.stage1Complete = stage1CompleteFlag !== false;
+    diagTelemetry.recordedAt = Date.now();
     diagTelemetry.fallbackEvents = consultFallbackEvents.slice(-20);
     return {
       evolutionText: finalMergedEvolution,
@@ -10603,7 +11128,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const isStage1AudioCall = hasAudioInBody
       && (options.preferLiteFirst || String(callStageLabel || '').startsWith('stage1') || typeof options.stage1FailoverTimeoutMs === 'number');
     if (!isLastInPlan && isStage2TextCall) {
-      const fastFailoverCap = typeof options.fastFailoverTimeoutMs === 'number' ? options.fastFailoverTimeoutMs : 24000;
+      const effectiveStage2Chars = typeof options.stage2InputChars === 'number'
+        ? options.stage2InputChars
+        : serializedLength;
+      const adaptiveStage2Cap = effectiveStage2Chars <= 6000
+        ? 14000
+        : (effectiveStage2Chars <= 15000 ? 18000 : 24000);
+      const fastFailoverCap = typeof options.fastFailoverTimeoutMs === 'number'
+        ? options.fastFailoverTimeoutMs
+        : adaptiveStage2Cap;
       baseTimeoutMs = Math.min(baseTimeoutMs, fastFailoverCap);
     } else if (!isLastInPlan && isStage1AudioCall) {
       // Para WAVs de ~115s (~3,51 MB / ~4,68 MB base64), dá margem segura de upload em rede lenta de UBS (<60s) sem voltar a 110s
@@ -10623,6 +11156,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     preferredModel = 'auto',
     stickyModel = '',
     excludeModels = [],
+    excludePairs = [],
+    preferredPairs = [],
+    onlyPairs = false,
     deprioritizePairs = [],
     quotaMap = {},
     cooldownNow = Date.now(),
@@ -10635,6 +11171,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const cleanPreferred = String(preferredModel || 'auto').replace(/^models\//, '').trim() || 'auto';
     const cleanSticky = String(stickyModel || '').replace(/^models\//, '').trim();
     const excludeModelsSet = new Set((excludeModels || []).map(m => String(m || '').replace(/^models\//, '').trim()).filter(Boolean));
+    const excludedPairList = Array.isArray(excludePairs) ? excludePairs : [];
+    const preferredPairList = Array.isArray(preferredPairs) ? preferredPairs : [];
     const deprioritizedList = Array.isArray(deprioritizePairs) ? deprioritizePairs : [];
 
     const allEligibleModelsSet = new Set();
@@ -10681,7 +11219,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       && lastHealthyPair.model
       && (cooldownNow - lastHealthyPair.updatedAt) < 15 * 60 * 1000;
 
-    const isPairDeprioritized = (kHash, keySlot, model) => deprioritizedList.some(d => {
+    const matchesPairList = (kHash, keySlot, model, list) => list.some(d => {
       if (!d || String(d.model || '').replace(/^models\//, '').trim() !== model) return false;
       if (d.keyHash && d.keyHash === kHash) return true;
       if (d.keySlot && d.keySlot === keySlot) return true;
@@ -10690,6 +11228,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     const healthyPlan = [];
     const coolingPlan = [];
+    const excludedHealthyFallback = [];
+    const excludedCoolingFallback = [];
 
     for (const model of uniqueModels) {
       const tier = getModelTier(model);
@@ -10697,6 +11237,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const normM = normalizeModelForQuota(model);
       const modelHealthy = [];
       const modelCooling = [];
+      const modelExcludedHealthy = [];
+      const modelExcludedCooling = [];
 
       for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
         if (invalidKeyIndices.has(kIdx)) continue;
@@ -10719,11 +11261,16 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           isCooling: Boolean(coolInfo),
           cooldownUntil: coolInfo ? coolInfo.until : 0,
           cooldownAttempts: coolInfo ? (coolInfo.attempts || 0) : 0,
-          isDeprioritized: isPairDeprioritized(kHash, keySlot, model),
+          isDeprioritized: matchesPairList(kHash, keySlot, model, deprioritizedList),
           isLastHealthy: Boolean(lastHealthyFresh && lastHealthyPair.keyHash === kHash && lastHealthyPair.model === model),
           usedOnModelToday: keyQuota.byModel?.[normM]?.requests || 0,
           totalKeyReqToday: keyQuota.totalRequests || 0
         };
+        if (excludedPairList.length > 0 && matchesPairList(kHash, keySlot, model, excludedPairList)) {
+          if (entry.isCooling) modelExcludedCooling.push(entry);
+          else modelExcludedHealthy.push(entry);
+          continue;
+        }
         if (entry.isCooling) {
           modelCooling.push(entry);
         } else {
@@ -10746,6 +11293,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
       healthyPlan.push(...modelHealthy);
       coolingPlan.push(...modelCooling);
+      excludedHealthyFallback.push(...modelExcludedHealthy);
+      excludedCoolingFallback.push(...modelExcludedCooling);
+    }
+
+    if (healthyPlan.length === 0 && coolingPlan.length === 0 && (excludedHealthyFallback.length > 0 || excludedCoolingFallback.length > 0)) {
+      healthyPlan.push(...excludedHealthyFallback);
+      coolingPlan.push(...excludedCoolingFallback);
     }
 
     const sortWithDeprioritizedLast = (arr) => {
@@ -10782,8 +11336,44 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const otherHealthy = orderedHealthy.filter(e => e.model !== promotedExact.model);
           orderedHealthy.splice(0, orderedHealthy.length, promotedExact, ...sameModelPeers, ...otherHealthy);
         }
+      } else if (payloadScope === 'audio' && cleanPreferred === 'auto' && preferredPairList.length === 0 && isLastHealthyStage1PairFresh(cooldownNow)) {
+        const idxStage1 = orderedHealthy.findIndex(e => !e.isDeprioritized && getKeyShortHash(e.currentKey) === lastHealthyStage1Pair.keyHash && e.model === lastHealthyStage1Pair.model);
+        if (idxStage1 >= 0) {
+          const promotedS1 = orderedHealthy[idxStage1];
+          const sameModelPeers = orderedHealthy.filter((e, i) => i !== idxStage1 && e.model === promotedS1.model);
+          const otherHealthy = orderedHealthy.filter(e => e.model !== promotedS1.model);
+          orderedHealthy.splice(0, orderedHealthy.length, promotedS1, ...sameModelPeers, ...otherHealthy);
+        }
       }
       attemptPlan = [...orderedHealthy, ...orderedCooling];
+    }
+
+    if (preferredPairList.length > 0 && attemptPlan.length > 0) {
+      const matched = [];
+      const seenIdx = new Set();
+      for (const spec of preferredPairList) {
+        if (!spec || !spec.model) continue;
+        const specModel = String(spec.model).replace(/^models\//, '').trim();
+        for (let idx = 0; idx < attemptPlan.length; idx++) {
+          if (seenIdx.has(idx)) continue;
+          const e = attemptPlan[idx];
+          if (e.model !== specModel) continue;
+          const hashOk = !spec.keyHash || getKeyShortHash(e.currentKey) === spec.keyHash;
+          const slotOk = !spec.keySlot || e.keySlot === spec.keySlot;
+          if (hashOk && slotOk) {
+            seenIdx.add(idx);
+            matched.push(e);
+          }
+        }
+      }
+      if (matched.length > 0) {
+        if (onlyPairs) {
+          attemptPlan = matched;
+        } else {
+          const rest = attemptPlan.filter((_, idx) => !seenIdx.has(idx));
+          attemptPlan = [...matched, ...rest];
+        }
+      }
     }
 
     return {
@@ -10795,6 +11385,27 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       isStage2Call,
       enforceQualityFloor
     };
+  }
+
+  function reorderRemainingPlanForDemotedKeys(planArr, startIdx, demotedSet) {
+    if (!Array.isArray(planArr) || !demotedSet || demotedSet.size === 0) return;
+    let i = Math.max(0, startIdx || 0);
+    while (i < planArr.length) {
+      const m = planArr[i].model;
+      let j = i + 1;
+      while (j < planArr.length && planArr[j].model === m) {
+        j++;
+      }
+      if (j - i > 1) {
+        const group = planArr.slice(i, j);
+        const normal = group.filter(e => !demotedSet.has(e.kIdx));
+        const demoted = group.filter(e => demotedSet.has(e.kIdx));
+        if (normal.length > 0 && demoted.length > 0) {
+          planArr.splice(i, j - i, ...normal, ...demoted);
+        }
+      }
+      i = j;
+    }
   }
 
   async function callGeminiWithFallbackAndRetry(requestBody, apiKey, onStatusUpdate, options = {}) {
@@ -10839,6 +11450,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     let totalAttemptsMade = 0;
     let initialTopTierCategory = '';
+    const consecutiveTimeoutsByKeyIdx = {};
+    const demotedKeyIndices = new Set();
 
     for (let round = 1; round <= maxTransientRounds; round++) {
       assertNotCancelled();
@@ -10865,6 +11478,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         preferredModel,
         stickyModel: options.stickyModel || '',
         excludeModels: options.excludeModels || [],
+        excludePairs: options.excludePairs || [],
+        preferredPairs: options.preferredPairs || [],
+        onlyPairs: Boolean(options.onlyPairs),
         deprioritizePairs: options.deprioritizePairs || [],
         quotaMap,
         cooldownNow,
@@ -10881,6 +11497,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const callPayloadScope = plan.payloadScope;
       const isStage2Call = plan.isStage2Call;
       const attemptPlan = plan.attemptPlan;
+      if (isStage2Call && demotedKeyIndices.size > 0) {
+        reorderRemainingPlanForDemotedKeys(attemptPlan, 0, demotedKeyIndices);
+      }
 
       const findNextPlanSummary = (curIdx) => {
         const nxt = attemptPlan.slice(curIdx + 1).find(p => !invalidKeyIndices.has(p.kIdx) && !globalUnavailableModels.has(p.model));
@@ -11003,6 +11622,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             }
 
             if (res.ok) {
+              consecutiveTimeoutsByKeyIdx[kIdx] = 0;
               const responseJson = await res.json();
               const rawFinishReason = String(responseJson?.candidates?.[0]?.finishReason || '').toUpperCase();
               const isCleanStop = !rawFinishReason || rawFinishReason === 'STOP';
@@ -11012,6 +11632,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               lastHealthyPair.keyHash = okKeyHash;
               lastHealthyPair.model = model;
               lastHealthyPair.updatedAt = Date.now();
+              if (callPayloadScope === 'audio' && isCleanStop && options.recordHealthyStage1 !== false) {
+                recordLastHealthyStage1Pair(currentKey, model, Date.now() - attemptStartedAt);
+              }
               if (isStage2Call && isCleanStop && !isLiteModelName(model)) {
                 lastHealthyStage2Pair.keyHash = okKeyHash;
                 lastHealthyStage2Pair.model = model;
@@ -11040,6 +11663,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               };
             }
 
+            consecutiveTimeoutsByKeyIdx[kIdx] = 0;
             const errData = await res.json().catch(() => ({}));
             const errMsg = errData?.error?.message || `HTTP ${res.status}`;
 
@@ -11096,6 +11720,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               }
               const nxt = nextSummaryForCurPlan();
               recordFallbackEvent({
+                consultationId: options.consultationId || '',
+                runId: options.runId || '',
                 stage: callStageLabel,
                 model,
                 keySlot,
@@ -11137,6 +11763,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               markModelAsDisabledForKey(model, currentKey);
               const nxt404 = nextSummaryForCurPlan();
               recordFallbackEvent({
+                consultationId: options.consultationId || '',
+                runId: options.runId || '',
                 stage: callStageLabel,
                 model,
                 keySlot,
@@ -11166,6 +11794,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (res.status === 429 || res.status === 503) {
               if (res.status === 429 && hasToolsInBody && !disableToolsForThisModel) {
                 recordFallbackEvent({
+                  consultationId: options.consultationId || '',
+                  runId: options.runId || '',
                   stage: callStageLabel,
                   model,
                   keySlot,
@@ -11190,6 +11820,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               if (isZeroLimit) {
                 markModelAsDisabledForKey(model, currentKey);
                 recordFallbackEvent({
+                  consultationId: options.consultationId || '',
+                  runId: options.runId || '',
                   stage: callStageLabel,
                   model,
                   keySlot,
@@ -11210,6 +11842,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 renderApiKeysQuotaDashboard();
                 allFailedByDailyQuota = true;
                 recordFallbackEvent({
+                  consultationId: options.consultationId || '',
+                  runId: options.runId || '',
                   stage: callStageLabel,
                   model,
                   keySlot,
@@ -11243,6 +11877,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 : computeBackoffWithJitterMs(prevPairAttempts, Math.max(baseBackoffMs, 10000), retryAfterSec);
               setPairCooldown(currentKey, model, coolMs, res.status === 503 ? '503' : 'rpm', callPayloadScope);
               recordFallbackEvent({
+                consultationId: options.consultationId || '',
+                runId: options.runId || '',
                 stage: callStageLabel,
                 model,
                 keySlot,
@@ -11281,8 +11917,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             }
             if (networkErr && networkErr.name === 'AbortError') {
               sawTransientFailure = true;
+              consecutiveTimeoutsByKeyIdx[kIdx] = (consecutiveTimeoutsByKeyIdx[kIdx] || 0) + 1;
+              if (isStage2Call && keysToTry.length > 1 && consecutiveTimeoutsByKeyIdx[kIdx] >= 2 && !demotedKeyIndices.has(kIdx)) {
+                demotedKeyIndices.add(kIdx);
+                reorderRemainingPlanForDemotedKeys(attemptPlan, pIdx + 1, demotedKeyIndices);
+              }
               const nxtTo = nextSummaryForCurPlan();
               recordFallbackEvent({
+                consultationId: options.consultationId || '',
+                runId: options.runId || '',
                 stage: callStageLabel,
                 model,
                 keySlot,
@@ -11305,6 +11948,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             sawTransientFailure = true;
             const nxtNet = nextSummaryForCurPlan();
             recordFallbackEvent({
+              consultationId: options.consultationId || '',
+              runId: options.runId || '',
               stage: callStageLabel,
               model,
               keySlot,
@@ -15442,6 +16087,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         cur._stage1CompletedSegments = [];
         cur._stage1SegmentStates = [];
         cur._stage1AudioSignature = '';
+        cur._diagTelemetry = null;
         if (cur.previousRawTranscript && cur.previousRawTranscript.length >= 50) {
           cur.previousEvolutionText = '';
         }
@@ -16041,11 +16687,20 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     let consultMetaText = 'Nenhum atendimento selecionado.';
     let consultFallbackEvents = [];
+    let fallbackScopeTag = '';
     if (contextConsultId) {
       try {
         const c = await window.ScribeDB.getConsultation(contextConsultId);
         if (c) {
-          const dt = c._diagTelemetry || {};
+          const rawDt = c._diagTelemetry || {};
+          const isUploadingOrQueued = c.status === 'uploading' || c.status === 'queued';
+          const dtBelongsToOtherConsult = Boolean(rawDt.consultationId && rawDt.consultationId !== c.id);
+          const dtStaleDuringUpload = Boolean(
+            isUploadingOrQueued
+            && (rawDt.stage2Model || (rawDt.recordedAt && c.updatedAt && (c.updatedAt - rawDt.recordedAt) > 30000))
+          );
+          const isCrossRunTelemetry = dtBelongsToOtherConsult || dtStaleDuringUpload;
+          const dt = isCrossRunTelemetry ? {} : rawDt;
           const summarizedAlerts = summarizeAuditAlertsForBugReport(c.auditAlerts);
           const alertsText = summarizedAlerts.length > 0
             ? summarizedAlerts.map(a => `${a.code} (${a.summary})`).join('; ')
@@ -16063,23 +16718,33 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const inferredStage1Chars = typeof dt.stage1Chars === 'number' && dt.stage1Chars > 0
             ? dt.stage1Chars
             : String(c.rawTranscript || '').length;
+          const totalDurSec = Math.max(1, Number(c.durationSeconds || 0));
+          const inferredStage1CharsPerSec = typeof dt.stage1CharsPerSec === 'number' && dt.stage1CharsPerSec > 0
+            ? dt.stage1CharsPerSec
+            : (inferredStage1Chars > 0 && c.durationSeconds > 0 ? Number((inferredStage1Chars / totalDurSec).toFixed(1)) : 0);
           const inferredStage1SegmentSummary = dt.stage1SegmentSummary
             || (Array.isArray(c._stage1SegmentStates) && c._stage1SegmentStates.length > 0
               ? buildStage1SegmentSummary(c._stage1SegmentStates)
-              : 'n/a');
-          const activeCooldownsText = formatActiveCooldownsAtStart(dt.activeCooldownsAtStart);
+              : (isCrossRunTelemetry ? 'n/a [sessão/execução diferente]' : 'n/a'));
+          const activeCooldownsText = isCrossRunTelemetry
+            ? 'n/a [sessão/execução diferente]'
+            : formatActiveCooldownsAtStart(dt.activeCooldownsAtStart);
+          const telemetryStatusLine = isCrossRunTelemetry
+            ? `- telemetryStatus: [sessão/execução diferente — telemetria antiga isolada]`
+            : (isUploadingOrQueued ? `- telemetryStatus: [em andamento (${c.status})]` : '');
           consultMetaText = [
             `- templateId: ${c.templateId || 'geral'}`,
             `- status: ${c.status || '?'}`,
+            telemetryStatusLine,
             `- transcriptionEngine: ${c.transcriptionEngine || 'desconhecido'}${c.whisperModelUsed ? ` (${c.whisperModelUsed})` : ''}`,
             `- modelUsed: ${c.modelUsed || 'não registrado'}`,
             `- durationSeconds: ${c.durationSeconds || 0}s | chunks: ${c.chunkCount || 0} | anexos: ${c.examFileCount || 0}`,
-            `- stage1Model: ${inferredStage1Model || 'n/a'} | stage1KeySlot: ${dt.stage1KeySlot || 'n/a'} | stage1FinishReason: ${dt.stage1FinishReason || 'n/a'}`,
-            `- stage1EstTokens: ${dt.stage1EstTokens || 0} | stage1Chars: ${inferredStage1Chars} | stage1Complete: ${typeof dt.stage1Complete === 'boolean' ? dt.stage1Complete : (c._stage1Complete === true)}`,
-            `- stage1Segments: ${dt.stage1Segments || 0} | stage1AudioBytes: ${dt.stage1AudioBytes || 0} | stage1MimeType: ${sanitizeDiagnosticText(dt.stage1MimeType || 'n/a')}`,
+            `- stage1Model: ${inferredStage1Model || (isCrossRunTelemetry ? 'n/a [sessão/execução diferente]' : 'n/a')} | stage1KeySlot: ${dt.stage1KeySlot || 'n/a'} | stage1FinishReason: ${dt.stage1FinishReason || 'n/a'}`,
+            `- stage1EstTokens: ${dt.stage1EstTokens || 0} | stage1Chars: ${inferredStage1Chars} | stage1CharsPerSec: ${inferredStage1CharsPerSec} | stage1OverlapTrimmedChars: ${dt.stage1OverlapTrimmedChars || 0} | stage1Complete: ${typeof dt.stage1Complete === 'boolean' ? dt.stage1Complete : (c._stage1Complete === true)}`,
+            `- stage1Segments: ${dt.stage1Segments || (Array.isArray(c._stage1SegmentStates) ? c._stage1SegmentStates.length : 0)} | stage1AudioBytes: ${dt.stage1AudioBytes || 0} | stage1MimeType: ${sanitizeDiagnosticText(dt.stage1MimeType || 'n/a')}`,
             `- stage1SegmentSummary: ${sanitizeDiagnosticText(inferredStage1SegmentSummary, 1200)}`,
             `- activeCooldownsAtStart: ${sanitizeDiagnosticText(activeCooldownsText, 1200)}`,
-            `- stage2Model: ${dt.stage2Model || 'n/a'} | stage2KeySlot: ${dt.stage2KeySlot || 'n/a'} | stage2FinishReason: ${dt.stage2FinishReason || 'n/a'} | stage2ElapsedMs: ${dt.stage2ElapsedMs || 0}`,
+            `- stage2Model: ${dt.stage2Model || (isCrossRunTelemetry ? 'n/a [sessão/execução diferente]' : 'n/a')} | stage2KeySlot: ${dt.stage2KeySlot || 'n/a'} | stage2FinishReason: ${dt.stage2FinishReason || 'n/a'} | stage2ElapsedMs: ${dt.stage2ElapsedMs || 0}`,
             `- hasPreviousConsultation: ${inferredHasPrev} | previousConsultationChars: ${inferredPrevChars}`,
             `- auditAlerts (${summarizedAlerts.length}): ${alertsText}`,
             c.errorMessage ? `- errorMessage: ${sanitizeDiagnosticText(c.errorMessage)}` : ''
@@ -16088,9 +16753,22 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       } catch (_) {}
     }
 
-    const fallbackList = (consultFallbackEvents.length > 0 ? consultFallbackEvents : recentFallbackEvents).slice(-15);
+    let fallbackList = [];
+    if (consultFallbackEvents.length > 0) {
+      fallbackList = consultFallbackEvents.slice(-15);
+    } else if (contextConsultId) {
+      const sameConsultEvents = recentFallbackEvents.filter(ev => ev.consultationId === contextConsultId);
+      if (sameConsultEvents.length > 0) {
+        fallbackList = sameConsultEvents.slice(-15);
+      } else if (recentFallbackEvents.length > 0) {
+        fallbackList = recentFallbackEvents.slice(-15);
+        fallbackScopeTag = ' [sessão/execução diferente]';
+      }
+    } else {
+      fallbackList = recentFallbackEvents.slice(-15);
+    }
     const fallbackSection = fallbackList.length > 0
-      ? fallbackList.map(ev => `- [${ev.at || '--:--:--'}] ${ev.stage || 'gemini'} | ${ev.model || '?'} (${ev.keySlot || '?'}) -> HTTP/Status ${ev.status || '?'} (${ev.reason || '?'})${ev.elapsedMs ? ` em ${ev.elapsedMs}ms` : ''}${ev.nextModel ? ` -> próximo: ${ev.nextModel}${ev.nextKeySlot ? ` (${ev.nextKeySlot})` : ''}` : ''}`).join('\n')
+      ? fallbackList.map(ev => `- [${ev.at || '--:--:--'}]${fallbackScopeTag} ${ev.stage || 'gemini'} | ${ev.model || '?'} (${ev.keySlot || '?'}) -> HTTP/Status ${ev.status || '?'} (${ev.reason || '?'})${ev.elapsedMs ? ` em ${ev.elapsedMs}ms` : ''}${ev.nextModel ? ` -> próximo: ${ev.nextModel}${ev.nextKeySlot ? ` (${ev.nextKeySlot})` : ''}` : ''}`).join('\n')
       : 'Nenhum evento HTTP 429/503/timeout/fallback registrado nesta sessão.';
 
     const errorsList = recentTechnicalErrors.slice(-10);
@@ -17065,11 +17743,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       STAGE1_WAV_SEGMENT_SECONDS,
       STAGE1_WAV_OVERLAP_SECONDS,
       diagnoseStage1SegmentIncompleteness,
+      evaluateStage1SegmentDensity,
       buildStage1SegmentSummary,
       snapshotActiveCooldowns,
       setPairCooldown,
       getPairCooldownInfo,
       clearPairCooldown,
+      getStage1HealthyPairTtlMs,
+      recordLastHealthyStage1Pair,
+      invalidateLastHealthyStage1Pair,
       getTechnicalErrorsForTest: () => [...recentTechnicalErrors],
       callGeminiLiveWebSocket,
       validateGeminiResponse,
@@ -17118,6 +17800,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         pairOverloadStreak,
         globalUnavailableModels,
         lastHealthyPair,
+        lastHealthyStage1Pair,
         lastHealthyStage2Pair,
         geminiFileUriCacheBySignatureAndKey,
         uploadedFileSourceByUri,
@@ -17139,11 +17822,16 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         lastHealthyPair.keyHash = '';
         lastHealthyPair.model = '';
         lastHealthyPair.updatedAt = 0;
+        lastHealthyStage1Pair.keyHash = '';
+        lastHealthyStage1Pair.model = '';
+        lastHealthyStage1Pair.updatedAt = 0;
+        lastHealthyStage1Pair.elapsedMs = 0;
         lastHealthyStage2Pair.keyHash = '';
         lastHealthyStage2Pair.model = '';
         lastHealthyStage2Pair.updatedAt = 0;
         lastHealthyStage2Pair.elapsedMs = 0;
         try {
+          localStorage.removeItem(STAGE1_HEALTHY_PAIR_STORAGE_KEY);
           localStorage.removeItem(STAGE2_HEALTHY_PAIR_STORAGE_KEY);
           localStorage.removeItem(PAIR_OVERLOAD_STATE_STORAGE_KEY);
         } catch (_) {}
