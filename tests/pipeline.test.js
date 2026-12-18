@@ -185,6 +185,27 @@
                     });
                     return r;
                   },
+                  openCursor() {
+                    const r = {};
+                    const entries = Array.from(map.entries());
+                    let i = 0;
+                    const step = () => {
+                      if (i < entries.length) {
+                        const [k, v] = entries[i];
+                        r.result = {
+                          key: k,
+                          primaryKey: k,
+                          value: v,
+                          continue: () => { i++; step(); }
+                        };
+                      } else {
+                        r.result = null;
+                      }
+                      if (r.onsuccess) r.onsuccess({ target: r });
+                    };
+                    Promise.resolve().then(step);
+                    return r;
+                  },
                   delete(key) {
                     map.delete(String(key));
                   },
@@ -280,11 +301,16 @@
   globalThis.addEventListener = globalThis.addEventListener || (() => {});
   globalThis.removeEventListener = globalThis.removeEventListener || (() => {});
   globalThis.location = globalThis.location || { protocol: 'http:', hostname: 'localhost', href: 'http://localhost/' };
-  globalThis.URL = globalThis.URL || class MockURL {
-    constructor(u) { this.href = String(u || ''); }
-    static createObjectURL() { return 'blob:mock'; }
-    static revokeObjectURL() {}
-  };
+  if (typeof globalThis.URL === 'undefined') {
+    globalThis.URL = class MockURL {
+      constructor(u) { this.href = String(u || ''); }
+      static createObjectURL() { return 'blob:mock'; }
+      static revokeObjectURL() {}
+    };
+  } else {
+    globalThis.URL.createObjectURL = () => 'blob:mock';
+    globalThis.URL.revokeObjectURL = () => {};
+  }
   globalThis.matchMedia = globalThis.matchMedia || (() => ({ matches: false, addListener() {}, removeListener() {} }));
   globalThis.crypto = globalThis.crypto || { subtle: { digest: async () => new Uint8Array(32).buffer } };
   globalThis.window = globalThis;
@@ -545,8 +571,8 @@
     idbStores.audio_chunks.clear();
     idbStores.exam_files.clear();
 
-    // 400 segundos de PCM sintético -> gera 3 segmentos WAV de 3 min (180s + 177s + overlap)
-    const totalSamples = 400 * 16000;
+    // 300 segundos de PCM sintético -> gera 3 segmentos WAV (115s + 112s + overlap)
+    const totalSamples = 300 * 16000;
     const pcm400 = new Float32Array(totalSamples);
     for (let i = 0; i < totalSamples; i++) pcm400[i] = 0.05 * Math.sin(i * 0.05);
     mockAudioContextPcmQueue = [pcm400];
@@ -557,7 +583,7 @@
       patientLabel: 'Paciente Teste D',
       templateId: 'geral',
       status: 'uploading',
-      durationSeconds: 400,
+      durationSeconds: 300,
       chunkCount: 1,
       audioBytes: 1024,
       createdAt: Date.now(),
@@ -1242,7 +1268,7 @@
 
     const now = Date.now();
     const keyHash1 = SYNTH_KEY_1.slice(-8);
-    const cool38 = internalAfterRun1.pairCooldownUntil[`${keyHash1}|gemini-3.8-flash`];
+    const cool38 = internalAfterRun1.pairCooldownUntil[`text|${keyHash1}|gemini-3.8-flash`];
     assert(cool38 && (cool38.until - now) >= 9 * 60 * 1000 && (cool38.until - now) <= 11 * 60 * 1000, '1ª falha 503 aplica cooldown de ~10 min');
 
     // Run 2 imediata: deve ir direto em gemini-3-flash-preview sem tentar 4-hydrogen/3.8/3.6
@@ -1258,11 +1284,11 @@
     assertEqual(run2Calls.length, 1, 'Não deve insistir nos modelos em cooldown antes do par saudável');
 
     // Escalonamento direto: 2ª falha -> 30 min, 3ª -> 60 min, STOP zera para 10 min na próxima
-    assertEqual(hooks.computeEscalatedOverloadCooldownMs(SYNTH_KEY_1, 'gemini-3.8-flash'), 30 * 60 * 1000, '2ª sobrecarga consecutiva -> 30 min');
-    assertEqual(hooks.computeEscalatedOverloadCooldownMs(SYNTH_KEY_1, 'gemini-3.8-flash'), 60 * 60 * 1000, '3ª sobrecarga consecutiva -> 60 min');
-    delete internalAfterRun1.pairCooldownUntil[`${keyHash1}|gemini-3.8-flash`];
-    delete internalAfterRun1.pairOverloadStreak[`${keyHash1}|gemini-3.8-flash`];
-    assertEqual(hooks.computeEscalatedOverloadCooldownMs(SYNTH_KEY_1, 'gemini-3.8-flash'), 10 * 60 * 1000, 'Após reset em STOP, próxima falha reinicia em 10 min');
+    assertEqual(hooks.computeEscalatedOverloadCooldownMs(SYNTH_KEY_1, 'gemini-3.8-flash', 'text'), 30 * 60 * 1000, '2ª sobrecarga consecutiva -> 30 min');
+    assertEqual(hooks.computeEscalatedOverloadCooldownMs(SYNTH_KEY_1, 'gemini-3.8-flash', 'text'), 60 * 60 * 1000, '3ª sobrecarga consecutiva -> 60 min');
+    delete internalAfterRun1.pairCooldownUntil[`text|${keyHash1}|gemini-3.8-flash`];
+    delete internalAfterRun1.pairOverloadStreak[`text|${keyHash1}|gemini-3.8-flash`];
+    assertEqual(hooks.computeEscalatedOverloadCooldownMs(SYNTH_KEY_1, 'gemini-3.8-flash', 'text'), 10 * 60 * 1000, 'Após reset em STOP, próxima falha reinicia em 10 min');
   });
 
   // CENÁRIO R: Prompt da Etapa 2 e templates.js liberam AC expandida quando citada, proíbem # MUC: Nega indevido, dose redundante e inferências
@@ -1320,17 +1346,17 @@
 
     // Simula reload limpando apenas memória em runtime e chamando loadPersistedRoutingState()
     const st = hooks.getInternalState();
-    delete st.pairCooldownUntil[`${SYNTH_KEY_1.slice(-8)}|gemini-4-hydrogen`];
+    delete st.pairCooldownUntil[`text|${SYNTH_KEY_1.slice(-8)}|gemini-4-hydrogen`];
     st.lastHealthyStage2Pair.model = '';
     st.lastHealthyStage2Pair.keyHash = '';
     hooks.loadPersistedRoutingState();
 
     const stReloaded = hooks.getInternalState();
     assertEqual(stReloaded.lastHealthyStage2Pair.model, 'gemini-3-flash-preview', 'Reload restaura lastHealthyStage2Pair do localStorage');
-    assert(Boolean(stReloaded.pairCooldownUntil[`${SYNTH_KEY_1.slice(-8)}|gemini-4-hydrogen`]), 'Reload restaura cooldown 503 do localStorage');
+    assert(Boolean(stReloaded.pairCooldownUntil[`text|${SYNTH_KEY_1.slice(-8)}|gemini-4-hydrogen`]), 'Reload restaura cooldown 503 do localStorage');
 
     // Simula expiração do cooldown após 10 min (mantendo streak ativo): STOP no 4-hydrogen deve zerar cooldown e streak no localStorage
-    const pairKey4h = `${SYNTH_KEY_1.slice(-8)}|gemini-4-hydrogen`;
+    const pairKey4h = `text|${SYNTH_KEY_1.slice(-8)}|gemini-4-hydrogen`;
     stReloaded.pairCooldownUntil[pairKey4h].until = Date.now() - 1000;
     localStorage.setItem('ubs_last_healthy_stage2_pair_v1', '');
     stReloaded.lastHealthyStage2Pair.model = '';
@@ -1582,7 +1608,7 @@
 
     // Simula reload -> modelos lite em cooldown devem ser pulados na Etapa 1; após expirar, voltam ao topo
     const stV = hooks.getInternalState();
-    delete stV.pairCooldownUntil[`${SYNTH_KEY_1.slice(-8)}|gemini-3.5-flash-lite`];
+    delete stV.pairCooldownUntil[`audio|${SYNTH_KEY_1.slice(-8)}|gemini-3.5-flash-lite`];
     hooks.loadPersistedRoutingState();
     phaseV = 'run2';
     await hooks.callGeminiWithFallbackAndRetry(audioBodyMock, SYNTH_KEY_1, null, {
@@ -1595,7 +1621,7 @@
     assertEqual(stage1CallOrderRun2[0], 'gemini-3-flash-preview', 'Com lite em cooldown persistido, próxima Etapa 1 pula direto para 3-flash-preview');
 
     // Expira cooldown do 3.5-flash-lite -> Etapa 1 volta a priorizar lite
-    stV.pairCooldownUntil[`${SYNTH_KEY_1.slice(-8)}|gemini-3.5-flash-lite`].until = Date.now() - 1000;
+    stV.pairCooldownUntil[`audio|${SYNTH_KEY_1.slice(-8)}|gemini-3.5-flash-lite`].until = Date.now() - 1000;
     const stage1OrderAfterExpire = [];
     globalThis.fetch = async (url) => {
       if (url.includes('/v1beta/models?')) {
@@ -1693,12 +1719,327 @@
     assert(sysTxtV.includes('controle glicêmico inadequado por dieta') && tplSrcV.includes('controle glicêmico inadequado por dieta'), 'Prompt e templates.js devem proibir editorialização causal/de controle na AVALIAÇÃO');
   });
 
+  // CENÁRIO W: Cooldown 503/timeout em audio não afeta stage2 (text), preserva lastHealthyStage2Pair e mantém 429 RPM compartilhado
+  await runScenario('Cenário W — Cooldown de 503/timeout em audio não afeta Etapa 2 (text) nem apaga lastHealthyStage2Pair', async () => {
+    setupTwoSyntheticKeys();
+    localStorage.setItem('ubs_second_api_key', '');
+    const stage2Calls = [];
+    globalThis.fetch = async (url) => {
+      if (url.includes('/v1beta/models?')) {
+        return makeMockResponse(200, {
+          models: [
+            { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 },
+            { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 },
+            { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 }
+          ]
+        });
+      }
+      const m = url.match(/models\/([^:]+):generateContent/);
+      const model = m[1];
+      if (url.includes('stage2_probe') || stage2Calls._active) {
+        stage2Calls.push(model);
+        return makeMockResponse(200, {
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"evolucao_completa":"SUBJETIVO\\nOk"}' }] } }]
+        });
+      }
+      if (model === 'gemini-4-hydrogen' || model === 'gemini-3.5-flash-lite') {
+        return makeMockResponse(503, { error: { message: 'Overloaded 503' } });
+      }
+      return makeMockResponse(200, {
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '[MÉDICO]: Ok' }] } }]
+      });
+    };
+
+    // Primeiro registra lastHealthyStage2Pair em gemini-4-hydrogen
+    stage2Calls._active = true;
+    await hooks.callGeminiWithFallbackAndRetry(
+      { contents: [{ role: 'user', parts: [{ text: 'SOAP inicial' }] }] },
+      SYNTH_KEY_1,
+      null,
+      { preferFullModel: true, maxRounds: 1, baseBackoffMs: 10, stageLabel: 'stage2' }
+    );
+    assertEqual(hooks.getInternalState().lastHealthyStage2Pair.model, 'gemini-4-hydrogen', '4-hydrogen salvo como par saudável da Etapa 2');
+
+    // Agora Etapa 1 (audio) falha com 503 e timeout em gemini-4-hydrogen e 3.5-flash-lite
+    stage2Calls._active = false;
+    await hooks.callGeminiWithFallbackAndRetry(
+      { contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: 'AAAA' } }, { text: 'Transcreva' }] }] },
+      SYNTH_KEY_1,
+      null,
+      { preferLiteFirst: true, maxRounds: 1, baseBackoffMs: 10, stageLabel: 'stage1' }
+    );
+    hooks.setPairCooldown(SYNTH_KEY_1, 'gemini-4-hydrogen', 600000, 'timeout', 'audio');
+
+    // Cooldown audio não pode apagar lastHealthyStage2Pair nem bloquear Stage 2 (text)
+    assertEqual(hooks.getInternalState().lastHealthyStage2Pair.model, 'gemini-4-hydrogen', 'Timeout/503 de audio não apaga lastHealthyStage2Pair');
+    assert(Boolean(hooks.getPairCooldownInfo(SYNTH_KEY_1, 'gemini-4-hydrogen', Date.now(), 'audio')), 'Cooldown audio ativo');
+    assertEqual(hooks.getPairCooldownInfo(SYNTH_KEY_1, 'gemini-4-hydrogen', Date.now(), 'text'), null, 'Escopo text permanece livre');
+
+    const rawOvW = localStorage.getItem('ubs_pair_overload_state_v1') || '';
+    assert(rawOvW.includes('"scope":"audio"') && !rawOvW.includes(SYNTH_KEY_1), 'localStorage persiste escopo audio sem expor chave real');
+
+    stage2Calls.length = 0;
+    stage2Calls._active = true;
+    const resStage2 = await hooks.callGeminiWithFallbackAndRetry(
+      { contents: [{ role: 'user', parts: [{ text: 'SOAP seguinte' }] }] },
+      SYNTH_KEY_1,
+      null,
+      { preferFullModel: true, maxRounds: 1, baseBackoffMs: 10, stageLabel: 'stage2' }
+    );
+    assertEqual(resStage2.modelUsed, 'gemini-4-hydrogen', 'Etapa 2 (text) usa 4-hydrogen normalmente');
+    assertEqual(stage2Calls[0], 'gemini-4-hydrogen', 'Etapa 2 não é desviada por cooldown de audio');
+
+    // Já erro 429 RPM continua compartilhado entre audio e text
+    hooks.setPairCooldown(SYNTH_KEY_1, 'gemini-3-flash-preview', 30000, 'rpm', 'audio');
+    assert(Boolean(hooks.getPairCooldownInfo(SYNTH_KEY_1, 'gemini-3-flash-preview', Date.now(), 'audio')), 'RPM bloqueia audio');
+    assert(Boolean(hooks.getPairCooldownInfo(SYNTH_KEY_1, 'gemini-3-flash-preview', Date.now(), 'text')), 'RPM também bloqueia text (shared)');
+  });
+
+  // CENÁRIO X: Piso de qualidade na Etapa 2: *-lite nunca é promovido à frente dos principais mesmo com principais em cooldown
+  await runScenario('Cenário X — Piso de qualidade na Etapa 2: *-lite fica no fim da fila mesmo com principais em cooldown', async () => {
+    setupTwoSyntheticKeys();
+    localStorage.setItem('ubs_second_api_key', '');
+    const mainModels = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3-flash-preview', 'gemini-3.5-flash'];
+    for (const m of mainModels) {
+      hooks.setPairCooldown(SYNTH_KEY_1, m, 600000, '503', 'text');
+    }
+
+    const callOrderX = [];
+    globalThis.fetch = async (url) => {
+      if (url.includes('/v1beta/models?')) {
+        return makeMockResponse(200, {
+          models: [
+            ...mainModels.map(m => ({ name: `models/${m}`, supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 })),
+            { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 },
+            { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 }
+          ]
+        });
+      }
+      const m = url.match(/models\/([^:]+):generateContent/);
+      const model = m[1];
+      callOrderX.push(model);
+      if (mainModels.includes(model)) {
+        return makeMockResponse(503, { error: { message: 'Overloaded 503' } });
+      }
+      return makeMockResponse(200, {
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"evolucao_completa":"SUBJETIVO\\nOk"}' }] } }]
+      });
+    };
+
+    const resX = await hooks.callGeminiWithFallbackAndRetry(
+      { contents: [{ role: 'user', parts: [{ text: 'Estruturar SOAP completo' }] }] },
+      SYNTH_KEY_1,
+      null,
+      { preferFullModel: true, lockMainModelsBeforeLite: true, maxRounds: 1, baseBackoffMs: 10, stageLabel: 'stage2' }
+    );
+    assertEqual(resX.modelUsed, 'gemini-3.5-flash-lite', 'Usa *-lite apenas como último recurso quando todos os principais falham');
+    assertEqual(callOrderX.slice(0, 5).join(','), mainModels.join(','), 'Todos os 5 modelos principais devem ser tentados antes de qualquer *-lite');
+    assert(hooks.getInternalState().lastHealthyStage2Pair.model !== 'gemini-3.5-flash-lite', '*-lite como último recurso não vira lastHealthyStage2Pair');
+
+    // Mesmo se lastHealthyStage2Pair tivesse um *-lite legado, buildModelKeyPlan ainda coloca principais na frente
+    const stX = hooks.getInternalState();
+    stX.lastHealthyStage2Pair.keyHash = SYNTH_KEY_1.slice(-8);
+    stX.lastHealthyStage2Pair.model = 'gemini-3.5-flash-lite';
+    stX.lastHealthyStage2Pair.updatedAt = Date.now();
+    const planX = hooks.buildModelKeyPlan({
+      keysToTry: [SYNTH_KEY_1],
+      perKeyModels: [[...mainModels, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']],
+      preferFullModel: true,
+      lockMainModelsBeforeLite: true,
+      stageLabel: 'stage2',
+      hasAudioInBody: false
+    });
+    assertEqual(planX.attemptPlan[0].model, 'gemini-4-hydrogen', 'Mesmo com *-lite em lastHealthyStage2Pair, 4-hydrogen permanece à frente');
+    assert(planX.attemptPlan.findIndex(e => e.model === 'gemini-3.5-flash-lite') >= mainModels.length, '*-lite fica após todos os modelos principais');
+  });
+
+  // CENÁRIO Y: buildModelKeyPlan chave-primeiro (08:42:24) e redução de WAV na Etapa 1 (<4 MB, 16 kHz, overlap 3s)
+  await runScenario('Cenário Y — buildModelKeyPlan chave-primeiro com 2 chaves livres e splitLongAudioBlobsForGeminiStage1 (<4 MB/seg)', async () => {
+    setupTwoSyntheticKeys();
+    const key1 = SYNTH_KEY_1;
+    const key2 = SYNTH_KEY_2;
+    const planFree = hooks.buildModelKeyPlan({
+      keysToTry: [key1, key2],
+      perKeyModels: [
+        ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+        ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']
+      ],
+      preferLiteFirst: true,
+      stageLabel: 'stage1',
+      hasAudioInBody: true
+    });
+    const orderFree = planFree.attemptPlan.map(e => `${e.model}|${e.keySlot}`);
+    assertEqual(orderFree[0], 'gemini-3.5-flash-lite|Chave 1', 'Com chaves livres, 1º par é 3.5-flash-lite|Chave 1');
+    assertEqual(orderFree[1], 'gemini-3.5-flash-lite|Chave 2', 'Com chaves livres, 2º par é 3.5-flash-lite|Chave 2 (chave-primeiro)');
+    assertEqual(orderFree[2], 'gemini-3.1-flash-lite|Chave 1', 'Só desce para 3.1-flash-lite após tentar ambas as chaves');
+
+    // Simula situação das 08:42:24: apenas 3.5-flash-lite (Chave 1) em cooldown prévio na fila
+    hooks.setPairCooldown(key1, 'gemini-3.5-flash-lite', 600000, '503', 'audio');
+    const planCooling = hooks.buildModelKeyPlan({
+      keysToTry: [key1, key2],
+      perKeyModels: [
+        ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+        ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']
+      ],
+      preferLiteFirst: true,
+      stageLabel: 'stage1',
+      hasAudioInBody: true
+    });
+    const orderCooling = planCooling.attemptPlan.map(e => `${e.model}|${e.keySlot}`);
+    assertEqual(orderCooling[0], 'gemini-3.5-flash-lite|Chave 2', 'Com Chave 1 em cooldown prévio, abre em Chave 2');
+    assertEqual(orderCooling[1], 'gemini-3.1-flash-lite|Chave 1', 'Depois vai para 3.1-flash-lite|Chave 1');
+    assertEqual(orderCooling[3], 'gemini-3.5-flash-lite|Chave 1', 'Par em cooldown fica no final (explicando 08:42:24 -> 08:49:36)');
+
+    // Valida parâmetros e tamanho WAV de splitLongAudioBlobsForGeminiStage1
+    assertEqual(hooks.STAGE1_WAV_SAMPLE_RATE, 16000, 'Sample rate 16 kHz preservado para STT médico');
+    assert(hooks.STAGE1_WAV_SEGMENT_SECONDS >= 100 && hooks.STAGE1_WAV_SEGMENT_SECONDS <= 120, 'Janela WAV reduzida para ~110-120s');
+    assertEqual(hooks.STAGE1_WAV_OVERLAP_SECONDS, 3, 'Overlap de 3s preservado nas bordas');
+    const pcm300 = new Float32Array(300 * 16000);
+    for (let i = 0; i < pcm300.length; i++) pcm300[i] = 0.04 * Math.sin(i * 0.03);
+    mockAudioContextPcmQueue = [pcm300];
+    const segs = await hooks.splitLongAudioBlobsForGeminiStage1([new MockBlob([new Uint8Array(2048)], { type: 'audio/webm' })], 300);
+    assert(Array.isArray(segs) && segs.length === 3, `300s deve gerar 3 segmentos WAV (obtido=${segs ? segs.length : 0})`);
+    for (let i = 0; i < segs.length; i++) {
+      assertEqual(segs[i].blob.type, 'audio/wav', `Segmento ${i + 1} é audio/wav`);
+      assert(segs[i].blob.size < 4 * 1024 * 1024, `Segmento ${i + 1} < 4 MB (obtido=${segs[i].blob.size})`);
+    }
+  });
+
+  // CENÁRIO Z: stage1-segment-incomplete enriquecido, retry único com próximo par saudável em STOP+truncated e campos novos na aba Bug
+  await runScenario('Cenário Z — stage1-segment-incomplete enriquecido, retry único com próximo par e aba Bug com activeCooldownsAtStart/stage1SegmentSummary', async () => {
+    setupTwoSyntheticKeys();
+    idbStores.consultations.clear();
+    idbStores.audio_chunks.clear();
+    idbStores.exam_files.clear();
+
+    // Diagnóstico direto de motivos exatos
+    const dRepeat = hooks.diagnoseStage1SegmentIncompleteness({
+      segVal: { isComplete: true, isBlocked: false, isTruncated: false, isAbnormalFinish: false, effectiveReason: 'STOP' },
+      segText: Array.from({ length: 6 }, () => '[PACIENTE]: Estou sentindo dor lombar constante.').join(' '),
+      activeSpeechSec: 90,
+      durationSec: 115,
+      expectedMinChars: 450
+    });
+    assertEqual(dRepeat.reason, 'repeat', 'Deve diagnosticar motivo exato repeat');
+
+    const dLowPunct = hooks.diagnoseStage1SegmentIncompleteness({
+      segVal: { isComplete: true, isBlocked: false, isTruncated: false, isAbnormalFinish: false, effectiveReason: 'STOP' },
+      segText: '[PACIENTE]: Estou com dor no peito desde ontem',
+      activeSpeechSec: 90,
+      durationSec: 115,
+      expectedMinChars: 450
+    });
+    assertEqual(dLowPunct.reason, 'low-density,no-end-punct', 'Deve diagnosticar low-density,no-end-punct em STOP truncado');
+
+    // Cooldown prévio ativo ao iniciar Etapa 1
+    hooks.setPairCooldown(SYNTH_KEY_1, 'gemini-4-hydrogen', 600000, '503', 'audio');
+
+    const totalSamples = 300 * 16000;
+    const pcm300 = new Float32Array(totalSamples);
+    for (let i = 0; i < totalSamples; i++) pcm300[i] = 0.05 * Math.sin(i * 0.05);
+    mockAudioContextPcmQueue = [pcm300];
+
+    const consultId = 'cons_test_scen_z';
+    const consultObj = {
+      id: consultId,
+      patientLabel: 'Paciente Oculto Z',
+      templateId: 'geral',
+      status: 'uploading',
+      durationSeconds: 300,
+      chunkCount: 1,
+      audioBytes: 2048,
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+    await window.ScribeDB.saveConsultation(consultObj);
+    await window.ScribeDB.saveAudioChunk(consultId, 0, new MockBlob([new Uint8Array(2048)], { type: 'audio/webm' }), 'audio/webm');
+
+    const seg2AttemptKeys = [];
+    globalThis.fetch = async (url, init) => {
+      if (url.includes('/v1beta/models?')) {
+        return makeMockResponse(200, {
+          models: [
+            { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 },
+            { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 }
+          ]
+        });
+      }
+      const keyMatch = url.match(/key=([^&]+)/);
+      const key = keyMatch ? decodeURIComponent(keyMatch[1]) : '';
+      const keySlot = key === SYNTH_KEY_1 ? 'Chave 1' : 'Chave 2';
+      const parsed = JSON.parse(init.body);
+      const userText = parsed.contents[0].parts.map(p => p.text || '').join('\n');
+      const okSeg = Array.from({ length: 30 }, (_, idx) => `[MÉDICO]: Pergunta clínica ${idx + 1} sobre sintomas e pressão arterial? [PACIENTE]: Resposta ${idx + 1} estável com medicação.`).join(' ');
+
+      if (userText.includes('[PARTE 1 DE 3')) {
+        return makeMockResponse(200, { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: okSeg }] } }] });
+      }
+      if (userText.includes('[PARTE 2 DE 3')) {
+        seg2AttemptKeys.push(keySlot);
+        if (seg2AttemptKeys.length === 1) {
+          return makeMockResponse(200, { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '[PACIENTE]: Dor lombar há três dias' }] } }] });
+        }
+        return makeMockResponse(200, { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '[PACIENTE]: Dor lombar intensa há três dias sem melhora' }] } }] });
+      }
+      if (userText.includes('[PARTE 3 DE 3')) {
+        return makeMockResponse(200, { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: okSeg }] } }] });
+      }
+      // Etapa 2 SOAP
+      return makeMockResponse(200, {
+        candidates: [{
+          finishReason: 'STOP',
+          content: {
+            parts: [{
+              text: JSON.stringify({
+                evolucao_completa: '# Alergias: Nega\n# Tabagista: Nega\n\nSUBJETIVO\nDor lombar.\n\nOBJETIVO\nBEG, LOC, MUC.\n\nAVALIAÇÃO\nLombalgia.\n\nCONDUTA\nOriento retorno.',
+                codigos_cid_ciap: ['M54.5'],
+                alertas_auditoria: []
+              })
+            }]
+          }
+        }]
+      });
+    };
+
+    const resultZ = await hooks.processSingleConsultationWithGemini(consultObj, SYNTH_KEY_1);
+    assertEqual(seg2AttemptKeys[0], 'Chave 1', 'Parte 2 tenta inicialmente em Chave 1');
+    assertEqual(seg2AttemptKeys[1], 'Chave 2', 'Retry único após STOP+truncated deve ir para próximo par saudável (Chave 2)');
+    assertEqual(resultZ.stage1Complete, false, 'Parte 2 seguiu incompleta após retry');
+
+    const techErrs = hooks.getTechnicalErrorsForTest();
+    const incompleteErr = techErrs.find(e => e.includes('stage1-segment-incomplete'));
+    assert(Boolean(incompleteErr), 'Erro stage1-segment-incomplete registrado');
+    assert(
+      incompleteErr.includes('model=gemini-3.5-flash-lite')
+      && incompleteErr.includes('keySlot=Chave 2')
+      && incompleteErr.includes('reason=low-density,no-end-punct')
+      && incompleteErr.includes('chars=')
+      && incompleteErr.includes('durationSec='),
+      `stage1-segment-incomplete deve conter model, keySlot, reason, chars e durationSec (obtido=${incompleteErr})`
+    );
+
+    // Salva diagTelemetry na consulta e valida buildBugReportMarkdown
+    await window.ScribeDB.saveConsultation({
+      ...consultObj,
+      status: 'done',
+      _stage1Complete: resultZ.stage1Complete,
+      _stage1SegmentStates: resultZ.stage1SegmentStates,
+      _diagTelemetry: resultZ.diagTelemetry,
+      auditAlerts: resultZ.auditAlerts
+    });
+    const mdZ = await hooks.buildBugReportMarkdown(consultId);
+    assert(mdZ.includes('activeCooldownsAtStart: stage1 (1): audio/gemini-4-hydrogen/Chave 1 | stage2 (0): nenhum'), `Aba Bug deve incluir activeCooldownsAtStart (obtido=${mdZ})`);
+    assert(mdZ.includes('stage1SegmentSummary: ok=2, truncated=1 | segs: P1:gemini-3.5-flash-lite(Chave 1), P2:gemini-3.5-flash-lite(Chave 2)[truncated], P3:gemini-3.5-flash-lite(Chave 2)'), `Aba Bug deve incluir stage1SegmentSummary sem texto clínico (obtido=${mdZ})`);
+    assert(!mdZ.includes('Dor lombar') && !mdZ.includes('Paciente Oculto Z') && !mdZ.includes(SYNTH_KEY_1) && !mdZ.includes(SYNTH_KEY_2), 'Aba Bug não pode vazar texto clínico nem chaves de API');
+  });
+
   const failed = results.filter(r => r.status !== 'PASS');
   log(`\nRESUMO: ${results.length - failed.length}/${results.length} cenários passaram.`);
   if (failed.length > 0) {
     throw new Error(`Falhas: ${failed.map(f => f.name).join('; ')}`);
   }
   if (isJsc && typeof quit === 'function') quit(0);
+  if (!isJsc && typeof process !== 'undefined' && typeof process.exit === 'function') process.exit(0);
 })().catch((err) => {
   if (typeof console !== 'undefined' && console.error) console.error(err);
   else if (typeof print === 'function') print('FATAL:', err && err.stack ? err.stack : err);

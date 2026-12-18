@@ -6,12 +6,12 @@
 (function() {
   // Buffer circular leve de erros técnicos (LGPD-safe: sanitiza qualquer chave API / token)
   const recentTechnicalErrors = [];
-  function sanitizeDiagnosticText(str) {
+  function sanitizeDiagnosticText(str, maxLen = 320) {
     return String(str || '')
       .replace(/AIza[0-9A-Za-z_-]{12,}/g, 'AIza***REDACTED***')
       .replace(/AQ\.[0-9A-Za-z._-]{12,}/g, 'AQ.***REDACTED***')
       .replace(/key=[0-9A-Za-z._-]+/gi, 'key=***REDACTED***')
-      .slice(0, 320);
+      .slice(0, Math.max(32, maxLen || 320));
   }
   function pushTechnicalError(kind, rawDetail) {
     const clean = sanitizeDiagnosticText(rawDetail);
@@ -190,12 +190,21 @@
       const persistedCooldowns = {};
       for (const [k, info] of Object.entries(pairCooldownUntil)) {
         if (info && info.until > now && (info.reason === '503' || info.reason === 'timeout')) {
-          persistedCooldowns[k] = { until: info.until, reason: info.reason, attempts: info.attempts || 1 };
+          persistedCooldowns[k] = {
+            until: info.until,
+            reason: info.reason,
+            attempts: info.attempts || 1,
+            scope: info.scope || 'text',
+            modelName: info.modelName || '',
+            keyHash: info.keyHash || ''
+          };
         }
       }
       const persistedStreaks = {};
       for (const [k, val] of Object.entries(pairOverloadStreak)) {
-        if (typeof val === 'number' && val > 0) persistedStreaks[k] = val;
+        if (typeof val === 'number' && val > 0 && /^(?:audio|text|shared)\|/.test(k)) {
+          persistedStreaks[k] = val;
+        }
       }
       if (Object.keys(persistedCooldowns).length > 0 || Object.keys(persistedStreaks).length > 0) {
         safeLocalStorageSet(PAIR_OVERLOAD_STATE_STORAGE_KEY, JSON.stringify({
@@ -222,7 +231,7 @@
       const rawPair = typeof localStorage !== 'undefined' ? localStorage.getItem(STAGE2_HEALTHY_PAIR_STORAGE_KEY) : null;
       if (rawPair) {
         const parsed = JSON.parse(rawPair);
-        if (parsed && parsed.keyHash && parsed.model && parsed.updatedAt && (now - parsed.updatedAt) < 30 * 60 * 1000) {
+        if (parsed && parsed.keyHash && parsed.model && !isLiteModelName(parsed.model) && parsed.updatedAt && (now - parsed.updatedAt) < 30 * 60 * 1000) {
           lastHealthyStage2Pair.keyHash = String(parsed.keyHash);
           lastHealthyStage2Pair.model = String(parsed.model);
           lastHealthyStage2Pair.updatedAt = Number(parsed.updatedAt) || now;
@@ -235,18 +244,33 @@
         if (parsedOv && parsedOv.cooldowns && typeof parsedOv.cooldowns === 'object') {
           for (const [k, info] of Object.entries(parsedOv.cooldowns)) {
             if (info && Number(info.until) > now && (info.reason === '503' || info.reason === 'timeout')) {
-              pairCooldownUntil[k] = {
+              const parts = String(k || '').split('|');
+              const explicitScope = (info.scope === 'audio' || info.scope === 'text')
+                ? info.scope
+                : ((parts.length >= 3 && (parts[0] === 'audio' || parts[0] === 'text')) ? parts[0] : '');
+              // Ignora chaves antigas sem escopo explícito (v122) para evitar que falhas audio/wav antigas bloqueiem Etapa 2
+              if (!explicitScope) continue;
+              const keyHash = String(info.keyHash || (parts.length >= 3 ? parts[1] : '')).trim();
+              const modelName = String(info.modelName || (parts.length >= 3 ? parts.slice(2).join('|') : '')).trim();
+              if (!keyHash || !modelName) continue;
+              const scopedKey = `${explicitScope}|${keyHash}|${modelName}`;
+              pairCooldownUntil[scopedKey] = {
                 until: Number(info.until),
                 reason: info.reason,
-                attempts: Number(info.attempts) || 1
+                attempts: Number(info.attempts) || 1,
+                scope: explicitScope,
+                modelName,
+                keyHash
               };
-              modelCooldownUntil[k] = Number(info.until);
+              modelCooldownUntil[scopedKey] = Number(info.until);
             }
           }
         }
         if (parsedOv && parsedOv.streaks && typeof parsedOv.streaks === 'object' && parsedOv.updatedAt && (now - Number(parsedOv.updatedAt)) < 2 * 60 * 60 * 1000) {
           for (const [k, count] of Object.entries(parsedOv.streaks)) {
-            if (typeof count === 'number' && count > 0) pairOverloadStreak[k] = count;
+            if (typeof count === 'number' && count > 0 && /^(?:audio|text|shared)\|/.test(k)) {
+              pairOverloadStreak[k] = count;
+            }
           }
         }
       }
@@ -353,26 +377,50 @@
     return 'full-flash';
   }
 
-  function getPairCooldownKey(apiKey, modelName) {
-    const cleanModel = String(modelName || '').replace(/^models\//, '').trim();
-    return `${getKeyShortHash(apiKey)}|${cleanModel}`;
+  function isLiteModelName(modelName) {
+    return String(modelName || '').replace(/^models\//, '').toLowerCase().includes('lite');
   }
 
-  function setPairCooldown(apiKey, modelName, durationMs, reason = 'transient') {
-    const pairKey = getPairCooldownKey(apiKey, modelName);
+  function normalizePayloadScope(scope) {
+    return String(scope || '').toLowerCase() === 'audio' ? 'audio' : 'text';
+  }
+
+  function resolveCooldownScope(reason, payloadScope = 'text') {
+    if (reason === '503' || reason === 'timeout') {
+      return normalizePayloadScope(payloadScope);
+    }
+    return 'shared';
+  }
+
+  function getPairCooldownKey(apiKey, modelName, scope = 'text') {
+    const cleanModel = String(modelName || '').replace(/^models\//, '').trim();
+    const cleanScope = (scope === 'audio' || scope === 'text' || scope === 'shared') ? scope : 'text';
+    return `${cleanScope}|${getKeyShortHash(apiKey)}|${cleanModel}`;
+  }
+
+  function setPairCooldown(apiKey, modelName, durationMs, reason = 'transient', payloadScope = 'text') {
+    const cleanModel = String(modelName || '').replace(/^models\//, '').trim();
+    const kHash = getKeyShortHash(apiKey);
+    const effectiveScope = resolveCooldownScope(reason, payloadScope);
+    const pairKey = getPairCooldownKey(apiKey, cleanModel, effectiveScope);
     const prev = pairCooldownUntil[pairKey];
     const attempts = (prev && prev.until > Date.now() - 300000) ? (prev.attempts || 0) + 1 : 1;
     const until = Date.now() + Math.max(1000, durationMs || 15000);
-    pairCooldownUntil[pairKey] = { until, reason, attempts };
+    pairCooldownUntil[pairKey] = {
+      until,
+      reason,
+      attempts,
+      scope: effectiveScope,
+      modelName: cleanModel,
+      keyHash: kHash
+    };
     modelCooldownUntil[pairKey] = until;
-    const cleanModel = String(modelName || '').replace(/^models\//, '').trim();
-    const kHash = getKeyShortHash(apiKey);
-    if (lastHealthyPair.keyHash === kHash && lastHealthyPair.model === cleanModel) {
+    if (effectiveScope !== 'text' && lastHealthyPair.keyHash === kHash && lastHealthyPair.model === cleanModel) {
       lastHealthyPair.keyHash = '';
       lastHealthyPair.model = '';
       lastHealthyPair.updatedAt = 0;
     }
-    if (lastHealthyStage2Pair.keyHash === kHash && lastHealthyStage2Pair.model === cleanModel) {
+    if (effectiveScope !== 'audio' && lastHealthyStage2Pair.keyHash === kHash && lastHealthyStage2Pair.model === cleanModel) {
       lastHealthyStage2Pair.keyHash = '';
       lastHealthyStage2Pair.model = '';
       lastHealthyStage2Pair.updatedAt = 0;
@@ -381,8 +429,9 @@
     persistRoutingState();
   }
 
-  function computeEscalatedOverloadCooldownMs(apiKey, modelName) {
-    const pairKey = getPairCooldownKey(apiKey, modelName);
+  function computeEscalatedOverloadCooldownMs(apiKey, modelName, payloadScope = 'text') {
+    const cleanScope = normalizePayloadScope(payloadScope);
+    const pairKey = getPairCooldownKey(apiKey, modelName, cleanScope);
     const nextStreak = (pairOverloadStreak[pairKey] || 0) + 1;
     pairOverloadStreak[pairKey] = nextStreak;
     persistRoutingState();
@@ -391,20 +440,63 @@
     return 60 * 60 * 1000;
   }
 
-  function getPairCooldownInfo(apiKey, modelName, now = Date.now()) {
-    const info = pairCooldownUntil[getPairCooldownKey(apiKey, modelName)];
-    if (!info || info.until <= now) return null;
-    return info;
+  function getPairCooldownInfo(apiKey, modelName, now = Date.now(), payloadScope = 'text') {
+    const cleanScope = normalizePayloadScope(payloadScope);
+    const scopedInfo = pairCooldownUntil[getPairCooldownKey(apiKey, modelName, cleanScope)];
+    const sharedInfo = pairCooldownUntil[getPairCooldownKey(apiKey, modelName, 'shared')];
+    const activeScoped = (scopedInfo && scopedInfo.until > now) ? scopedInfo : null;
+    const activeShared = (sharedInfo && sharedInfo.until > now) ? sharedInfo : null;
+    if (activeScoped && activeShared) {
+      return activeScoped.until >= activeShared.until ? activeScoped : activeShared;
+    }
+    return activeScoped || activeShared || null;
   }
 
   function clearPairCooldown(apiKey, modelName, opts = {}) {
-    const pairKey = getPairCooldownKey(apiKey, modelName);
-    delete pairCooldownUntil[pairKey];
-    delete modelCooldownUntil[pairKey];
+    const cleanScope = normalizePayloadScope(opts.scope || 'text');
+    const scopedKey = getPairCooldownKey(apiKey, modelName, cleanScope);
+    const sharedKey = getPairCooldownKey(apiKey, modelName, 'shared');
+    delete pairCooldownUntil[scopedKey];
+    delete modelCooldownUntil[scopedKey];
+    delete pairCooldownUntil[sharedKey];
+    delete modelCooldownUntil[sharedKey];
+    if (opts.allScopes === true) {
+      const otherScope = cleanScope === 'audio' ? 'text' : 'audio';
+      const otherKey = getPairCooldownKey(apiKey, modelName, otherScope);
+      delete pairCooldownUntil[otherKey];
+      delete modelCooldownUntil[otherKey];
+      if (opts.resetOverloadStreak !== false) {
+        delete pairOverloadStreak[otherKey];
+      }
+    }
     if (opts.resetOverloadStreak !== false) {
-      delete pairOverloadStreak[pairKey];
+      delete pairOverloadStreak[scopedKey];
+      delete pairOverloadStreak[sharedKey];
     }
     persistRoutingState();
+  }
+
+  function snapshotActiveCooldowns(keysList = [], now = Date.now(), scopeFilter = null) {
+    const hashToSlot = new Map();
+    if (Array.isArray(keysList)) {
+      keysList.forEach((k, idx) => {
+        const h = getKeyShortHash(k);
+        if (h && !hashToSlot.has(h)) hashToSlot.set(h, `Chave ${idx + 1}`);
+      });
+    }
+    const cleanFilter = (scopeFilter === 'audio' || scopeFilter === 'text') ? scopeFilter : null;
+    const active = new Set();
+    for (const [k, info] of Object.entries(pairCooldownUntil)) {
+      if (!info || info.until <= now) continue;
+      const parts = String(k || '').split('|');
+      const scope = info.scope || (parts.length >= 3 ? parts[0] : 'text');
+      if (cleanFilter && scope !== cleanFilter && scope !== 'shared') continue;
+      const keyHash = info.keyHash || (parts.length >= 3 ? parts[1] : (parts.length === 2 ? parts[0] : ''));
+      const modelName = info.modelName || (parts.length >= 3 ? parts.slice(2).join('|') : (parts.length === 2 ? parts[1] : k));
+      const keySlot = hashToSlot.get(keyHash) || 'Chave ?';
+      active.add(`${scope}/${modelName}/${keySlot}`);
+    }
+    return Array.from(active).sort();
   }
 
   function markModelGloballyUnavailable(modelName) {
@@ -3725,7 +3817,7 @@ REGRAS INVIOLÁVEIS:
 
   function getOrCreateWhisperWorker() {
     if (whisperWorkerInstance) return whisperWorkerInstance;
-    const worker = new Worker('whisper-worker.js?v=20261218_122', { type: 'module' });
+    const worker = new Worker('whisper-worker.js?v=20261218_123', { type: 'module' });
     worker.onmessage = (event) => {
       const msg = event.data || {};
       const entry = whisperPendingRequests.get(msg.requestId);
@@ -4108,15 +4200,23 @@ REGRAS INVIOLÁVEIS:
     return new Blob([buffer], { type: 'audio/wav' });
   }
 
+  // Mantém 16 kHz (Nyquist 8 kHz) para preservar consoantes fricativas/sibilantes e nomes/doses de medicações
+  // em ambiente ruidoso de UBS (reduzir abaixo de 16 kHz degradaria STT médico). Reduzimos o tamanho por envio
+  // encurtando a janela de 180s (~5,5 MB WAV / ~7,3 MB base64) para 115s (~3,51 MB WAV / ~4,68 MB base64),
+  // mantendo 3s de overlap nas bordas para não cortar palavras.
+  const STAGE1_WAV_SAMPLE_RATE = 16000;
+  const STAGE1_WAV_SEGMENT_SECONDS = 115;
+  const STAGE1_WAV_OVERLAP_SECONDS = 3;
+
   async function splitLongAudioBlobsForGeminiStage1(blobs, durationSeconds, onProgress, isExternalUpload = false) {
     const list = Array.isArray(blobs) ? blobs.filter(b => b && b.size > 0) : [];
     if (list.length === 0) return null;
-    const needsSplit = (durationSeconds || 0) > 180 || isExternalUpload || list.length > 1 || list.some(b => b.size > 4 * 1024 * 1024);
+    const needsSplit = (durationSeconds || 0) > STAGE1_WAV_SEGMENT_SECONDS || isExternalUpload || list.length > 1 || list.some(b => b.size > 3.5 * 1024 * 1024);
     if (!needsSplit) return null;
 
-    const sampleRate = 16000;
-    const winSamples = 180 * sampleRate; // 3 minutos por parte (janelas menores evitam omissão de meio/fim no Gemini)
-    const overlapSamples = 3 * sampleRate; // 3 segundos de sobreposição entre cortes
+    const sampleRate = STAGE1_WAV_SAMPLE_RATE;
+    const winSamples = STAGE1_WAV_SEGMENT_SECONDS * sampleRate;
+    const overlapSamples = STAGE1_WAV_OVERLAP_SECONDS * sampleRate;
     const stepSamples = winSamples - overlapSamples;
     const segments = [];
     let totalDecodedSec = 0;
@@ -4124,7 +4224,7 @@ REGRAS INVIOLÁVEIS:
     try {
       for (let bIdx = 0; bIdx < list.length; bIdx++) {
         if (onProgress) {
-          onProgress(16, `✂️ Preparando partes de 3 min para transcrição completa (${bIdx + 1}/${list.length})...`);
+          onProgress(16, `✂️ Preparando partes de ~2 min para transcrição completa (${bIdx + 1}/${list.length})...`);
         }
         const pcm = await decodeAudioBlobTo16kMono(list[bIdx]);
         if (!pcm || pcm.length === 0) continue;
@@ -4448,6 +4548,95 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     };
   }
 
+  function detectDegenerateTranscriptRepeat(text) {
+    const clean = String(text || '').trim();
+    if (clean.length < 48) return false;
+    if (/(.{12,80}?)(?:\s*\1){3,}/i.test(clean)) return true;
+    const lines = clean.split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 12);
+    let consecutive = 1;
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i] === lines[i - 1]) {
+        consecutive++;
+        if (consecutive >= 5) return true;
+      } else {
+        consecutive = 1;
+      }
+    }
+    return false;
+  }
+
+  function diagnoseStage1SegmentIncompleteness({
+    segVal = null,
+    segText = '',
+    activeSpeechSec = 0,
+    durationSec = 0,
+    expectedMinChars = 60,
+    segErrorMsg = '',
+    isNoSpeech = false
+  } = {}) {
+    const trimmed = String(segText || '').trim();
+    const hasRepeat = trimmed.length >= 48 && detectDegenerateTranscriptRepeat(trimmed);
+    const noEndPunct = trimmed.length >= 15 && !/[.!?…"')\]—]\s*$/.test(trimmed);
+    const lowDensity = activeSpeechSec >= 8 && !isNoSpeech && trimmed.length < expectedMinChars;
+    let reason = '';
+    if (segVal?.isBlocked) {
+      reason = 'blocked';
+    } else if (segVal?.isTruncated) {
+      reason = 'max-tokens';
+    } else if ((!segVal || segVal.effectiveReason === 'ERROR') && trimmed.length < 5) {
+      reason = segErrorMsg ? 'error' : 'empty-error';
+    } else if (hasRepeat) {
+      reason = 'repeat';
+    } else if (activeSpeechSec >= 8 && isNoSpeech) {
+      reason = 'empty-or-no-speech';
+    } else if (lowDensity && noEndPunct) {
+      reason = 'low-density,no-end-punct';
+    } else if (lowDensity) {
+      reason = 'low-density';
+    } else if (segVal?.isAbnormalFinish && noEndPunct) {
+      reason = 'abnormal-finish,no-end-punct';
+    } else if (segVal?.isAbnormalFinish && (activeSpeechSec >= 8 || !isNoSpeech)) {
+      reason = 'abnormal-finish';
+    }
+    return {
+      incomplete: Boolean(reason),
+      reason,
+      hasRepeat,
+      noEndPunct,
+      lowDensity,
+      chars: trimmed.length,
+      durationSec: Math.round(durationSec || 0)
+    };
+  }
+
+  function buildStage1SegmentSummary(segmentStates) {
+    if (!Array.isArray(segmentStates) || segmentStates.length === 0) return 'n/a';
+    const counts = { ok: 0, truncated: 0, failed: 0, silence: 0, pending: 0 };
+    const perSeg = [];
+    for (let i = 0; i < segmentStates.length; i++) {
+      const st = segmentStates[i] || {};
+      const status = st.status || 'pending';
+      if (Object.prototype.hasOwnProperty.call(counts, status)) counts[status]++;
+      else counts.pending++;
+      const modelTag = st.modelUsed ? String(st.modelUsed).replace(/^models\//, '') : 'n/a';
+      const keyTag = st.keySlot ? `(${st.keySlot})` : '';
+      const statusTag = status !== 'ok' ? `[${status}]` : '';
+      perSeg.push(`P${i + 1}:${modelTag}${keyTag}${statusTag}`);
+    }
+    const countsStr = Object.entries(counts)
+      .filter(([, v]) => v > 0)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(', ');
+    return `${countsStr || 'none'} | segs: ${perSeg.join(', ')}`;
+  }
+
+  function formatActiveCooldownsAtStart(cdObj) {
+    if (!cdObj || typeof cdObj !== 'object') return 'n/a';
+    const s1 = Array.isArray(cdObj.stage1) ? cdObj.stage1 : [];
+    const s2 = Array.isArray(cdObj.stage2) ? cdObj.stage2 : [];
+    return `stage1 (${s1.length}): ${s1.length ? s1.join(', ') : 'nenhum'} | stage2 (${s2.length}): ${s2.length ? s2.join(', ') : 'nenhum'}`;
+  }
+
   function buildTranscriptFromSegmentStates(segmentStates) {
     if (!Array.isArray(segmentStates) || segmentStates.length === 0) return '';
     const total = segmentStates.length;
@@ -4585,6 +4774,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       stage1MimeType: '',
       stage1Chars: 0,
       stage1Complete: false,
+      stage1SegmentSummary: '',
+      activeCooldownsAtStart: { stage1: [], stage2: [] },
       stage2Model: '',
       stage2KeySlot: '',
       stage2FinishReason: '',
@@ -4607,6 +4798,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         diagTelemetry.stage1Segments = consultation._diagTelemetry.stage1Segments || 0;
         diagTelemetry.stage1AudioBytes = consultation._diagTelemetry.stage1AudioBytes || 0;
         diagTelemetry.stage1MimeType = consultation._diagTelemetry.stage1MimeType || '';
+        diagTelemetry.stage1SegmentSummary = consultation._diagTelemetry.stage1SegmentSummary || '';
+        if (consultation._diagTelemetry.activeCooldownsAtStart) {
+          diagTelemetry.activeCooldownsAtStart = {
+            stage1: Array.isArray(consultation._diagTelemetry.activeCooldownsAtStart.stage1) ? [...consultation._diagTelemetry.activeCooldownsAtStart.stage1] : [],
+            stage2: Array.isArray(consultation._diagTelemetry.activeCooldownsAtStart.stage2) ? [...consultation._diagTelemetry.activeCooldownsAtStart.stage2] : []
+          };
+        }
       }
       if (onProgressMilestone) {
         onProgressMilestone(58, '⚡ Transcrição já pronta! Pulando direto para organização clínica (Etapa 2/2)...');
@@ -4753,12 +4951,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         isExternalUpload
       );
 
-      const expectedSegmentation = (consultation.durationSeconds || 0) > 180
+      const expectedSegmentation = (consultation.durationSeconds || 0) > STAGE1_WAV_SEGMENT_SECONDS
         || localAudioBlobs.length > 1
-        || localAudioBlobs.some(b => b && b.size > 4 * 1024 * 1024);
+        || localAudioBlobs.some(b => b && b.size > 3.5 * 1024 * 1024);
       if ((!segmentedWavs || segmentedWavs.length <= 1) && expectedSegmentation) {
-        stage1SegmentWarnings.push('⚠️ Áudio longo não pôde ser segmentado em blocos de 3 min — seguindo com envio monolítico (conferir completude).');
+        stage1SegmentWarnings.push('⚠️ Áudio longo não pôde ser segmentado em blocos de ~2 min — seguindo com envio monolítico (conferir completude).');
       }
+
+      diagTelemetry.activeCooldownsAtStart.stage1 = snapshotActiveCooldowns(getSavedApiKeysList(apiKey), Date.now(), 'audio');
 
       if (segmentedWavs && segmentedWavs.length > 1) {
         let failedSegmentNum = 0;
@@ -4967,10 +5167,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             const expectedMinChars = activeSpeechSec >= 20
               ? Math.max(80, Math.round(activeSpeechSec * 5))
               : ((segItem.durationSec && segItem.durationSec >= 45) ? Math.min(450, Math.round(segItem.durationSec * 3)) : 60);
+            const segDiagBeforeRetry = diagnoseStage1SegmentIncompleteness({
+              segVal,
+              segText,
+              activeSpeechSec,
+              durationSec: segItem.durationSec || 0,
+              expectedMinChars,
+              segErrorMsg,
+              isNoSpeech: isNoSpeechMarker(segText)
+            });
             const segNeedsRetry = !segRes
-              || segVal.isBlocked
-              || segVal.isTruncated
-              || segVal.isAbnormalFinish
+              || segDiagBeforeRetry.incomplete
               || (activeSpeechSec >= 12 && segText.length < expectedMinChars)
               || isNoSpeechMarker(segText);
 
@@ -4992,15 +5199,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                     maxOutputTokens: 65536
                   }
                 };
-                // Só exclui modelo no retry se ele bloqueou ou truncou (MAX_TOKENS); erro transitório de chave mantém o mesmo modelo para rotacionar chave!
+                // Se bloqueou ou atingiu MAX_TOKENS, exclui o modelo; se voltou truncado/incompleto com STOP (low-density/repeat/no-end-punct), desprioritiza o par atual para tentar o próximo par saudável primeiro!
                 const shouldExcludePrevModel = Boolean(segRes?.modelUsed && (segVal.isTruncated || segVal.isBlocked));
+                const deprioritizePrevPair = (!shouldExcludePrevModel && segRes?.modelUsed && segKeySlot)
+                  ? [{ keySlot: segKeySlot, model: segRes.modelUsed }]
+                  : [];
                 const retryRes = await callGeminiWithFallbackAndRetry(retrySegBody, apiKey, null, {
                   allowLiveFallback: false,
                   preferLiteFirst: true,
                   maxRounds: 1,
                   disableThinking: true,
-                  stickyModel: !shouldExcludePrevModel ? (consultationStickyModelRef.value || segRes?.modelUsed || undefined) : undefined,
+                  stickyModel: (!shouldExcludePrevModel && deprioritizePrevPair.length === 0) ? (consultationStickyModelRef.value || segRes?.modelUsed || undefined) : undefined,
                   excludeModels: shouldExcludePrevModel ? [segRes.modelUsed] : [],
+                  deprioritizePairs: deprioritizePrevPair,
                   fastTimeoutMs: 110000,
                   overallTimeoutMs: 180000,
                   stageLabel: 'stage1',
@@ -5013,8 +5224,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 if (retryRes.downgradedFrom) {
                   stage1SegmentWarnings.push(`⚠️ Parte ${sIdx + 1}/${totalSegs} (retry): fallback de tier (${retryRes.downgradedFrom} → ${formatModelName(retryRes.modelUsed)}).`);
                 }
-                const retryBetter = (!isNoSpeechMarker(retryVal.text) && retryVal.text.length > segText.length)
-                  || (retryVal.isComplete && !segVal.isComplete && !isNoSpeechMarker(retryVal.text));
+                const retryDiag = diagnoseStage1SegmentIncompleteness({
+                  segVal: retryVal,
+                  segText: retryVal.text,
+                  activeSpeechSec,
+                  durationSec: segItem.durationSec || 0,
+                  expectedMinChars,
+                  isNoSpeech: isNoSpeechMarker(retryVal.text)
+                });
+                const retryBetter = (segDiagBeforeRetry.hasRepeat && !retryDiag.hasRepeat && !isNoSpeechMarker(retryVal.text))
+                  || (!retryDiag.hasRepeat && !isNoSpeechMarker(retryVal.text) && retryVal.text.length > segText.length)
+                  || (!retryDiag.hasRepeat && retryVal.isComplete && !segVal.isComplete && !isNoSpeechMarker(retryVal.text));
                 if (retryBetter) {
                   segText = retryVal.text;
                   segVal = retryVal;
@@ -5037,9 +5257,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               }
             }
 
+            const finalSegDiag = diagnoseStage1SegmentIncompleteness({
+              segVal,
+              segText,
+              activeSpeechSec,
+              durationSec: segItem.durationSec || 0,
+              expectedMinChars,
+              segErrorMsg,
+              isNoSpeech: isNoSpeechMarker(segText)
+            });
+
             // Decide o estado final do segmento sem perda silenciosa
             if (segVal.isBlocked) {
-              pushTechnicalError('stage1-segment-blocked', `Parte ${sIdx + 1}/${totalSegs}: ${effectiveFinishReason}`);
+              pushTechnicalError('stage1-segment-blocked', `Parte ${sIdx + 1}/${totalSegs}: ${effectiveFinishReason} | model=${segModelUsed || 'n/a'} | keySlot=${segKeySlot || 'n/a'}`);
               segmentStates[sIdx] = {
                 index: sIdx,
                 status: 'failed',
@@ -5052,13 +5282,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               };
               savedSegments[sIdx] = '';
               stage1SegmentWarnings.push(`⚠️ Parte ${sIdx + 1}/${totalSegs} bloqueada (${effectiveFinishReason}) — marcador [PARTE ${sIdx + 1}/${totalSegs} INCOMPLETA/FALHOU] inserido.`);
-            } else if (segVal.isTruncated || (segVal.isAbnormalFinish && activeSpeechSec >= 8) || (activeSpeechSec >= 8 && (isNoSpeechMarker(segText) || segText.trim().length < expectedMinChars))) {
+            } else if (segVal.isTruncated || (segVal.isAbnormalFinish && activeSpeechSec >= 8) || (activeSpeechSec >= 8 && (isNoSpeechMarker(segText) || segText.trim().length < expectedMinChars)) || finalSegDiag.hasRepeat) {
               const hasPartialText = !isNoSpeechMarker(segText) && segText.trim().length >= 5;
               const segStatus = hasPartialText ? 'truncated' : 'failed';
               const cleanPartial = hasPartialText ? normalizeTranscriptSpeakerLabels(segText) : '';
-              const reasonDesc = segVal.isTruncated
-                ? 'MAX_TOKENS'
-                : (segErrorMsg || effectiveFinishReason || 'abaixo do mínimo esperado');
+              const finalReason = finalSegDiag.reason || (segErrorMsg ? sanitizeDiagnosticText(segErrorMsg, 80) : (effectiveFinishReason || 'low-density'));
               segmentStates[sIdx] = {
                 index: sIdx,
                 status: segStatus,
@@ -5067,11 +5295,15 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 modelUsed: segModelUsed,
                 keySlot: segKeySlot,
                 attempts: segAttempts,
-                error: reasonDesc
+                incompleteReason: finalReason,
+                error: finalReason
               };
               savedSegments[sIdx] = '';
-              pushTechnicalError('stage1-segment-incomplete', `Parte ${sIdx + 1}/${totalSegs} (${segStatus}): ${reasonDesc}`);
-              stage1SegmentWarnings.push(`⚠️ Parte ${sIdx + 1}/${totalSegs} ${segStatus === 'truncated' ? 'truncada' : 'falhou'} (${reasonDesc}) — clique em Atualizar para retentar.`);
+              pushTechnicalError(
+                'stage1-segment-incomplete',
+                `Parte ${sIdx + 1}/${totalSegs} (${segStatus}) | reason=${finalReason} | finish=${effectiveFinishReason || 'MISSING'} | model=${segModelUsed || 'n/a'} | keySlot=${segKeySlot || 'n/a'} | chars=${cleanPartial.length}/${expectedMinChars} | durationSec=${Math.round(segItem.durationSec || 0)}`
+              );
+              stage1SegmentWarnings.push(`⚠️ Parte ${sIdx + 1}/${totalSegs} ${segStatus === 'truncated' ? 'truncada' : 'falhou'} (${finalReason}, ${effectiveFinishReason || 'INCOMPLETE'}) — clique em Atualizar para retentar.`);
             } else if (isNoSpeechMarker(segText)) {
               segmentStates[sIdx] = {
                 index: sIdx,
@@ -5123,6 +5355,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             await persistSegmentedCheckpoint(false);
           }
 
+          diagTelemetry.stage1SegmentSummary = buildStage1SegmentSummary(segmentStates);
           const hasIncompleteOrFailed = segmentStates.some(s => s.status === 'failed' || s.status === 'truncated');
           const hasAnyUsableSegment = segmentStates.some(s => s.status === 'ok' || (s.status === 'truncated' && s.text.length >= 15));
           const combinedSegText = buildTranscriptFromSegmentStates(segmentStates);
@@ -5240,6 +5473,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             diagTelemetry.stage1Model = stage1Res.modelUsed || diagTelemetry.stage1Model;
             diagTelemetry.stage1KeySlot = stage1Res.keySlot || (stage1Res.keyIndex ? `Chave ${stage1Res.keyIndex}` : diagTelemetry.stage1KeySlot);
             diagTelemetry.stage1FinishReason = stage1Val.effectiveReason || diagTelemetry.stage1FinishReason;
+            diagTelemetry.stage1SegmentSummary = `${stage1Val.isTruncated || stage1Val.isBlocked || stage1Val.isAbnormalFinish ? 'truncated=1' : 'ok=1'} | segs: P1:${diagTelemetry.stage1Model || 'n/a'}${diagTelemetry.stage1KeySlot ? `(${diagTelemetry.stage1KeySlot})` : ''}${stage1Val.isTruncated || stage1Val.isBlocked || stage1Val.isAbnormalFinish ? '[truncated]' : ''}`;
             if (stage1Res.downgradedFrom) {
               stage1SegmentWarnings.push(`⚠️ Etapa 1: fallback de tier (${stage1Res.downgradedFrom} → ${formatModelName(stage1Res.modelUsed)}).`);
             }
@@ -5292,6 +5526,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                   diagTelemetry.stage1Model = retryRes.modelUsed || diagTelemetry.stage1Model;
                   diagTelemetry.stage1KeySlot = retryRes.keySlot || (retryRes.keyIndex ? `Chave ${retryRes.keyIndex}` : diagTelemetry.stage1KeySlot);
                   diagTelemetry.stage1FinishReason = retryVal.effectiveReason || diagTelemetry.stage1FinishReason;
+                  diagTelemetry.stage1SegmentSummary = `${retryVal.isTruncated || retryVal.isBlocked || retryVal.isAbnormalFinish ? 'truncated=1' : 'ok=1'} | segs: P1:${diagTelemetry.stage1Model || 'n/a'}${diagTelemetry.stage1KeySlot ? `(${diagTelemetry.stage1KeySlot})` : ''}${retryVal.isTruncated || retryVal.isBlocked || retryVal.isAbnormalFinish ? '[truncated]' : ''}`;
                 }
               } catch (retryNonSegErr) {
                 if (retryNonSegErr?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
@@ -5534,6 +5769,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       ? (verbatimTranscript.length >= 8000 ? 1024 : 512)
       : 0;
     const stage2StartedAt = Date.now();
+    diagTelemetry.activeCooldownsAtStart.stage2 = snapshotActiveCooldowns(getSavedApiKeysList(apiKey), Date.now(), 'text');
     const stage2Res = await callGeminiWithFallbackAndRetry(requestBody, apiKey, (statusMsg) => {
       if (onProgressMilestone) {
         onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
@@ -5541,6 +5777,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     }, {
       allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0),
       preferFullModel: true,
+      lockMainModelsBeforeLite: hasPreTranscribedDialogue,
       disableThinking: isFreeDictation,
       thinkingBudget: stage2ThinkingBudget || undefined,
       fastTimeoutMs: 65000,
@@ -5635,7 +5872,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
       };
       try {
-        const rescueRes = await callGeminiWithFallbackAndRetry(rescueBody, apiKey, null, { allowGemmaFallback: true, preferFullModel: true, signal: cancelSignal });
+        const rescueRes = await callGeminiWithFallbackAndRetry(rescueBody, apiKey, null, { allowGemmaFallback: true, preferFullModel: true, lockMainModelsBeforeLite: true, signal: cancelSignal });
         const rescueVal = validateGeminiResponse(rescueRes.responseJson, { expectJson: true });
         const rescueRaw = rescueVal.text;
         const rescueParsed = parseGeminiEvolutionResponse(rescueRaw);
@@ -5766,7 +6003,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { preferFullModel: true, thinkingBudget: 512, fastTimeoutMs: 65000, overallTimeoutMs: 180000, stageLabel: 'stage2-expand', fallbackEventsOut: consultFallbackEvents, signal: cancelSignal });
+          }, { preferFullModel: true, lockMainModelsBeforeLite: true, thinkingBudget: 512, fastTimeoutMs: 65000, overallTimeoutMs: 180000, stageLabel: 'stage2-expand', fallbackEventsOut: consultFallbackEvents, signal: cancelSignal });
           const expandVal = validateGeminiResponse(expandRes.responseJson, { expectJson: true });
           const expandRaw = expandVal.text;
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
@@ -10369,12 +10606,195 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       const fastFailoverCap = typeof options.fastFailoverTimeoutMs === 'number' ? options.fastFailoverTimeoutMs : 24000;
       baseTimeoutMs = Math.min(baseTimeoutMs, fastFailoverCap);
     } else if (!isLastInPlan && isStage1AudioCall) {
-      const stage1Cap = typeof options.stage1FailoverTimeoutMs === 'number' ? options.stage1FailoverTimeoutMs : 50000;
+      // Para WAVs de ~115s (~3,51 MB / ~4,68 MB base64), dá margem segura de upload em rede lenta de UBS (<60s) sem voltar a 110s
+      const defaultStage1Cap = serializedLength > 3500000 ? 55000 : 48000;
+      const stage1Cap = typeof options.stage1FailoverTimeoutMs === 'number' ? options.stage1FailoverTimeoutMs : defaultStage1Cap;
       baseTimeoutMs = Math.min(baseTimeoutMs, stage1Cap);
     } else if (!isLastInPlan && !hasAudioInBody && String(model || '').startsWith('gemini-4')) {
       baseTimeoutMs = Math.min(baseTimeoutMs, 45000);
     }
     return Math.min(baseTimeoutMs, Math.max(1000, remainingBudgetMs));
+  }
+
+  function buildModelKeyPlan({
+    keysToTry = [],
+    perKeyModels = [],
+    invalidKeyIndices = new Set(),
+    preferredModel = 'auto',
+    stickyModel = '',
+    excludeModels = [],
+    deprioritizePairs = [],
+    quotaMap = {},
+    cooldownNow = Date.now(),
+    preferLiteFirst = false,
+    preferFullModel = false,
+    stageLabel = '',
+    hasAudioInBody = false,
+    lockMainModelsBeforeLite = undefined
+  }) {
+    const cleanPreferred = String(preferredModel || 'auto').replace(/^models\//, '').trim() || 'auto';
+    const cleanSticky = String(stickyModel || '').replace(/^models\//, '').trim();
+    const excludeModelsSet = new Set((excludeModels || []).map(m => String(m || '').replace(/^models\//, '').trim()).filter(Boolean));
+    const deprioritizedList = Array.isArray(deprioritizePairs) ? deprioritizePairs : [];
+
+    const allEligibleModelsSet = new Set();
+    for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
+      if (invalidKeyIndices.has(kIdx)) continue;
+      for (const m of (perKeyModels[kIdx] || [])) {
+        if (!globalUnavailableModels.has(m)) allEligibleModelsSet.add(m);
+      }
+    }
+    let uniqueModels = Array.from(allEligibleModelsSet);
+    const nonExcluded = uniqueModels.filter(m => !excludeModelsSet.has(m));
+    if (nonExcluded.length > 0) uniqueModels = nonExcluded;
+
+    const hasAnyFullFlash = uniqueModels.some(m => !isLiteModelName(m));
+    const hasAnyHighQuotaLite = uniqueModels.some(isHighQuotaLiteModel);
+    const getModelTier = (m) => {
+      if (cleanPreferred && cleanPreferred !== 'auto' && m === cleanPreferred) return 0;
+      if (preferLiteFirst) {
+        if (cleanSticky && m === cleanSticky && (isHighQuotaLiteModel(m) || !hasAnyHighQuotaLite)) return 0;
+        if (isHighQuotaLiteModel(m)) return 1;
+        if (!isLiteModelName(m)) return 2;
+        return 3;
+      }
+      if (cleanSticky && m === cleanSticky && (!isLiteModelName(m) || !preferFullModel || !hasAnyFullFlash)) return 0;
+      if (!isLiteModelName(m)) return 1;
+      if (isHighQuotaLiteModel(m)) return 2;
+      return 3;
+    };
+    uniqueModels.sort((a, b) => {
+      const ta = getModelTier(a);
+      const tb = getModelTier(b);
+      if (ta !== tb) return ta - tb;
+      return scoreGeminiModelPriority(b) - scoreGeminiModelPriority(a);
+    });
+
+    const initialTopTierCategory = uniqueModels.length > 0 ? getModelTierCategory(uniqueModels[0]) : '';
+    const callStageLabel = stageLabel || (preferLiteFirst ? 'stage1' : (preferFullModel ? 'stage2' : 'gemini'));
+    const payloadScope = (hasAudioInBody || preferLiteFirst || String(callStageLabel).startsWith('stage1')) ? 'audio' : 'text';
+    const isStage2Call = !preferLiteFirst && (preferFullModel || String(callStageLabel).startsWith('stage2'));
+    const enforceQualityFloor = lockMainModelsBeforeLite === true
+      || (lockMainModelsBeforeLite !== false && isStage2Call && !hasAudioInBody && (!cleanPreferred || cleanPreferred === 'auto'));
+
+    const lastHealthyFresh = lastHealthyPair.keyHash
+      && lastHealthyPair.model
+      && (cooldownNow - lastHealthyPair.updatedAt) < 15 * 60 * 1000;
+
+    const isPairDeprioritized = (kHash, keySlot, model) => deprioritizedList.some(d => {
+      if (!d || String(d.model || '').replace(/^models\//, '').trim() !== model) return false;
+      if (d.keyHash && d.keyHash === kHash) return true;
+      if (d.keySlot && d.keySlot === keySlot) return true;
+      return false;
+    });
+
+    const healthyPlan = [];
+    const coolingPlan = [];
+
+    for (const model of uniqueModels) {
+      const tier = getModelTier(model);
+      const modelScore = scoreGeminiModelPriority(model);
+      const normM = normalizeModelForQuota(model);
+      const modelHealthy = [];
+      const modelCooling = [];
+
+      for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
+        if (invalidKeyIndices.has(kIdx)) continue;
+        const modelsForKey = perKeyModels[kIdx] || [];
+        if (!modelsForKey.includes(model)) continue;
+        const currentKey = keysToTry[kIdx];
+        const kHash = getKeyShortHash(currentKey);
+        const keySlot = `Chave ${kIdx + 1}`;
+        const keyQuota = quotaMap[kHash] || { totalRequests: 0, byModel: {} };
+        const coolInfo = getPairCooldownInfo(currentKey, model, cooldownNow, payloadScope);
+        const entry = {
+          kIdx,
+          currentKey,
+          keySlot,
+          keyTag: keysToTry.length > 1 ? ` [Chave ${kIdx + 1}/${keysToTry.length}]` : '',
+          model,
+          tier,
+          modelScore,
+          isLite: isLiteModelName(model),
+          isCooling: Boolean(coolInfo),
+          cooldownUntil: coolInfo ? coolInfo.until : 0,
+          cooldownAttempts: coolInfo ? (coolInfo.attempts || 0) : 0,
+          isDeprioritized: isPairDeprioritized(kHash, keySlot, model),
+          isLastHealthy: Boolean(lastHealthyFresh && lastHealthyPair.keyHash === kHash && lastHealthyPair.model === model),
+          usedOnModelToday: keyQuota.byModel?.[normM]?.requests || 0,
+          totalKeyReqToday: keyQuota.totalRequests || 0
+        };
+        if (entry.isCooling) {
+          modelCooling.push(entry);
+        } else {
+          modelHealthy.push(entry);
+        }
+      }
+
+      const sortKeysForSameModel = (a, b) => {
+        if (a.isDeprioritized !== b.isDeprioritized) return a.isDeprioritized ? 1 : -1;
+        if (a.isLastHealthy !== b.isLastHealthy) return a.isLastHealthy ? -1 : 1;
+        if (a.usedOnModelToday !== b.usedOnModelToday) return a.usedOnModelToday - b.usedOnModelToday;
+        if (a.totalKeyReqToday !== b.totalKeyReqToday) return a.totalKeyReqToday - b.totalKeyReqToday;
+        return a.kIdx - b.kIdx;
+      };
+      modelHealthy.sort(sortKeysForSameModel);
+      modelCooling.sort((a, b) => {
+        if (a.isDeprioritized !== b.isDeprioritized) return a.isDeprioritized ? 1 : -1;
+        return (a.cooldownUntil - b.cooldownUntil) || sortKeysForSameModel(a, b);
+      });
+
+      healthyPlan.push(...modelHealthy);
+      coolingPlan.push(...modelCooling);
+    }
+
+    const sortWithDeprioritizedLast = (arr) => {
+      const normal = arr.filter(e => !e.isDeprioritized);
+      const deprio = arr.filter(e => e.isDeprioritized);
+      return [...normal, ...deprio];
+    };
+
+    let attemptPlan;
+    if (enforceQualityFloor) {
+      let mainHealthy = sortWithDeprioritizedLast(healthyPlan.filter(e => !e.isLite));
+      const mainCooling = sortWithDeprioritizedLast(coolingPlan.filter(e => !e.isLite));
+      const liteHealthy = sortWithDeprioritizedLast(healthyPlan.filter(e => e.isLite));
+      const liteCooling = sortWithDeprioritizedLast(coolingPlan.filter(e => e.isLite));
+
+      if (cleanPreferred === 'auto' && lastHealthyStage2Pair.keyHash && lastHealthyStage2Pair.model && !isLiteModelName(lastHealthyStage2Pair.model) && (cooldownNow - lastHealthyStage2Pair.updatedAt) < 30 * 60 * 1000) {
+        const idxExact = mainHealthy.findIndex(e => !e.isDeprioritized && getKeyShortHash(e.currentKey) === lastHealthyStage2Pair.keyHash && e.model === lastHealthyStage2Pair.model);
+        if (idxExact >= 0) {
+          const promotedExact = mainHealthy[idxExact];
+          const sameModelPeers = mainHealthy.filter((e, i) => i !== idxExact && e.model === promotedExact.model);
+          const otherMain = mainHealthy.filter(e => e.model !== promotedExact.model);
+          mainHealthy = [promotedExact, ...sameModelPeers, ...otherMain];
+        }
+      }
+      attemptPlan = [...mainHealthy, ...mainCooling, ...liteHealthy, ...liteCooling];
+    } else {
+      const orderedHealthy = sortWithDeprioritizedLast(healthyPlan);
+      const orderedCooling = sortWithDeprioritizedLast(coolingPlan);
+      if (isStage2Call && cleanPreferred === 'auto' && lastHealthyStage2Pair.keyHash && lastHealthyStage2Pair.model && !isLiteModelName(lastHealthyStage2Pair.model) && (cooldownNow - lastHealthyStage2Pair.updatedAt) < 30 * 60 * 1000) {
+        const idxExact = orderedHealthy.findIndex(e => !e.isDeprioritized && getKeyShortHash(e.currentKey) === lastHealthyStage2Pair.keyHash && e.model === lastHealthyStage2Pair.model);
+        if (idxExact >= 0) {
+          const promotedExact = orderedHealthy[idxExact];
+          const sameModelPeers = orderedHealthy.filter((e, i) => i !== idxExact && e.model === promotedExact.model);
+          const otherHealthy = orderedHealthy.filter(e => e.model !== promotedExact.model);
+          orderedHealthy.splice(0, orderedHealthy.length, promotedExact, ...sameModelPeers, ...otherHealthy);
+        }
+      }
+      attemptPlan = [...orderedHealthy, ...orderedCooling];
+    }
+
+    return {
+      attemptPlan,
+      uniqueModels,
+      initialTopTierCategory,
+      callStageLabel,
+      payloadScope,
+      isStage2Call,
+      enforceQualityFloor
+    };
   }
 
   async function callGeminiWithFallbackAndRetry(requestBody, apiKey, onStatusUpdate, options = {}) {
@@ -10436,117 +10856,31 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         keysToTry.map((k, idx) => invalidKeyIndices.has(idx) ? Promise.resolve([]) : getActiveGeminiModels(k, options))
       );
       const preferredModel = (localStorage.getItem('ubs_preferred_model') || 'auto').replace(/^models\//, '');
-      const stickyModel = String(options.stickyModel || '').replace(/^models\//, '').trim();
-      const excludeModelsSet = new Set((options.excludeModels || []).map(m => String(m || '').replace(/^models\//, '').trim()).filter(Boolean));
       const quotaMap = loadTodayPerKeyQuotaMap();
       const cooldownNow = Date.now();
-
-      const allEligibleModelsSet = new Set();
-      for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
-        if (invalidKeyIndices.has(kIdx)) continue;
-        for (const m of (perKeyModels[kIdx] || [])) {
-          if (!globalUnavailableModels.has(m)) allEligibleModelsSet.add(m);
-        }
-      }
-      let uniqueModels = Array.from(allEligibleModelsSet);
-      const nonExcluded = uniqueModels.filter(m => !excludeModelsSet.has(m));
-      if (nonExcluded.length > 0) uniqueModels = nonExcluded;
-
-      const hasAnyFullFlash = uniqueModels.some(m => !m.includes('lite'));
-      const hasAnyHighQuotaLite = uniqueModels.some(isHighQuotaLiteModel);
-      const getModelTier = (m) => {
-        if (preferredModel && preferredModel !== 'auto' && m === preferredModel) return 0;
-        if (options.preferLiteFirst) {
-          if (stickyModel && m === stickyModel && (isHighQuotaLiteModel(m) || !hasAnyHighQuotaLite)) return 0;
-          if (isHighQuotaLiteModel(m)) return 1;
-          if (!m.includes('lite')) return 2;
-          return 3;
-        }
-        if (stickyModel && m === stickyModel && (!m.includes('lite') || !options.preferFullModel || !hasAnyFullFlash)) return 0;
-        if (!m.includes('lite')) return 1;
-        if (isHighQuotaLiteModel(m)) return 2;
-        return 3;
-      };
-      uniqueModels.sort((a, b) => {
-        const ta = getModelTier(a);
-        const tb = getModelTier(b);
-        if (ta !== tb) return ta - tb;
-        return scoreGeminiModelPriority(b) - scoreGeminiModelPriority(a);
+      const plan = buildModelKeyPlan({
+        keysToTry,
+        perKeyModels,
+        invalidKeyIndices,
+        preferredModel,
+        stickyModel: options.stickyModel || '',
+        excludeModels: options.excludeModels || [],
+        deprioritizePairs: options.deprioritizePairs || [],
+        quotaMap,
+        cooldownNow,
+        preferLiteFirst: Boolean(options.preferLiteFirst),
+        preferFullModel: Boolean(options.preferFullModel),
+        stageLabel: options.stageLabel || '',
+        hasAudioInBody,
+        lockMainModelsBeforeLite: options.lockMainModelsBeforeLite
       });
-
-      if (!initialTopTierCategory && uniqueModels.length > 0) {
-        initialTopTierCategory = getModelTierCategory(uniqueModels[0]);
+      if (!initialTopTierCategory && plan.initialTopTierCategory) {
+        initialTopTierCategory = plan.initialTopTierCategory;
       }
-
-      const callStageLabel = options.stageLabel || (options.preferLiteFirst ? 'stage1' : (options.preferFullModel ? 'stage2' : 'gemini'));
-      const isStage2Call = !options.preferLiteFirst && (options.preferFullModel || String(callStageLabel).startsWith('stage2'));
-      const healthyPlan = [];
-      const coolingPlan = [];
-      const lastHealthyFresh = lastHealthyPair.keyHash
-        && lastHealthyPair.model
-        && (cooldownNow - lastHealthyPair.updatedAt) < 15 * 60 * 1000;
-
-      for (const model of uniqueModels) {
-        const tier = getModelTier(model);
-        const modelScore = scoreGeminiModelPriority(model);
-        const normM = normalizeModelForQuota(model);
-        const modelHealthy = [];
-        const modelCooling = [];
-
-        for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
-          if (invalidKeyIndices.has(kIdx)) continue;
-          const modelsForKey = perKeyModels[kIdx] || [];
-          if (!modelsForKey.includes(model)) continue;
-          const currentKey = keysToTry[kIdx];
-          const kHash = getKeyShortHash(currentKey);
-          const keyQuota = quotaMap[kHash] || { totalRequests: 0, byModel: {} };
-          const coolInfo = getPairCooldownInfo(currentKey, model, cooldownNow);
-          const entry = {
-            kIdx,
-            currentKey,
-            keySlot: `Chave ${kIdx + 1}`,
-            keyTag: keysToTry.length > 1 ? ` [Chave ${kIdx + 1}/${keysToTry.length}]` : '',
-            model,
-            tier,
-            modelScore,
-            isCooling: Boolean(coolInfo),
-            cooldownUntil: coolInfo ? coolInfo.until : 0,
-            cooldownAttempts: coolInfo ? (coolInfo.attempts || 0) : 0,
-            isLastHealthy: Boolean(lastHealthyFresh && lastHealthyPair.keyHash === kHash && lastHealthyPair.model === model),
-            usedOnModelToday: keyQuota.byModel?.[normM]?.requests || 0,
-            totalKeyReqToday: keyQuota.totalRequests || 0
-          };
-          if (entry.isCooling) {
-            modelCooling.push(entry);
-          } else {
-            modelHealthy.push(entry);
-          }
-        }
-
-        const sortKeysForSameModel = (a, b) => {
-          if (a.isLastHealthy !== b.isLastHealthy) return a.isLastHealthy ? -1 : 1;
-          if (a.usedOnModelToday !== b.usedOnModelToday) return a.usedOnModelToday - b.usedOnModelToday;
-          if (a.totalKeyReqToday !== b.totalKeyReqToday) return a.totalKeyReqToday - b.totalKeyReqToday;
-          return a.kIdx - b.kIdx;
-        };
-        modelHealthy.sort(sortKeysForSameModel);
-        modelCooling.sort((a, b) => (a.cooldownUntil - b.cooldownUntil) || sortKeysForSameModel(a, b));
-
-        healthyPlan.push(...modelHealthy);
-        coolingPlan.push(...modelCooling);
-      }
-
-      if (isStage2Call && preferredModel === 'auto' && lastHealthyStage2Pair.keyHash && lastHealthyStage2Pair.model && (cooldownNow - lastHealthyStage2Pair.updatedAt) < 30 * 60 * 1000) {
-        const idxExact = healthyPlan.findIndex(e => getKeyShortHash(e.currentKey) === lastHealthyStage2Pair.keyHash && e.model === lastHealthyStage2Pair.model);
-        if (idxExact >= 0) {
-          const promotedExact = healthyPlan[idxExact];
-          const sameModelPeers = healthyPlan.filter((e, i) => i !== idxExact && e.model === promotedExact.model);
-          const otherHealthy = healthyPlan.filter(e => e.model !== promotedExact.model);
-          healthyPlan.splice(0, healthyPlan.length, promotedExact, ...sameModelPeers, ...otherHealthy);
-        }
-      }
-
-      const attemptPlan = [...healthyPlan, ...coolingPlan];
+      const callStageLabel = plan.callStageLabel;
+      const callPayloadScope = plan.payloadScope;
+      const isStage2Call = plan.isStage2Call;
+      const attemptPlan = plan.attemptPlan;
 
       const findNextPlanSummary = (curIdx) => {
         const nxt = attemptPlan.slice(curIdx + 1).find(p => !invalidKeyIndices.has(p.kIdx) && !globalUnavailableModels.has(p.model));
@@ -10585,7 +10919,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               try {
                 const liveResult = await callGeminiLiveWebSocket(requestBody, currentKey, model, onStatusUpdate);
                 if (liveResult && liveResult.responseJson) {
-                  clearPairCooldown(currentKey, model);
+                  clearPairCooldown(currentKey, model, { scope: callPayloadScope });
                   rememberWorkingModelForKey(model, currentKey);
                   lastHealthyPair.keyHash = getKeyShortHash(currentKey);
                   lastHealthyPair.model = model;
@@ -10672,13 +11006,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               const responseJson = await res.json();
               const rawFinishReason = String(responseJson?.candidates?.[0]?.finishReason || '').toUpperCase();
               const isCleanStop = !rawFinishReason || rawFinishReason === 'STOP';
-              clearPairCooldown(currentKey, model, { resetOverloadStreak: isCleanStop });
+              clearPairCooldown(currentKey, model, { scope: callPayloadScope, resetOverloadStreak: isCleanStop });
               rememberWorkingModelForKey(model, currentKey);
               const okKeyHash = getKeyShortHash(currentKey);
               lastHealthyPair.keyHash = okKeyHash;
               lastHealthyPair.model = model;
               lastHealthyPair.updatedAt = Date.now();
-              if (isStage2Call && isCleanStop) {
+              if (isStage2Call && isCleanStop && !isLiteModelName(model)) {
                 lastHealthyStage2Pair.keyHash = okKeyHash;
                 lastHealthyStage2Pair.model = model;
                 lastHealthyStage2Pair.updatedAt = Date.now();
@@ -10714,7 +11048,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               try {
                 const liveResult = await callGeminiLiveWebSocket(bodyForModel, currentKey, model, onStatusUpdate);
                 if (liveResult && liveResult.responseJson) {
-                  clearPairCooldown(currentKey, model);
+                  clearPairCooldown(currentKey, model, { scope: callPayloadScope });
                   rememberWorkingModelForKey(model, currentKey);
                   lastHealthyPair.keyHash = getKeyShortHash(currentKey);
                   lastHealthyPair.model = model;
@@ -10758,7 +11092,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               if (isHardKeyModelBlock) {
                 markModelAsDisabledForKey(model, currentKey);
               } else {
-                setPairCooldown(currentKey, model, 5 * 60 * 1000, '403');
+                setPairCooldown(currentKey, model, 5 * 60 * 1000, '403', callPayloadScope);
               }
               const nxt = nextSummaryForCurPlan();
               recordFallbackEvent({
@@ -10905,9 +11239,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               sawTransientFailure = true;
               const prevPairAttempts = planItem.cooldownAttempts || 0;
               const coolMs = res.status === 503
-                ? computeEscalatedOverloadCooldownMs(currentKey, model)
+                ? computeEscalatedOverloadCooldownMs(currentKey, model, callPayloadScope)
                 : computeBackoffWithJitterMs(prevPairAttempts, Math.max(baseBackoffMs, 10000), retryAfterSec);
-              setPairCooldown(currentKey, model, coolMs, res.status === 503 ? '503' : 'rpm');
+              setPairCooldown(currentKey, model, coolMs, res.status === 503 ? '503' : 'rpm', callPayloadScope);
               recordFallbackEvent({
                 stage: callStageLabel,
                 model,
@@ -10958,8 +11292,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 nextKeySlot: nxtTo.nextKeySlot,
                 elapsedMs: Date.now() - attemptStartedAt
               }, options.fallbackEventsOut);
-              const timeoutCoolMs = computeEscalatedOverloadCooldownMs(currentKey, model);
-              setPairCooldown(currentKey, model, timeoutCoolMs, 'timeout');
+              const timeoutCoolMs = computeEscalatedOverloadCooldownMs(currentKey, model, callPayloadScope);
+              setPairCooldown(currentKey, model, timeoutCoolMs, 'timeout', callPayloadScope);
               lastError = new Error(`Tempo limite excedido em ${formatModelName(model)}${keyTag}, alternando automaticamente...`);
               if (onStatusUpdate) onStatusUpdate(`⚡ Alternando (${formatModelName(model)}${keyTag} demorou)...`);
               break;
@@ -10980,7 +11314,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               nextKeySlot: nxtNet.nextKeySlot,
               elapsedMs: Date.now() - attemptStartedAt
             }, options.fallbackEventsOut);
-            setPairCooldown(currentKey, model, computeBackoffWithJitterMs(planItem.cooldownAttempts || 0, Math.max(baseBackoffMs, 10000), null), 'network');
+            setPairCooldown(currentKey, model, computeBackoffWithJitterMs(planItem.cooldownAttempts || 0, Math.max(baseBackoffMs, 10000), null), 'network', callPayloadScope);
             if (attempt < maxAttempts) {
               const waitMs = computeBackoffWithJitterMs(attempt - 1, baseBackoffMs, null);
               if (onStatusUpdate) onStatusUpdate(`🌐 Reconectando em ${Math.max(1, Math.round(waitMs / 1000))}s...`);
@@ -11104,7 +11438,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             const disabledForKey = getDisabledModelsForKey(currentKey);
             const exhaustedForKey = getExhaustedModelsForToday(currentKey);
             if (disabledForKey.includes(gemmaModel) || exhaustedForKey.includes(gemmaModel)) continue;
-            if (getPairCooldownInfo(currentKey, gemmaModel)) continue;
+            if (getPairCooldownInfo(currentKey, gemmaModel, Date.now(), 'text')) continue;
             const msSinceLastGemma = Date.now() - (lastGemmaCallAtByKey[kHash] || 0);
             if (lastGemmaCallAtByKey[kHash] && msSinceLastGemma < 60000) {
               const waitRemSec = Math.ceil((60000 - msSinceLastGemma) / 1000);
@@ -11137,7 +11471,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               });
               if (res.ok) {
                 const responseJson = await res.json();
-                clearPairCooldown(currentKey, gemmaModel);
+                clearPairCooldown(currentKey, gemmaModel, { scope: 'text' });
                 recordKeyModelUsage(currentKey, gemmaModel, responseJson?.usageMetadata?.totalTokenCount || 0);
                 updateTokenMonitorUI(gemmaModel);
                 renderApiKeysQuotaDashboard();
@@ -11167,16 +11501,16 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 const qInfo = classifyGeminiQuotaError(gErrMsg);
                 if (qInfo.isZeroLimit) markModelAsDisabledForKey(gemmaModel, currentKey);
                 else if (qInfo.isDailyQuota) markModelExhaustedForToday(gemmaModel, currentKey);
-                else setPairCooldown(currentKey, gemmaModel, computeBackoffWithJitterMs(0, 15000, qInfo.retryAfterSec), 'rpm');
+                else setPairCooldown(currentKey, gemmaModel, computeBackoffWithJitterMs(0, 15000, qInfo.retryAfterSec), 'rpm', 'text');
               } else if (res.status === 503) {
-                setPairCooldown(currentKey, gemmaModel, computeBackoffWithJitterMs(0, 15000, null), '503');
+                setPairCooldown(currentKey, gemmaModel, computeBackoffWithJitterMs(0, 15000, null), '503', 'text');
               }
               lastError = new Error(`Gemma 4 (${keySlot}): ${gErrMsg}`);
             } catch (gErr) {
               if (gErr?.isUserCancelled || cancelSignal?.aborted) {
                 throw createUserCancelledError();
               }
-              setPairCooldown(currentKey, gemmaModel, computeBackoffWithJitterMs(0, 15000, null), gErr?.name === 'AbortError' ? 'timeout' : 'network');
+              setPairCooldown(currentKey, gemmaModel, computeBackoffWithJitterMs(0, 15000, null), gErr?.name === 'AbortError' ? 'timeout' : 'network', 'text');
               lastError = new Error(`Gemma 4 (${keySlot}): ${gErr?.name === 'AbortError' ? 'tempo limite excedido' : (gErr?.message || 'erro de rede')}`);
               pushTechnicalError('gemma4-fallback', `${keySlot} (${gemmaModel}): ${lastError.message}`);
             } finally {
@@ -15729,6 +16063,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const inferredStage1Chars = typeof dt.stage1Chars === 'number' && dt.stage1Chars > 0
             ? dt.stage1Chars
             : String(c.rawTranscript || '').length;
+          const inferredStage1SegmentSummary = dt.stage1SegmentSummary
+            || (Array.isArray(c._stage1SegmentStates) && c._stage1SegmentStates.length > 0
+              ? buildStage1SegmentSummary(c._stage1SegmentStates)
+              : 'n/a');
+          const activeCooldownsText = formatActiveCooldownsAtStart(dt.activeCooldownsAtStart);
           consultMetaText = [
             `- templateId: ${c.templateId || 'geral'}`,
             `- status: ${c.status || '?'}`,
@@ -15738,6 +16077,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             `- stage1Model: ${inferredStage1Model || 'n/a'} | stage1KeySlot: ${dt.stage1KeySlot || 'n/a'} | stage1FinishReason: ${dt.stage1FinishReason || 'n/a'}`,
             `- stage1EstTokens: ${dt.stage1EstTokens || 0} | stage1Chars: ${inferredStage1Chars} | stage1Complete: ${typeof dt.stage1Complete === 'boolean' ? dt.stage1Complete : (c._stage1Complete === true)}`,
             `- stage1Segments: ${dt.stage1Segments || 0} | stage1AudioBytes: ${dt.stage1AudioBytes || 0} | stage1MimeType: ${sanitizeDiagnosticText(dt.stage1MimeType || 'n/a')}`,
+            `- stage1SegmentSummary: ${sanitizeDiagnosticText(inferredStage1SegmentSummary, 1200)}`,
+            `- activeCooldownsAtStart: ${sanitizeDiagnosticText(activeCooldownsText, 1200)}`,
             `- stage2Model: ${dt.stage2Model || 'n/a'} | stage2KeySlot: ${dt.stage2KeySlot || 'n/a'} | stage2FinishReason: ${dt.stage2FinishReason || 'n/a'} | stage2ElapsedMs: ${dt.stage2ElapsedMs || 0}`,
             `- hasPreviousConsultation: ${inferredHasPrev} | previousConsultationChars: ${inferredPrevChars}`,
             `- auditAlerts (${summarizedAlerts.length}): ${alertsText}`,
@@ -16718,6 +17059,18 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
   if (typeof window !== 'undefined' && window.__UBS_ENABLE_TEST_HOOKS__ === true) {
     window.__UBS_TEST_HOOKS__ = {
       callGeminiWithFallbackAndRetry,
+      buildModelKeyPlan,
+      splitLongAudioBlobsForGeminiStage1,
+      STAGE1_WAV_SAMPLE_RATE,
+      STAGE1_WAV_SEGMENT_SECONDS,
+      STAGE1_WAV_OVERLAP_SECONDS,
+      diagnoseStage1SegmentIncompleteness,
+      buildStage1SegmentSummary,
+      snapshotActiveCooldowns,
+      setPairCooldown,
+      getPairCooldownInfo,
+      clearPairCooldown,
+      getTechnicalErrorsForTest: () => [...recentTechnicalErrors],
       callGeminiLiveWebSocket,
       validateGeminiResponse,
       joinStage1SegmentsText,
