@@ -1513,6 +1513,186 @@
     assertEqual(getObjBody(c6), 'Não referido / não examinado', 'Teleconsulta / não examinado deve manter "Não referido / não examinado"');
   });
 
+  // CENÁRIO V: stage1EstTokens coerente para 1397s, timeout Stage 1 <60s + cooldown, filtro objetivo de agitação/sonolência, telemetria anônima e AVALIAÇÃO sem editorialização
+  await runScenario('Cenário V — Tokens Stage 1 (1397s), failover <60s + cooldown, guarda objetiva BEG/LOC/MUC e AVALIAÇÃO sem editorialização', async () => {
+    // 1. stage1EstTokens para 8 segmentos WAV de ~175s (~1397s total) e monolítico chunks=1 (sem inflar 8.2x nem somar retries)
+    const fakeWavBase64 = 'A'.repeat(Math.ceil((5600000 * 4) / 3)); // ~5.6MB WAV (~175s 16kHz PCM)
+    let sumSegTokens = 0;
+    for (let i = 0; i < 8; i++) {
+      const segDur = i === 7 ? 172 : 175;
+      sumSegTokens += hooks.estimateRequestTokens({
+        contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: fakeWavBase64 } }, { text: 'Transcreva literalmente.' }] }]
+      }, { audioDurationSec: segDur });
+    }
+    assert(sumSegTokens >= 40000 && sumSegTokens <= 90000, `8 segmentos WAV de 1397s devem estimar ~45K-60K tokens (obtido=${sumSegTokens})`);
+
+    const fakeWebmBase64 = 'B'.repeat(Math.ceil((5588000 * 4) / 3)); // ~5.6MB compressed webm (chunks: 1 de 1397s)
+    const monoTokensWithDur = hooks.estimateRequestTokens({
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/webm', data: fakeWebmBase64 } }, { text: 'Transcreva literalmente.' }] }]
+    }, { audioDurationSec: 1397 });
+    const monoTokensByBytes = hooks.estimateRequestTokens({
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/webm', data: fakeWebmBase64 } }, { text: 'Transcreva literalmente.' }] }]
+    });
+    assert(monoTokensWithDur >= 40000 && monoTokensWithDur <= 80000, `chunks:1 com durationSeconds=1397 deve estimar ~45K tokens (obtido=${monoTokensWithDur})`);
+    assert(monoTokensByBytes >= 40000 && monoTokensByBytes <= 90000, `chunks:1 webm por bytes também fica coerente sem explodir p/ 1.4M (obtido=${monoTokensByBytes})`);
+
+    // 2. Timeout rápido da Etapa 1 (<60000ms) quando !isLastInPlan + cooldown 503/timeout em localStorage
+    setupTwoSyntheticKeys();
+    localStorage.setItem('ubs_second_api_key', '');
+    const stage1Timeouts = [];
+    const stage1CallOrderRun2 = [];
+    let phaseV = 'run1';
+    globalThis.fetch = async (url) => {
+      if (url.includes('/v1beta/models?')) {
+        return makeMockResponse(200, {
+          models: [
+            { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 },
+            { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 },
+            { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 }
+          ]
+        });
+      }
+      const m = url.match(/models\/([^:]+):generateContent/);
+      const model = m[1];
+      if (phaseV === 'run2') stage1CallOrderRun2.push(model);
+      if (phaseV === 'run1' && (model === 'gemini-3.5-flash-lite' || model === 'gemini-3.1-flash-lite')) {
+        return makeMockResponse(503, { error: { message: 'Overloaded 503' } });
+      }
+      return makeMockResponse(200, {
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '[MÉDICO]: Ok' }] } }]
+      });
+    };
+
+    const audioBodyMock = {
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: 'AAAA' } }, { text: 'Transcreva' }] }]
+    };
+    const rStage1 = await hooks.callGeminiWithFallbackAndRetry(audioBodyMock, SYNTH_KEY_1, null, {
+      preferLiteFirst: true,
+      fastTimeoutMs: 110000,
+      maxRounds: 1,
+      baseBackoffMs: 10,
+      stageLabel: 'stage1',
+      onAttemptTimeoutComputed: (info) => stage1Timeouts.push(info)
+    });
+    assertEqual(rStage1.modelUsed, 'gemini-3-flash-preview', 'Após 503 nos lite, conclui no 3-flash-preview');
+    const byM = new Map(stage1Timeouts.map(x => [x.model, x]));
+    assert(byM.get('gemini-3.5-flash-lite').timeoutMs < 60000, '3.5-flash-lite (!isLastInPlan) deve ter timeout <60000ms na Etapa 1');
+    assert(byM.get('gemini-3.1-flash-lite').timeoutMs < 60000, '3.1-flash-lite (!isLastInPlan) deve ter timeout <60000ms na Etapa 1');
+    assertEqual(byM.get('gemini-3-flash-preview').timeoutMs, 110000, 'Último modelo da Etapa 1 mantém 110000ms');
+
+    // Simula reload -> modelos lite em cooldown devem ser pulados na Etapa 1; após expirar, voltam ao topo
+    const stV = hooks.getInternalState();
+    delete stV.pairCooldownUntil[`${SYNTH_KEY_1.slice(-8)}|gemini-3.5-flash-lite`];
+    hooks.loadPersistedRoutingState();
+    phaseV = 'run2';
+    await hooks.callGeminiWithFallbackAndRetry(audioBodyMock, SYNTH_KEY_1, null, {
+      preferLiteFirst: true,
+      fastTimeoutMs: 110000,
+      maxRounds: 1,
+      baseBackoffMs: 10,
+      stageLabel: 'stage1'
+    });
+    assertEqual(stage1CallOrderRun2[0], 'gemini-3-flash-preview', 'Com lite em cooldown persistido, próxima Etapa 1 pula direto para 3-flash-preview');
+
+    // Expira cooldown do 3.5-flash-lite -> Etapa 1 volta a priorizar lite
+    stV.pairCooldownUntil[`${SYNTH_KEY_1.slice(-8)}|gemini-3.5-flash-lite`].until = Date.now() - 1000;
+    const stage1OrderAfterExpire = [];
+    globalThis.fetch = async (url) => {
+      if (url.includes('/v1beta/models?')) {
+        return makeMockResponse(200, {
+          models: [
+            { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 },
+            { name: 'models/gemini-3-flash-preview', supportedGenerationMethods: ['generateContent'], outputTokenLimit: 65536 }
+          ]
+        });
+      }
+      const m = url.match(/models\/([^:]+):generateContent/);
+      stage1OrderAfterExpire.push(m[1]);
+      return makeMockResponse(200, { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '[MÉDICO]: Ok' }] } }] });
+    };
+    await hooks.callGeminiWithFallbackAndRetry(audioBodyMock, SYNTH_KEY_1, null, {
+      preferLiteFirst: true,
+      fastTimeoutMs: 110000,
+      maxRounds: 1,
+      baseBackoffMs: 10,
+      stageLabel: 'stage1'
+    });
+    assertEqual(stage1OrderAfterExpire[0], 'gemini-3.5-flash-lite', 'Após expirar cooldown, Etapa 1 volta a priorizar 3.5-flash-lite');
+
+    // 3. Filtro objetivo de BEG, LOC, MUC vs relato subjetivo ("quadros de agitação e ansiedade", "sonolência com losartana")
+    const mkEvoV = (obj) => [
+      '## DEMANDA ESPONTÂNEA ##',
+      '# HAS',
+      '# MUC: Losartana 50mg',
+      '# Tabagista: Nega',
+      '# Alergias: Nega',
+      '',
+      'SUBJETIVO',
+      'Relato clínico.',
+      '',
+      'OBJETIVO',
+      obj,
+      '',
+      'AVALIAÇÃO',
+      'Hipertensão arterial sistêmica',
+      '',
+      'CONDUTA',
+      'Mantenho conduta.'
+    ].join('\n');
+    const getObjV = (txt) => (txt.match(/OBJETIVO\s*\n([\s\S]*?)\n\s*AVALIAÇÃO/) || ['', ''])[1].trim();
+
+    const subjRelato = '[PACIENTE]: Venho associando os picos hipertensivos a quadros de agitação e ansiedade. Também senti sonolência com losartana à noite.';
+    const cleanedSubj = hooks.cleanAndExtractCidFromEvolution(mkEvoV('BEG, agitado, MUC'), [], 'geral', '', '', '', '', subjRelato).cleanText;
+    assertEqual(getObjV(cleanedSubj), 'BEG, LOC, MUC', 'Queixa subjetiva ("quadros de agitação e ansiedade" / "sonolência com losartana") NUNCA deve trocar LOC por agitado/sonolento');
+
+    const objExameRelato = '[MÉDICO]: Ao exame: paciente agitado e confuso, apresenta-se em REG, mucosas úmidas e coradas.';
+    const cleanedObj = hooks.cleanAndExtractCidFromEvolution(mkEvoV('BEG, LOC, MUC'), [], 'geral', '', '', '', '', objExameRelato).cleanText;
+    const objOut = getObjV(cleanedObj);
+    assert(objOut.startsWith('REG, ') && !/\bBEG\b/.test(objOut) && !/\bLOC\b/.test(objOut) && /agitado/i.test(objOut) && objOut.includes('MUC'), `Achado objetivo ao exame ("ao exame: paciente agitado e confuso, apresenta-se em REG") deve trocar BEG->REG e LOC->agitado (obtido="${objOut}")`);
+
+    // 4. Telemetria anônima stage1Segments/stage1AudioBytes/stage1MimeType na aba Bug + AVALIAÇÃO sem editorialização
+    const bugIdV = 'bug_diag_stage1_meta_v';
+    await window.ScribeDB.saveConsultation({
+      id: bugIdV,
+      patientLabel: 'Paciente Oculto Teste V',
+      templateId: 'geral',
+      status: 'done',
+      transcriptionEngine: 'gemini-cloud',
+      modelUsed: 'gemini-3-flash-preview',
+      durationSeconds: 1397,
+      chunkCount: 1,
+      examFileCount: 0,
+      fileName: 'nome_paciente_privado.ogg',
+      rawTranscript: 'Conteúdo clínico privado.',
+      _stage1Complete: true,
+      _diagTelemetry: {
+        stage1Model: 'gemini-3-flash-preview',
+        stage1KeySlot: 'Chave 1',
+        stage1FinishReason: 'STOP',
+        stage1EstTokens: 56000,
+        stage1Segments: 8,
+        stage1AudioBytes: 44704000,
+        stage1MimeType: 'audio/wav',
+        stage1Chars: 14200,
+        stage1Complete: true,
+        stage2Model: 'gemini-3-flash-preview',
+        stage2KeySlot: 'Chave 1',
+        stage2FinishReason: 'STOP',
+        stage2ElapsedMs: 15578,
+        hasPreviousConsultation: true,
+        previousConsultationChars: 5298,
+        fallbackEvents: []
+      }
+    });
+    const mdV = await hooks.buildBugReportMarkdown(bugIdV);
+    assert(mdV.includes('stage1Segments: 8 | stage1AudioBytes: 44704000 | stage1MimeType: audio/wav'), 'Aba Bug deve incluir stage1Segments, stage1AudioBytes e stage1MimeType');
+    assert(!mdV.includes('nome_paciente_privado') && !mdV.includes('Paciente Oculto'), 'Aba Bug NUNCA pode vazar nome de arquivo ou nome do paciente');
+
+    const sysTxtV = hooks.buildStage2MedicalSystemInstruction()?.parts?.[0]?.text || '';
+    const tplSrcV = readSource(baseDir + 'templates.js');
+    assert(sysTxtV.includes('controle glicêmico inadequado por dieta') && tplSrcV.includes('controle glicêmico inadequado por dieta'), 'Prompt e templates.js devem proibir editorialização causal/de controle na AVALIAÇÃO');
+  });
+
   const failed = results.filter(r => r.status !== 'PASS');
   log(`\nRESUMO: ${results.length - failed.length}/${results.length} cenários passaram.`);
   if (failed.length > 0) {
