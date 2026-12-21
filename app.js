@@ -4522,13 +4522,18 @@ Você redige o prontuário como o PRÓPRIO MÉDICO ASSISTENTE (primeira pessoa p
 FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 1. COMPREENDER O TODO COM ZERO OMISSÃO: Leia a consulta do início ao fim identificando o motivo central do atendimento, TODAS as queixas e demandas secundárias, linha do tempo completa dos sintomas, antecedentes, comorbidades, exames e o plano real traçado — agrupando menções espalhadas em pontos diferentes da conversa dentro do mesmo tópico clínico sem resumir em excesso.
 2. ORGANIZAR POR EIXO TEMÁTICO COM COMPLETUDE:
-   - SUBJETIVO: Parágrafos completos e claros agrupados por tema clínico (HDA detalhada e todas as queixas principais/secundárias -> negativos pertinentes -> antecedentes, hábitos/alimentação, sono, desenvolvimento -> adesão terapêutica e demandas), sem misturar condutas médicas e sem ruído puramente social.
-   - OBJETIVO: Limpo e fiel, contendo TODOS os dados vitais, medidas/Z-scores e sistemas do exame físico realmente avaliados hoje (sem inventar o que não foi examinado e sem copiar rascunhos anteriores).
-   - AVALIAÇÃO: Completa e direta (cada diagnóstico, hipótese sindrômica ou problema ativo abordado hoje).
-   - CONDUTA: Todas as ações agrupadas logicamente em 1ª pessoa (prescrições com concentrações, doses e posologias exatas -> solicitações de exames/encaminhamentos/atestados/declarações -> orientações detalhadas e sinais de alarme -> plano de retorno).
+   - SUBJETIVO: Parágrafos clínicos corridos e objetivos agrupados por assunto (HDA detalhada e todas as queixas principais/secundárias -> negativos pertinentes -> antecedentes, hábitos/alimentação, sono, desenvolvimento -> adesão terapêutica e demandas), sem misturar condutas médicas e sem ruído puramente social. PROIBIDO criar subtítulos temáticos artificiais com hífen (ex.: "- Queixas e Histórico Clínico:", "- Hábitos, Peso e Acompanhamento:", "- Contexto Familiar...").
+   - OBJETIVO: Limpo e fiel, mantendo BEG, LOC, MUC em linha própria isolada (achados adicionais como PA:, Região abdominal:, MMII:, AC:, AP: sempre em nova linha, nunca após vírgula), alterando BEG/LOC/MUC SOMENTE diante de achado afirmativo do exame físico atual (nunca por queixa subjetiva, efeito adverso ou relato histórico) e sem expandir semiologia negativa (ex.: manter "AC: sem alterações" literal). Conter apenas os dados vitais, medidas/Z-scores e sistemas realmente avaliados hoje (sem inventar o que não foi examinado e sem copiar rascunhos anteriores).
+   - AVALIAÇÃO: Diagnósticos/problemas objetivos e diretos alinhados ao SUBJETIVO, OBJETIVO e CONDUTA (cada problema abordado, tratado ou encaminhado deve constar), sem editorialização causal ou de controle não afirmada.
+   - CONDUTA: Todas as ações agrupadas logicamente, usando exclusivamente verbos em 1ª pessoa do singular (Prescrevo, Renovo, Mantenho, Reduzo, Suspendo, Solicito, Encaminho, Oriento, Emito, Preencho — PROIBIDO nominalizações como "Prescrição de...", "Emissão de...", "Preenchimento de...", "Encaminhamento...", "Orientações sobre..."), sem termos leigos, sem comentários informais/operacionais de bastidor e apenas siglas SUS/RS reais (LME, APAC, GERCON, AACD, e-Multi) ou por extenso, preservando concentrações, doses e posologias exatas.
    - PLANO: Todas as ações e metas combinadas para consultas futuras.
 3. REGRA DE OURO (ZERO OMISSÃO CLÍNICA + ORGANIZAÇÃO LIMPA): Na dúvida se uma informação é clinicamente relevante, INCLUA-A no tópico correto — nunca enxugue ou resuma a ponto de apagar fatos clínicos reais. Descarte APENAS saudações/conversa social sem valor clínico ou repetição literal idêntica. É erro grave omitir qualquer queixa secundária, sintoma negado relevante, dado digitado pelo médico, medicamento, dose, exame, encaminhamento, atestado/declaração ou orientação falados no início, meio ou final da consulta.
-4. É TERMINANTEMENTE PROIBIDO escrever "Médico orientou/reforçou/explicou" ou colocar condutas, orientações ou prescrições dentro do SUBJETIVO.`
+4. É TERMINANTEMENTE PROIBIDO escrever "Médico orientou/reforçou/explicou" ou colocar condutas, orientações ou prescrições dentro do SUBJETIVO.
+5. CHECKLIST DE COERÊNCIA CRUZADA ENTRE SEÇÕES:
+   - Todo exame citado no PLANO para conferência no retorno deve constar como solicitado na CONDUTA (se pedido na consulta).
+   - Toda medicação prescrita ou encaminhamento na CONDUTA deve ter lastro coerente no SUBJETIVO, OBJETIVO ou AVALIAÇÃO.
+   - Ao listar medicações mantidas na CONDUTA, não omita seletivamente fármacos ativos do "# MUC:" (quando forem muitos, usar "Mantenho demais medicações de uso contínuo conforme lista acima." em vez de listar parcialmente e esquecer parte deles).
+   - Medicações de uso contínuo confirmadas no SUBJETIVO (ex.: anticoncepcional injetável contínuo) devem constar de forma coerente no "# MUC:".`
       }]
     };
 
@@ -4725,10 +4730,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
         expandParts.push({ text: `=== RASCUNHO ATUAL (FAZER APENAS INSERÇÕES CIRÚRGICAS DO QUE REALMENTE FALTOU, MANTENDO A ESTRUTURA EXATA) ===\n${finalEvolution}` });
         const expandRulesText = isPueriAudit
-          ? `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# Alergias:, # Histórico do parto, # Triagem neonatal:, # Vacinas:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, MUC...", "Peso:", "Comprimento:", "PC:", "IMC:", "AP:", "AC:", "ABD:", "Extremidades:", "Fontanelas normotensas", "Sem sinais de desidratação") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:", "Aparato Osteoarticular:", "Cabeça e Pescoço:", "Hidratação:" ou "Perímetro Cefálico (PC):"!\n3) Insira apenas queixas, negativos pertinentes, hábitos/alimentação, doses/posologias exatas (mg, mcg, ml, gotas, jatos) ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente Ortolani/Barlow, marcas comerciais inexistentes (ex.: cremes/fórmulas) nem sintomas negados pelo paciente (como febre).`
+          ? `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (com espaço após "#", ex.: "# Discopatia", sem duplicar linhas; "# MUC:" apenas fármacos com posologia técnica, sem fala conversacional/adesão). Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) SUBJETIVO em parágrafos clínicos corridos e objetivos (PROIBIDO subtítulos temáticos artificiais com hífen como "- Queixas e Histórico Clínico:").\n3) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, MUC..." em linha própria, "Peso:", "Comprimento:", "PC:", "IMC:", "AP:", "AC:", "ABD:", "Extremidades:", "Fontanelas normotensas", "Sem sinais de desidratação") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:", "Aparato Osteoarticular:", "Cabeça e Pescoço:", "Hidratação:" ou "Perímetro Cefálico (PC):", nem expanda semiologia negativa não dita!\n4) CONDUTA exclusivamente em 1ª pessoa do singular (PROIBIDO nominalizações como "Prescrição de..." / "Orientações sobre..."). Insira apenas queixas, negativos pertinentes, hábitos/alimentação, doses/posologias exatas (mg, mcg, ml, gotas, jatos) ou condutas/orientações que tenham ficado realmente de fora.\n5) NUNCA invente Ortolani/Barlow, marcas comerciais inexistentes (ex.: cremes/fórmulas) nem sintomas negados pelo paciente (como febre).`
           : (isLgbtAudit
-            ? `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE a estrutura do modelo LGBTQIAP+ ("## ATENDIMENTO DA PESSOA LGBTQIAP+ ... ##", "IDENTIFICAÇÃO E ORIGEM", "DOCUMENTAÇÃO E CONSENTIMENTO", "HISTÓRICO CLÍNICO E COMORBIDADES", "SUBJETIVO", "TERAPIA HORMONAL", "OBJETIVO (EXAME FÍSICO)", "RASTREAMENTOS", "SOROLOGIAS", "AVALIAÇÃO E CRITÉRIOS", "CONDUTA" e "PLANO"), SEM adicionar linhas duplicadas "# Tabagista:", "# Alergias:" ou "# MUC:".\n2) No OBJETIVO (EXAME FÍSICO), comece com "BEG, LOC, MUC" e inclua apenas medidas realmente aferidas hoje (sem inventar valores e sem deixar "PA: —" solto). Em RASTREAMENTOS, respeite os órgãos presentes e idade (não marque pendente o que não se aplica).\n3) Insira todos os detalhes clínicos, histórico familiar, rede de apoio, saúde mental, doses exatas de medicações, encaminhamentos com datas/nomes ditos e plano de retorno que tenham ficado de fora da transcrição ou notas.\n4) NUNCA invente achados, doses ou sintomas negados.`
-            : `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (# MUC:, # Tabagista:, # Alergias:, comorbidades) SEM expandir frases nem adicionar parênteses explicativos! Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, LOC, MUC", "PA:", "FC:", "Peso:", "AU:", "BCF:", "AP:", "AC:", "ABD:", "MMII:") — NUNCA troque por "Aparato Respiratório:", "Aparato Cardiovascular:" ou "Aparato Osteoarticular:" e NUNCA invente medidas não aferidas!\n3) Insira apenas queixas, negativos pertinentes, doses/posologias exatas (mg, mcg, ml, gotas, jatos), exames citados, encaminhamentos ou condutas/orientações que tenham ficado realmente de fora.\n4) NUNCA invente achados físicos, exames ou sintomas negados pelo paciente.`);
+            ? `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE a estrutura do modelo LGBTQIAP+ ("## ATENDIMENTO DA PESSOA LGBTQIAP+ ... ##", "IDENTIFICAÇÃO E ORIGEM", "DOCUMENTAÇÃO E CONSENTIMENTO", "HISTÓRICO CLÍNICO E COMORBIDADES", "SUBJETIVO", "TERAPIA HORMONAL", "OBJETIVO (EXAME FÍSICO)", "RASTREAMENTOS", "SOROLOGIAS", "AVALIAÇÃO E CRITÉRIOS", "CONDUTA" e "PLANO"), SEM adicionar linhas duplicadas "# Tabagista:", "# Alergias:" ou "# MUC:".\n2) SUBJETIVO em parágrafos clínicos corridos (sem subtítulos temáticos artificiais com hífen). No OBJETIVO (EXAME FÍSICO), mantenha "BEG, LOC, MUC" em linha própria (achados adicionais em nova linha), sem alterar LOC por queixa subjetiva/efeito adverso e sem expandir semiologia negativa; inclua apenas medidas realmente aferidas hoje.\n3) CONDUTA exclusivamente em 1ª pessoa do singular (sem nominalizações nem termos leigos). Insira todos os detalhes clínicos, histórico familiar, rede de apoio, saúde mental, doses exatas de medicações, encaminhamentos com datas/nomes ditos e plano de retorno que tenham ficado de fora.\n4) NUNCA invente achados, doses ou sintomas negados.`
+            : `REGRAS OBRIGATÓRIAS:\n1) PRESERVAR INTEGRALMENTE o título "## ... ##" e as comorbidades "#" (com espaço após "#", ex.: "# Discopatia", sem duplicar linhas; "# MUC:" apenas fármacos com posologia técnica, sem fala conversacional/adesão; "# Tabagista: Nega" apenas se negado explicitamente). Para "# MUC:": atualize SOMENTE se houver troca, suspensão ou ajuste anterior na consulta passada ou relatado hoje.\n2) SUBJETIVO em parágrafos clínicos corridos e objetivos (PROIBIDO subtítulos temáticos artificiais com hífen como "- Queixas e Histórico Clínico:").\n3) PRESERVAR INTEGRALMENTE o formato e as siglas oficiais do OBJETIVO ("BEG, LOC, MUC" em linha própria; "PA:", "FC:", "Peso:", "AU:", "BCF:", "AP:", "AC:", "ABD:", "MMII:" sempre em nova linha) — alterar BEG/LOC/MUC SOMENTE por achado afirmativo do exame físico atual e NUNCA expandir semiologia negativa (ex.: manter "AC: sem alterações" literal)!\n4) CONDUTA exclusivamente em 1ª pessoa do singular (PROIBIDO nominalizações como "Prescrição de..." / "Orientações sobre..."), sem termos leigos/bastidor e apenas siglas SUS/RS reais (LME, APAC, GERCON, AACD, e-Multi). Insira apenas queixas, negativos pertinentes, doses/posologias exatas, exames citados, encaminhamentos ou condutas/orientações que tenham ficado realmente de fora.\n5) NUNCA invente achados físicos, exames ou sintomas negados pelo paciente.`);
         expandParts.push({
           text: `REVISÃO CIRÚRGICA DE COMPLETUDE: Compare o rascunho acima com a transcrição completa e as Notas Rápidas do médico.${missingFactsHint}\n${expandRulesText}\nResponda em JSON válido com a chave "evolucao_completa".`
         });
@@ -6227,6 +6232,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       || /ATENDIMENTO\s+DA\s+PESSOA\s+(?:LGBTQIAP\+|TRANS)/i.test(text);
     const skipSmokingHash = isLgbtTpl || templateId === 'puericultura' || templateId === 'interconsulta';
     const combinedEvidence = `${restPart}\n${rawTranscript || ''}\n${previousConsultationText || ''}`;
+    const subjOnlyMatch = restPart.match(/(?:^|\n)[ \t]*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b[^\n]*\n([\s\S]*?)(?=\n[ \t]*(?:\d+[\.\-\)]\s*)?(?:OBJETIVO|EXAMES\s+COMPLEMENTARES|ULTRASSONOGRAFIA|AVALIA[ÇC][ÃA]O|CONDUTA|PLANO)\b|$)/i);
+    const subjOnlyPart = subjOnlyMatch ? subjOnlyMatch[1] : restPart;
+    const smokingEvidence = `${subjOnlyPart}\n${rawTranscript || ''}\n${previousConsultationText || ''}`;
 
     if (isLgbtTpl) {
       const exSmokerLgbt = combinedEvidence.match(/\b(?:ex-?tabagista|ex-?fumante|parou\s+de\s+fumar(?:\s+h[áa]\s+[^.,;\n)]+)?|cessou\s+(?:o\s+)?tabagismo(?:\s+h[áa]\s+[^.,;\n)]+)?)\b/i);
@@ -6349,12 +6357,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     // 3. Inspeção determinística do SUBJETIVO + Transcrição Literal + Evolução Anterior para preencher ou corrigir Tabagismo (ex: Ex-tabagista!) e Alergias
     if (!skipSmokingHash) {
-      const exSmokerMatch = combinedEvidence.match(/\b(?:ex-?tabagista|ex-?fumante|parou\s+de\s+fumar(?:\s+h[áa]\s+[^.,;\n)]+)?|cessou\s+(?:o\s+)?tabagismo(?:\s+h[áa]\s+[^.,;\n)]+)?|abst[êe]mi[oa]\s+do\s+tabaco(?:\s+h[áa]\s+[^.,;\n)]+)?|fumou\s+por\s+[^.,;\n]+\s+e\s+parou(?:\s+h[áa]\s+[^.,;\n)]+)?)\b/i);
-      const passiveSmokerMatch = combinedEvidence.match(/\b(?:tabagist[ao]\s+passiv[oa]|fumante\s+passiv[oa]|espos[oa]\s+tabagista|esposo\s+fuma|marido\s+fuma)\b/i);
-      const deniesSmokingMatch = combinedEvidence.match(/\b(?:nega\s+tabagismo|n[ãa]o\s+fuma|nunca\s+fumou|sem\s+tabagismo|tabagist[ao]\s*:\s*nega)\b/i);
-      const activeSmokerMatch = combinedEvidence.match(/\b(?:tabagista\s+ativ[oa]|fuma\s+(?:cerca\s+de\s+)?\d+\s*(?:cigarros|ma[çc]os|carteiras)|h[áa]bito\s+de\s+fumar|tabagista\s+h[áa]\s+\d+)\b/i);
+      const exSmokerMatch = smokingEvidence.match(/\b(?:ex-?tabagista|ex-?fumante|n[ãa]o\s+fuma\s+mais|parou\s+de\s+fumar(?:\s+h[áa]\s+[^.,;\n)]+)?|cessou\s+(?:o\s+)?tabagismo(?:\s+h[áa]\s+[^.,;\n)]+)?|abst[êe]mi[oa]\s+do\s+tabaco(?:\s+h[áa]\s+[^.,;\n)]+)?|fumou\s+por\s+[^.,;\n]+\s+e\s+parou(?:\s+h[áa]\s+[^.,;\n)]+)?)\b/i);
+      const passiveSmokerMatch = smokingEvidence.match(/\b(?:tabagist[ao]\s+passiv[oa]|fumante\s+passiv[oa]|espos[oa]\s+tabagista|esposo\s+fuma|marido\s+fuma)\b/i);
+      const deniesSmokingMatch = smokingEvidence.match(/\b(?:nega\s+(?:(?:o\s+)?(?:etilismo|uso\s+de\s+[áa]lcool|consumo\s+de\s+[áa]lcool)\s+e\s+)?tabagismo|n[ãa]o\s+fuma(?!\s+mais\b)|nunca\s+fumou|sem\s+tabagismo|tabagist[ao]\s*:\s*nega)\b/i);
+      const activeSmokerMatch = smokingEvidence.match(/\b(?:tabagista\s+ativ[oa]|fuma\s+(?:cerca\s+de\s+)?\d+\s*(?:cigarros|ma[çc]os|carteiras)|h[áa]bito\s+de\s+fumar|tabagista\s+h[áa]\s+\d+)\b/i);
 
-      const currentTabMatch = headerPart.match(/^#\s*Tabagist[ao]\s*:\s*(.*)$/im);
+      const currentTabMatch = headerPart.match(/^#[ \t]*Tabagist[ao][ \t]*:[ \t]*(.*)$/im);
       const currentTabVal = currentTabMatch ? currentTabMatch[1].trim() : '';
 
       // Se o paciente é EX-TABAGISTA (parou de fumar), usa linha própria "# Ex-tabagista..." e NUNCA coloca dentro de "# Tabagista:" / "# Tabagismo:"!
@@ -6365,7 +6373,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           ? rawEx.replace(/^ex-?tabagista/i, 'Ex-tabagista')
           : `Ex-tabagista (${rawEx})`;
         if (currentTabMatch) {
-          headerPart = headerPart.replace(/^#\s*Tabagis(?:ta|to|mo)\s*:\s*.*$/im, `# ${formattedEx}`);
+          headerPart = headerPart.replace(/^#[ \t]*Tabagis(?:ta|to|mo)[ \t]*:[ \t]*.*$/im, `# ${formattedEx}`);
         } else {
           headerPart = `${headerPart.trimEnd()}\n# ${formattedEx}\n`;
         }
@@ -6383,7 +6391,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
         if (inferredTab) {
           if (currentTabMatch) {
-            headerPart = headerPart.replace(/^#\s*Tabagist[ao]\s*:\s*$/im, `# Tabagista: ${inferredTab}`);
+            headerPart = headerPart.replace(/^#[ \t]*Tabagist[ao][ \t]*:[ \t]*$/im, `# Tabagista: ${inferredTab}`);
           } else {
             headerPart = `${headerPart.trimEnd()}\n# Tabagista: ${inferredTab}\n`;
           }
@@ -6392,7 +6400,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     }
 
     // 4. Verifica se "# Alergias:" está em branco e preenche se constar no Subjetivo, Áudio ou Evolução Anterior
-    const currentAlergMatch = headerPart.match(/^#\s*Alergias?\s*:\s*(.*)$/im);
+    const currentAlergMatch = headerPart.match(/^#[ \t]*Alergias?[ \t]*:[ \t]*(.*)$/im);
     const currentAlergVal = currentAlergMatch ? currentAlergMatch[1].trim() : '';
     if (!currentAlergVal) {
       const posAlergMatch = combinedEvidence.match(/\b(?:alergia\s+(?:medicamentosa\s+)?a|al[ée]rgic[oa]\s+a)\s+([A-Za-zÀ-ÿ0-9\s,/-]{3,45}?)(?:\.|;|\n|,?\s+nega\b|$)/i);
@@ -6405,7 +6413,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
       if (inferredAlerg) {
         if (currentAlergMatch) {
-          headerPart = headerPart.replace(/^#\s*Alergias?\s*:\s*$/im, `# Alergias: ${inferredAlerg}`);
+          headerPart = headerPart.replace(/^#[ \t]*Alergias?[ \t]*:[ \t]*$/im, `# Alergias: ${inferredAlerg}`);
         } else {
           headerPart = `${headerPart.trimEnd()}\n# Alergias: ${inferredAlerg}\n`;
         }
@@ -6963,7 +6971,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     // - Consolida e desduplica "# VACINAS:" e ordena cronologicamente "# SOROLOGIAS:"
     const headerSubjSplit = text.match(/^([\s\S]*?)((?:^|\n)\s*(?:\d+\.\s*)?SUBJETIVO\b[\s\S]*)$/i);
     if (headerSubjSplit) {
-      let cleanHeader = headerSubjSplit[1];
+      let cleanHeader = normalizeHeaderHashSpacing(headerSubjSplit[1]);
       const restBody = headerSubjSplit[2];
 
       const normalizeHeaderCond = (s) => String(s || '')
@@ -7064,12 +7072,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           if (/^#\s*Alergias\s*:/i.test(tr) && tr.length > 45 && /^#\s*Alergias\s*:\s*Nega\b/i.test(tr)) {
             cleanConditionLine = '# Alergias: Nega';
           }
-          // Limpa frases de adesão que não são nomes de medicações dentro de "# MUC:"
+          // Limpa frases de adesão e falas conversacionais cruas e padroniza posologia falada dentro de "# MUC:"
           if (/^#\s*MUC\s*:/i.test(tr)) {
-            const cleanedMucLine = hl
-              .replace(/(#\s*MUC\s*:\s*)(?:(?:Boa\s+|M[áa]\s+|Baixa\s+)?Ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)\s+(?:ao\s+tratamento|medicamentosa|aos\s+medicamentos)?\s*[,;.\-–]\s*)/i, '$1')
-              .replace(/,\s*(?:(?:boa\s+|m[áa]\s+|baixa\s+)?ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)\s+(?:ao\s+tratamento|medicamentosa|aos\s+medicamentos)?)(?=\s*[,;.]|$)/gi, '');
-            filteredHLines.push(cleanedMucLine);
+            filteredHLines.push(sanitizeMucLine(hl));
             continue;
           }
           filteredHLines.push(cleanConditionLine);
@@ -7144,10 +7149,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
         if (combinedMucDirectives.hasChanges) {
           cleanHeader = cleanHeader.replace(/^(#\s*MUC\s*:\s*|Medica[çc][õo]es\s+em\s+uso\s*:\s*)(.*)$/im, (_, prefix, curVal) => {
-            const reconciled = window.applyMucDirectivesToMucString(curVal, combinedMucDirectives);
+            const reconciled = sanitizeMucValue(window.applyMucDirectivesToMucString(curVal, combinedMucDirectives));
             return reconciled ? `${prefix.replace(/\s*$/, ' ')}${reconciled}` : prefix.trimEnd();
           });
         }
+        cleanHeader = cleanHeader.replace(/^#\s*MUC\s*:[^\n]*$/gim, (line) => sanitizeMucLine(line));
       }
 
       // Remove promoção automática de diagnósticos da consulta ATUAL para as "#" (evita poluir com hipovitaminoses e problemas novos do dia)
@@ -7990,8 +7996,151 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     return beforeSubj + subjContent + '\n' + afterSubj;
   }
 
+  // ============================================================================
+  // TRAVAS DETERMINÍSTICAS ENXUTAS DE FORMATAÇÃO E COERÊNCIA SOAP
+  // ============================================================================
+  function standardizeSpokenPosology(segment) {
+    const ptNums = { um: '1', uma: '1', dois: '2', duas: '2', tres: '3', 'três': '3', quatro: '4' };
+    const toDigit = (w) => ptNums[String(w || '').toLowerCase()] || String(w || '');
+    return String(segment || '')
+      // "dois comprimidos de 60mg pela manhã" -> "60mg 2 cp pela manhã" (sem inventar mg)
+      .replace(/\b(um|uma|dois|duas|tr[êe]s|quatro|\d+)\s+(?:comprimidos?|cps?)\s+de\s+(\d+(?:[.,]\d+)?\s*(?:mg|mcg|g|ui|ml))\b/gi, (_, qty, dose) => `${dose} ${toDigit(qty)} cp`)
+      // "dois comprimidos a cada 8 horas" -> "2 cp a cada 8 horas"
+      .replace(/\b(um|uma|dois|duas|tr[êe]s|quatro|\d+)\s+(?:comprimidos?|cps?)\b/gi, (_, qty) => `${toDigit(qty)} cp`)
+      // "a cada 8 horas" / "de 8 em 8 horas" -> "8/8h"
+      .replace(/\b(?:a\s+cada\s+(4|6|8|12|24)\s*(?:horas?|h)|de\s+(4|6|8|12|24)\s+em\s+\2\s*(?:horas?|h))\b/gi, (_, h1, h2) => `${h1 || h2}/${h1 || h2}h`)
+      // "duas à noite" -> "2 cp à noite" (sem inventar mg)
+      .replace(/\b(um|uma|dois|duas|tr[êe]s|quatro)\s+(?=(?:[àa]\s+noite|de\s+noite|pela\s+manh[ãa]|de\s+manh[ãa]|no\s+caf[ée]|no\s+almo[çc]o|no\s+jantar|ao\s+deitar|antes\s+de\s+dormir|\d+\/\d+h|\d+x\/dia)\b)/gi, (_, qty) => `${toDigit(qty)} cp `)
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+  }
+
+  function splitMucItemsSafely(mucValue) {
+    const raw = String(mucValue || '');
+    const items = [];
+    let current = '';
+    let parenDepth = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === '(') {
+        parenDepth++;
+        current += ch;
+      } else if (ch === ')') {
+        if (parenDepth > 0) parenDepth--;
+        current += ch;
+      } else if (parenDepth === 0 && ch === ';') {
+        if (current.trim()) items.push(current.trim());
+        current = '';
+      } else if (parenDepth === 0 && ch === ',') {
+        const prev = i > 0 ? raw[i - 1] : '';
+        const next = i + 1 < raw.length ? raw[i + 1] : '';
+        if (/\d/.test(prev) && /\d/.test(next)) {
+          current += ch;
+        } else {
+          if (current.trim()) items.push(current.trim());
+          current = '';
+        }
+      } else {
+        current += ch;
+      }
+    }
+    if (current.trim()) items.push(current.trim());
+    return items;
+  }
+
+  function sanitizeMucValue(mucValue) {
+    const raw = String(mucValue || '').trim();
+    if (!raw) return '';
+    if (/^(?:nega|nenhum|nenhuma|sem\s+medica[çc][õo]es?)\.?$/i.test(raw)) return raw;
+
+    const posologyUnitRe = /\b(?:\d+(?:[.,]\d+)?\s*(?:mg|mcg|g|ui|ml|cp|comp|c[áa]ps|gotas?|gt|jatos?|puffs?|sach[êe]s?|ampolas?)\b|\d+\/\d+h\b|\d+x\/(?:dia|sem)\b|\(\s*\d+\s*-\s*\d+\s*-\s*\d+\s*\))/i;
+    const knownDrugRe = /\b(?:losartana|enalapril|captopril|ramipril|valsartana|anlodipino|nifedipino|hidroclorotiazida|hctz|clortalidona|furosemida|espironolactona|indapamida|atenolol|metoprolol|propranolol|carvedilol|bisoprolol|sinvastatina|atorvastatina|rosuvastatina|ciprofibrato|fenofibrato|metformina|glifage|gliclazida|glibenclamida|dapagliflozina|empagliflozina|insulina|nph|regular|glargina|detemir|degludeca|omeprazol|pantoprazol|esomeprazol|aas|clopidogrel|varfarina|rivaroxabana|apixabana|levotiroxina|puran|sertralina|fluoxetina|escitalopram|citalopram|paroxetina|venlafaxina|duloxetina|amitriptilina|nortriptilina|bupropiona|trazodona|donaren|mirtazapina|clonazepam|diazepam|alprazolam|zolpidem|quetiapina|risperidona|haloperidol|olanzapina|aripiprazol|carbonato|valproato|valproico|carbamazepina|lamotrigina|topiramato|fenito[íi]na|fenobarbital|gabapentina|pregabalina|levodopa|pramipexol|donepezila|memantina|[áa]cido\s+f[óo]lico|sulfato\s+ferroso|colecalciferol|vitamina|salbutamol|beclometasona|clenil|budesonida|formoterol|alenia|tiotr[óo]pio|prednisona|prednisolona|tansulosina|doxazosina|finasterida|dutasterida|alendronato|alopurinol|anticoncepcional|contraceptivo|injet[áa]vel|dipirona|paracetamol|ibuprofeno|desloratadina|loratadina|mecobalamina|l[íi]tio)\b/i;
+    const conversationalStopwords = new Set(['mim', 'eu', 'voce', 'você', 'so', 'só', 'mas', 'porem', 'porém', 'nao', 'não', 'entao', 'então', 'ai', 'aí', 'daqui', 'ali', 'vou', 'to', 'tô', 'fica', 'pega', 'pegar', 'pegando', 'adesao', 'adesão', 'ma', 'má', 'boa', 'baixa', 'receita', 'receitas', 'nova', 'novas', 'aqui', 'gente', 'nos', 'nós', 'quando', 'tipo', 'aham', 'uhum', 'doutor', 'doutora', 'olhar', 'ver', 'depois', 'ainda', 'esse', 'essa', 'isso', 'aquele', 'aquela', 'precisa', 'esqueci', 'esquece', 'acabou']);
+    const conversationalMarkerRe = /\b(?:mim|eu|voc[êe]|a\s+gente|n[óo]s|a[íi]|daqui|ali|n[ée]|t[áa]|pra|pro|s[óo]\s+peg(?:ar|ando)|pegando|pegar\s+(?:as?\s+)?receitas?|receitas?\s+novas?|n[ãa]o\s+lembr[ao]|n[ãa]o\s+sei|esquec[ie]|acabou\s+o\s+rem[ée]dio|precisa\s+renovar|vou\s+pegar|t[ôo]\s+tomando|toma\s+quando\s+lembra|(?:boa|m[áa]|baixa)\s+ades[ãa]o|ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)|aham|uhum|tipo\s+assim|doutor(?:a)?)\b/i;
+    const drugSuffixCapRe = /^[A-ZÀ-Ý][a-zà-ÿ]{4,}(?:ina|ol|il|am|ato|ona|ida|ano|eno|ium|ex|ax|oz|an|in)$/;
+
+    const kept = [];
+    for (const rawItem of splitMucItemsSafely(raw)) {
+      let item = rawItem
+        .replace(/^(?:(?:Boa|M[áa]|Baixa)\s+)?Ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)(?:\s+(?:ao\s+tratamento|medicamentosa|aos\s+medicamentos))?\s*(?:[,;.\-–]\s*)?/i, '')
+        .trim();
+      if (!item) continue;
+      item = standardizeSpokenPosology(item);
+
+      const hasPosologyUnit = posologyUnitRe.test(item);
+      const tokens = item.split(/\s+/).filter(Boolean);
+      const firstWordClean = (tokens[0] || '').replace(/^[^A-Za-zÀ-ÿ]+|[^A-Za-zÀ-ÿ]+$/g, '');
+      const hasDrugIndicator = knownDrugRe.test(item)
+        || (firstWordClean && !conversationalStopwords.has(firstWordClean.toLowerCase()) && (drugSuffixCapRe.test(firstWordClean) || /^(?:AAS|HCTZ|NPH|ACO|DIU)$/i.test(firstWordClean)));
+      const isAllLowerMulti = tokens.length >= 3 && item === item.toLowerCase();
+      const isClearlyConversational = conversationalMarkerRe.test(item) || isAllLowerMulti;
+
+      if (!hasPosologyUnit && !hasDrugIndicator && isClearlyConversational) {
+        continue;
+      }
+      if (/^(?:boa|m[áa]|baixa)\s+ades[ãa]o\b|^ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)\b/i.test(item)) {
+        continue;
+      }
+      kept.push(item);
+    }
+
+    return kept.join(', ');
+  }
+
+  function sanitizeMucLine(line) {
+    const match = String(line || '').match(/^([ \t]*#\s*MUC\s*:\s*)(.*)$/i);
+    if (!match) return line;
+    const prefix = match[1].replace(/\s*$/, ' ');
+    const cleaned = sanitizeMucValue(match[2]);
+    return cleaned ? `${prefix}${cleaned}` : prefix.trimEnd();
+  }
+
+  function normalizeHeaderHashSpacing(text) {
+    const src = String(text || '');
+    if (!src) return '';
+    const subjIdx = src.search(/(?:^|\n)[ \t]*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b/i);
+    if (subjIdx < 0) {
+      return src.replace(/^#(?![#\s\r\n]|$)/gm, '# ');
+    }
+    const headerPart = src.slice(0, subjIdx).replace(/^#(?![#\s\r\n]|$)/gm, '# ');
+    return headerPart + src.slice(subjIdx);
+  }
+
+  function sanitizeObjectiveEctoscopyLine(ln, { subjectiveText = '', rawTranscript = '', quickNotes = '' } = {}) {
+    const trimmed = String(ln || '').trim();
+    if (!trimmed || /:/.test(trimmed)) return ln;
+    if (/^BEG\s*,\s*LOC\s*,\s*MUC$/i.test(trimmed)) return 'BEG, LOC, MUC';
+    if (!/^BEG\b/i.test(trimmed)) return ln;
+    const hasMajorObjectiveFinding = /\b(?:REG|MEG|regular|mau\s+estado|hipocorad[oa]s?|descorad[oa]s?|p[áa]lid[oa]s?|desidratad[oa]s?|desorientad[oa]s?|confus[oa]s?|torporos[oa]s?|let[áa]rgic[oa]s?|prostrad[oa]s?|acamad[oa]s?|restrit[oa]\s+ao\s+leito|ict[ée]ric[oa]s?|cian[óo]tic[oa]s?|dispneic[oa]s?|taquipneic[oa]s?|febril|emagrecid[oa]s?|desnutrid[oa]s?|caqu[ée]tic[oa]s?|sudoreic[oa]s?|gemente|f[áa]cies\s+de\s+dor|secas|ressecad[oa]s?)\b/i.test(trimmed);
+    const hasSubjectiveSensitiveTerm = /\b(?:sonolent[oa]s?|sonol[êe]ncia|ansios[oa]s?|ansiedade|agitad[oa]s?|agita[çc][ãa]o|irritad[oa]s?)\b/i.test(trimmed);
+    if (hasMajorObjectiveFinding || !hasSubjectiveSensitiveTerm) return ln;
+
+    const evidence = `${subjectiveText || ''}\n${rawTranscript || ''}\n${quickNotes || ''}`;
+    const hasAffirmativeExamFinding = /\b(?:ao\s+exame(?:\s+f[íi]sico)?|exame\s+f[íi]sico|ectoscopia|no\s+momento\s+d[ao]\s+consulta|encontra-se|mostra-se|chega\s+(?:ao\s+consult[óo]rio\s+)?|apresenta-se\s+(?:ao\s+exame\s+)?)\b[^\n.]{0,45}\b(?:sonolent[oa]s?|agitad[oa]s?|ansios[oa]s?|irritad[oa]s?|desorientad[oa]s?|confus[oa]s?|torporos[oa]s?)\b|\bglasgow\b/i.test(evidence);
+    const hasSubjectiveOrAdverseContext = /\b(?:quadros?\s+de\s+(?:agita[çc][ãa]o|ansiedade|sonol[êe]ncia|irritabilidade)|sonol[êe]ncia\s+(?:com|ap[óo]s|por|ao\s+(?:usar|tomar)|associad[ao]|secund[áa]ri[ao])|(?:relata|refere|queixa(?:-se)?|apresenta\s+epis[óo]dios|hist[óo]rico\s+de|efeito\s+adverso|em\s+casa)[^\n.]{0,60}\b(?:agita[çc][ãa]o|ansiedade|sonol[êe]ncia|sonolent[oa]s?|ansios[oa]s?|agitad[oa]s?|irritad[oa]s?))\b/i.test(evidence);
+    if (!hasAffirmativeExamFinding && hasSubjectiveOrAdverseContext) {
+      return 'BEG, LOC, MUC';
+    }
+    return ln;
+  }
+
+  function normalizeCondutaNominalizations(line) {
+    return String(line || '')
+      .replace(/^Prescri[çc][ãa]o\s+de\s+/i, 'Prescrevo ')
+      .replace(/^Solicita[çc][ãa]o\s+de\s+/i, 'Solicito ')
+      .replace(/^Encaminhamento\s+(para|ao|[àa])\s+/i, 'Encaminho $1 ')
+      .replace(/^Emiss[ãa]o\s+de\s+/i, 'Emito ')
+      .replace(/^Preenchimento\s+de\s+/i, 'Preencho ')
+      .replace(/^Renova[çc][ãa]o\s+de\s+/i, 'Renovo ')
+      .replace(/^Manuten[çc][ãa]o\s+de\s+/i, 'Mantenho ')
+      .replace(/^Suspens[ãa]o\s+de\s+/i, 'Suspendo ')
+      .replace(/^Redu[çc][ãa]o\s+de\s+/i, 'Reduzo ')
+      .replace(/^Orienta[çc][õo]es\s+sobre\s+/i, 'Oriento sobre ')
+      .replace(/^Orienta[çc][ãa]o\s+sobre\s+/i, 'Oriento sobre ');
+  }
+
   function cleanAndExtractCidFromEvolution(evolutionText, existingCodes, templateId, previousConsultationText = '', soapSubtypeHeader = '', patientAge = '', patientSex = '', rawTranscript = '', vdVisitDate = '', quickNotes = '', zScoreSummary = '', hasAttachedExams = false, preTranscribedExamsText = '', isPosteriorFlag = false, posteriorDateStr = '', posteriorTimeStr = '') {
-    let text = fixBrazilianMedicationSpelling(evolutionText || '');
+    let text = normalizeHeaderHashSpacing(fixBrazilianMedicationSpelling(evolutionText || ''));
 
     // 1. Limpeza de linguagem informal / gírias no Subjetivo para adequação à semiologia médica formal
     text = text
@@ -8062,10 +8211,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const objSectionMatch = text.match(/(^|\n)(OBJETIVO(?:\s*\(EXAME\s+F[ÍI]SICO\))?\s*\n)([\s\S]*?)(\n\s*(?:EXAMES COMPLEMENTARES|ULTRASSONOGRAFIA|RASTREAMENTOS|AVALIAÇÃO|CONDUTA|PLANO)\b|$)/i);
     if (objSectionMatch) {
       const objHeader = `${objSectionMatch[1] || ''}${objSectionMatch[2]}`;
-      let objBody = (objSectionMatch[3] || '').replace(
-        /([.;|])\s+(?=(?:AP|AC|ABD|MMII|SN|Pele|Extremidades|Ectoscopia(?:\s+ocular)?|Otoscopia|Oroscopia|Olhos?|Cavidade\s+oral|Tireoide|Pesco[çc]o|Linfonodos|Mamas?|Genit[áa]lia|Osteomuscular|Marcos\s+do\s+desenvolvimento|Fontanelas?)\s*:|(?:Fontanelas?\s+normotensas|Sem\s+sinais\s+de\s+desidrata[çc][ãa]o)\b)/gi,
-        '$1\n'
-      );
+      const subjForObjMatch = text.match(/(?:^|\n)[ \t]*(?:\d+[\.\-\)]\s*)?SUBJETIVO\b[^\n]*\n([\s\S]*?)(?=\n[ \t]*(?:\d+[\.\-\)]\s*)?(?:OBJETIVO|EXAMES\s+COMPLEMENTARES|ULTRASSONOGRAFIA|AVALIA[ÇC][ÃA]O|CONDUTA|PLANO)\b|$)/i);
+      const subjectiveTextForObj = subjForObjMatch ? subjForObjMatch[1] : '';
+      let objBody = (objSectionMatch[3] || '')
+        .replace(
+          /^((?:BEG|REG|MEG)\s*,\s*(?:LOC\s*,\s*)?MUC)\s*[,;.\-|]\s*(?=[A-ZÀ-Ý][A-Za-zÀ-ÿ0-9/ ]{1,34}:)/gim,
+          '$1\n'
+        )
+        .replace(
+          /([.;|])\s+(?=(?:AP|AC|ABD|MMII|SN|Pele|Extremidades|Ectoscopia(?:\s+ocular)?|Otoscopia|Oroscopia|Olhos?|Cavidade\s+oral|Tireoide|Pesco[çc]o|Linfonodos|Mamas?|Genit[áa]lia|Osteomuscular|Marcos\s+do\s+desenvolvimento|Fontanelas?)\s*:|(?:Fontanelas?\s+normotensas|Sem\s+sinais\s+de\s+desidrata[çc][ãa]o)\b)/gi,
+          '$1\n'
+        );
       const objTail = objSectionMatch[4] || '';
       const isPueri = templateId === 'puericultura' || /CONSULTA DE PUERICULTURA/i.test(text);
       const isPrenatal = templateId === 'prenatal' || /CONSULTA DE PRÉ-NATAL/i.test(text);
@@ -8200,10 +8356,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (isUnexaminedPlaceholder(ln)) {
           return '';
         }
-        // Padroniza ectoscopia normal expandida por extenso para "BEG, LOC, MUC", preservando SEMPRE qualquer alteração (REG, MEG, hipocorado, desidratado, desorientado, prostrado, etc.)
+        // Padroniza ectoscopia normal expandida por extenso para "BEG, LOC, MUC", preservando SEMPRE qualquer alteração objetiva real do exame físico atual
         const hasAbnormalEctoscopy = /\b(?:REG|MEG|regular|mau\s+estado|hipocorad|descorad|p[áa]lid|desidratad|desorientad|confus|sonolent|prostrad|acamad|restrit[oa]\s+ao\s+leito|ict[ée]ric|cian[óo]tic|febril|dispneic|taquipneic|choros|ansios|agitad|irritad|emagrecid|desnutrid|caqu[ée]tic|torporos|let[áa]rgic|hipoativ|ast[êe]nic|sudoreic|gemente|secas|ressecad|f[áa]cies\s+de\s+dor)\b/i.test(ln);
-        if (!isPueri && !hasAbnormalEctoscopy && !/\d/.test(ln) && /^(?:Bom\s+estado\s+geral|BEG\s*,\s*LOC\s*,\s*(?:MUC\b|corad|hidratad|mucosas))/i.test(ln)) {
+        if (!isPueri && !hasAbnormalEctoscopy && !/\d/.test(ln) && !/:/.test(ln) && /^(?:Bom\s+estado\s+geral|BEG\s*,\s*LOC\s*,\s*(?:MUC\b|corad|hidratad|mucosas))/i.test(ln)) {
           ln = 'BEG, LOC, MUC';
+        }
+        if (!isPueri) {
+          ln = sanitizeObjectiveEctoscopyLine(ln, {
+            subjectiveText: subjectiveTextForObj,
+            rawTranscript,
+            quickNotes
+          });
         }
         // Padroniza rótulos por extenso para as siglas fixas
         ln = ln
@@ -8571,7 +8734,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
         if (/CONDUTA/i.test(currentSectionName)) {
           // Garante que qualquer resquício de narrador de 3ª pessoa ou particípio na conduta vire 1ª pessoa profissional médica
-          rawLine = rawLine
+          rawLine = normalizeCondutaNominalizations(rawLine
             .replace(/^(?:O\s+)?M[ée]dico\s+prescreveu\s+/i, 'Prescrevo ')
             .replace(/^(?:O\s+)?M[ée]dico\s+orientou\s+/i, 'Oriento ')
             .replace(/^(?:O\s+)?M[ée]dico\s+refor[çc]ou\s+(?:orienta[çc][õo]es\s+sobre\s+)?/i, 'Reforço orientações sobre ')
@@ -8585,7 +8748,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             .replace(/^Reiterad[ao]\s+(?:a\s+)?import[âa]ncia\b/i, 'Reitero a importância')
             .replace(/^Renovad[ao]\s+receita\b/i, 'Renovo receita')
             .replace(/^Retorno\s+agendado\b/i, 'Agendo retorno')
-            .replace(/^Agendad[ao]\s+retorno\b/i, 'Agendo retorno');
+            .replace(/^Agendad[ao]\s+retorno\b/i, 'Agendo retorno'));
 
           // Garante que qualquer menção a renovação de MUC na Conduta seja escrita por extenso e nunca como #MUC
           rawLine = rawLine
@@ -8745,6 +8908,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
     return { cleanText: spacedText, codes: extractedCodes };
   }
+
+  window.__soapPostProcess = {
+    cleanAndExtractCidFromEvolution,
+    standardizeSpokenPosology,
+    sanitizeMucValue,
+    sanitizeMucLine,
+    normalizeHeaderHashSpacing,
+    normalizeAndExtractSmokingAndAllergies,
+    sanitizeObjectiveEctoscopyLine,
+    normalizeCondutaNominalizations
+  };
 
   async function callGeminiLiveWebSocket(requestBody, apiKey, modelName, onStatusUpdate) {
     return new Promise((resolve, reject) => {
