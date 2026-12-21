@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="styles.css?v=20261218_125" />
+  <link rel="stylesheet" href="styles.css?v=20261220_120r" />
   <script>
     (function() {
       try {
@@ -62,7 +62,7 @@
         <svg class="ui-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </span>
       <span class="brand-title">Prontuário APS</span>
-      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.18-125</span>
+      <span id="appVersionBadge" class="version-meta" title="Versão carregada pelo navegador">v2026.12.02-120-rollback</span>
     </button>
 
     <nav class="nav-tabs">
@@ -670,12 +670,6 @@
       <div class="history-actions-wrap">
         <button type="button" class="btn btn-primary btn-sm" id="btnRetryAllPending" style="display: none;">
           Enviar pendentes
-        </button>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnBatchReprocessToday" title="Reprocessar em lote as consultas gravadas hoje">
-          Reprocessar hoje
-        </button>
-        <button type="button" class="btn btn-danger-quiet btn-sm" id="btnCancelBatchReprocessToday" style="display: none;" title="Cancelar lote após a consulta atual">
-          Cancelar lote
         </button>
         <button type="button" class="btn btn-secondary btn-sm" id="btnHistoryCloudSync">
           Sincronizar outro PC
@@ -1384,42 +1378,13 @@
     </div>
   </div>
 
-  <!-- MODAL: REPROCESSAR CONSULTAS DE HOJE EM LOTE -->
-  <div class="modal-backdrop" id="batchReprocessTodayModal" role="dialog" aria-modal="true" aria-label="Reprocessar consultas de hoje">
-    <div class="modal-card modal-card-md">
-      <div class="modal-header">
-        <h3>Reprocessar consultas de hoje</h3>
-        <button type="button" class="btn-close-x" id="btnCloseBatchReprocessModal" aria-label="Fechar">
-          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
-      </div>
-      <div id="batchReprocessTodaySummary" class="lgpd-banner">
-        Calculando consultas de hoje...
-      </div>
-      <div class="field-group-lg">
-        <p class="panel-sub-label">Escolha o modo sequencial (1 consulta por vez, com backup prévio):</p>
-      </div>
-      <div class="bug-footer-actions">
-        <button type="button" class="btn btn-secondary" id="btnCancelBatchModal">
-          Cancelar
-        </button>
-        <button type="button" class="btn btn-secondary" id="btnConfirmBatchRetranscribe">
-          Retranscrever hoje (áudio + texto — completo)
-        </button>
-        <button type="button" class="btn btn-primary" id="btnConfirmBatchReorganize">
-          Reorganizar hoje (só texto / Etapa 2 — rápido)
-        </button>
-      </div>
-    </div>
-  </div>
-
   <!-- TOAST -->
   <div class="toast" id="toastNotification" role="status" aria-live="polite"></div>
 
   <!-- SCRIPTS -->
-  <script src="templates.js?v=20261218_125"></script>
-  <script src="zscore.js?v=20261218_125"></script>
-  <script src="db.js?v=20261218_125"></script>
-  <script src="app.js?v=20261218_125"></script>
+  <script src="templates.js?v=20261220_120r"></script>
+  <script src="zscore.js?v=20261220_120r"></script>
+  <script src="db.js?v=20261220_120r"></script>
+  <script src="app.js?v=20261220_120r"></script>
 </body>
 </html>
