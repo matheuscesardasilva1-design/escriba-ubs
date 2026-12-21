@@ -281,6 +281,150 @@
     assert(/classifyTranscribeFallbackAction\(model,\s*res\.status,\s*errMsg\)/.test(appSource), 'callGeminiWithFallbackAndRetry deve usar classifyTranscribeFallbackAction');
   });
 
+  // 7. Ruído constante de consultório não é contado como fala longa (piso adaptativo)
+  test('Ruído constante não é contado como fala longa pelo piso adaptativo', () => {
+    const sr = 16000;
+    const durationSec = 30;
+    const pcm = new Float32Array(sr * durationSec);
+    let seed = 1337;
+    for (let i = 0; i < pcm.length; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const white = ((seed / 4294967296) * 2 - 1) * 0.008;
+      const hum = Math.sin((2 * Math.PI * 120 * i) / sr) * 0.007;
+      pcm[i] = white + hum;
+    }
+
+    const metrics = api.computeAudioSpeechMetrics(pcm, sr);
+    assert(metrics.noiseFloorRms > 0.005, `Esperado noiseFloorRms > 0.005 para ruído constante (obtido ${metrics.noiseFloorRms})`);
+    assert(metrics.speechThresholdRms > metrics.noiseFloorRms * 2, 'speechThresholdRms deve superar noiseFloorRms * 2');
+    assert(metrics.activeSpeechSec < 1.5, `Ruído constante não deve gerar fala longa (obtido ${metrics.activeSpeechSec}s)`);
+    assertEqual(metrics.hasLikelySpeech, false, 'Ruído constante deve classificar hasLikelySpeech = false');
+
+    const check = api.shouldRunStage1ConfirmatoryCheck({
+      segText: '',
+      activeSpeechSec: metrics.activeSpeechSec,
+      durationSec,
+      hasLikelySpeech: metrics.hasLikelySpeech
+    });
+    assertEqual(check.shouldConfirm, false, 'Trecho classificado como ruído constante não deve disparar checagem confirmatória');
+  });
+
+  // 8. Rajadas de fala sobre ruído constante (e fala baixa sobre silêncio) são detectadas
+  test('Rajadas de fala são detectadas sobre ruído constante e silêncio', () => {
+    const sr = 16000;
+    const durationSec = 30;
+    const pcm = new Float32Array(sr * durationSec);
+    let seed = 4242;
+    for (let i = 0; i < pcm.length; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const white = ((seed / 4294967296) * 2 - 1) * 0.008;
+      const hum = Math.sin((2 * Math.PI * 120 * i) / sr) * 0.007;
+      pcm[i] = white + hum;
+    }
+    const burstStarts = [2, 9, 16, 23];
+    for (let b = 0; b < burstStarts.length; b++) {
+      const start = burstStarts[b] * sr;
+      const end = (burstStarts[b] + 2) * sr;
+      for (let i = start; i < end; i++) {
+        const t = (i - start) / sr;
+        const env = 0.7 + 0.3 * Math.sin(2 * Math.PI * 4 * t);
+        pcm[i] += env * (Math.sin(2 * Math.PI * 260 * t) * 0.045 + Math.sin(2 * Math.PI * 520 * t) * 0.025);
+      }
+    }
+
+    const metrics = api.computeAudioSpeechMetrics(pcm, sr);
+    assert(metrics.activeSpeechSec >= 6 && metrics.activeSpeechSec <= 10, `Esperado entre 6s e 10s de fala detectada (obtido ${metrics.activeSpeechSec}s)`);
+    assertEqual(metrics.hasLikelySpeech, true, 'Rajadas de fala sobre ruído devem marcar hasLikelySpeech = true');
+
+    // Fala baixa sobre silêncio quase absoluto
+    const quietPcm = new Float32Array(sr * 12);
+    for (let i = 0; i < quietPcm.length; i++) {
+      quietPcm[i] = Math.sin(2 * Math.PI * 60 * i / sr) * 0.0002;
+    }
+    for (let i = 4 * sr; i < 8 * sr; i++) {
+      const t = i / sr;
+      quietPcm[i] += Math.sin(2 * Math.PI * 300 * t) * 0.007;
+    }
+    const quietMetrics = api.computeAudioSpeechMetrics(quietPcm, sr);
+    assert(quietMetrics.activeSpeechSec >= 3, `Fala baixa sobre silêncio deve ser detectada (obtido ${quietMetrics.activeSpeechSec}s)`);
+    assertEqual(quietMetrics.hasLikelySpeech, true, 'Fala baixa sobre silêncio deve marcar hasLikelySpeech = true');
+  });
+
+  // 9. Vazio confirmado nos dois modelos não lança exceção, registra aviso e avança
+  test('Vazio confirmado nos dois modelos não lança exceção e avança para próxima parte', () => {
+    const queue = api.buildModelQueueForStage({
+      stage: 'stage1',
+      discoveredModels: ['gemini-transcribe-1', 'gemini-3.5-transcribe', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']
+    });
+    assertEqual(api.pickStage1ConfirmatoryModel(queue, 'gemini-transcribe-1'), 'gemini-3.5-transcribe', 'Confirmação deve usar o próximo elegível da Etapa 1');
+    assertEqual(api.pickStage1ConfirmatoryModel(['gemini-3.8-flash', 'gemini-3.5-flash-lite'], 'gemini-transcribe-1'), 'gemini-3.8-flash', 'Sem segundo *-transcribe deve usar Flash principal');
+    assertEqual(api.pickStage1ConfirmatoryModel(['gemini-transcribe-1', 'gemini-3.5-flash-lite'], 'gemini-transcribe-1'), '', 'Nunca deve forçar *-lite como modelo confirmatório');
+
+    const check = api.shouldRunStage1ConfirmatoryCheck({
+      segText: '',
+      activeSpeechSec: 12,
+      durationSec: 180,
+      hasLikelySpeech: true
+    });
+    assertEqual(check.shouldConfirm, true, 'Suspeita de fala com vazio deve acionar 1 checagem confirmatória');
+
+    const outcome1 = api.resolveStage1SegmentResult({
+      partIndex: 0,
+      totalParts: 2,
+      primaryText: '',
+      primaryFinishReason: 'STOP',
+      confirmatoryText: '',
+      confirmatoryFinishReason: 'STOP',
+      ranConfirmatory: true
+    });
+    assertEqual(outcome1.status, 'silence', 'Vazio confirmado deve virar status silence sem lançar erro');
+    assertEqual(outcome1.savedValue, api.STAGE1_SILENCE_SENTINEL, 'Deve salvar sentinel de silêncio');
+    assert(outcome1.warning.indexOf('Parte 1/2 sem fala audível — ignorada') !== -1, `Aviso discreto inesperado: ${outcome1.warning}`);
+
+    const outcome2 = api.resolveStage1SegmentResult({
+      partIndex: 1,
+      totalParts: 2,
+      primaryText: '[PACIENTE]: Retorno para avaliação de exames.',
+      primaryFinishReason: 'STOP',
+      ranConfirmatory: false
+    });
+    const combined = api.joinStage1SegmentsText([outcome1.savedValue, outcome2.savedValue]);
+    assert(combined.indexOf('Retorno para avaliação de exames.') !== -1, 'Parte 2/2 deve ser preservada após parte 1/2 ignorada');
+    assert(combined.indexOf(api.STAGE1_SILENCE_SENTINEL) === -1, 'Sentinel não deve vazar para a transcrição final');
+
+    assert(!/tem fala aud[íi]vel/.test(appSource), 'Mensagem fatal antiga "tem fala audível" deve ter sido removida');
+    assert(!/mas o modelo n[ãa]o devolveu transcri[çc][ãa]o/.test(appSource), 'Erro fatal antigo de vazio confirmado deve ter sido removido');
+    assert(/excludeLite:\s*true/.test(appSource), 'Checagem confirmatória deve impedir fallback forçado para *-lite');
+    assert(/resolveStage1SegmentResult\(/.test(appSource), 'Loop da Etapa 1 deve usar resolveStage1SegmentResult');
+  });
+
+  // 10. Fala recuperada na checagem confirmatória é aproveitada
+  test('Fala recuperada na checagem confirmatória é aproveitada', () => {
+    const check = api.shouldRunStage1ConfirmatoryCheck({
+      segText: '',
+      activeSpeechSec: 10,
+      durationSec: 120,
+      hasLikelySpeech: true
+    });
+    assertEqual(check.shouldConfirm, true, 'Deve acionar checagem confirmatória quando há suspeita de fala e vazio');
+
+    const recovered = '[MÉDICO]: Bom dia, como passou a semana?\n[PACIENTE]: Bem melhor da pressão.';
+    const outcome = api.resolveStage1SegmentResult({
+      partIndex: 0,
+      totalParts: 2,
+      primaryText: '',
+      primaryFinishReason: 'STOP',
+      confirmatoryText: recovered,
+      confirmatoryFinishReason: 'STOP',
+      ranConfirmatory: true
+    });
+    assertEqual(outcome.status, 'transcribed', 'Fala recuperada deve ser marcada como transcribed');
+    assertEqual(outcome.recoveredByConfirmatory, true, 'Deve sinalizar recuperação na checagem confirmatória');
+    assertEqual(outcome.warning, '', 'Fala recuperada não deve gerar aviso de silêncio');
+    const joined = api.joinStage1SegmentsText([outcome.savedValue]);
+    assert(joined.indexOf('Bom dia, como passou a semana?') !== -1 && joined.indexOf('Bem melhor da pressão.') !== -1, 'Transcrição recuperada deve ser preservada na junção final');
+  });
+
   const total = passed + failed;
   console.log(`\nResultado: ${passed}/${total} PASS`);
   if (failed > 0) exitWithCode(1);

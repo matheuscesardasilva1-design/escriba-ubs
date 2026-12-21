@@ -2725,6 +2725,104 @@
     return combined.trim();
   }
 
+  function isStage1NoSpeechText(text) {
+    const t = String(text || '').trim();
+    return !t || t.length < 5 || /^\[?\s*(?:sem\s+fala|sil[êe]ncio|ru[íi]do\s+ambiente|inaud[íi]vel)\s*\]?\.?$/i.test(t);
+  }
+
+  function shouldRunStage1ConfirmatoryCheck({
+    segText = '',
+    segFinishReason = '',
+    segBlockReason = '',
+    activeSpeechSec,
+    durationSec = 0,
+    hasLikelySpeech
+  } = {}) {
+    const isNoSpeech = isStage1NoSpeechText(segText);
+    const speechSec = typeof activeSpeechSec === 'number' ? activeSpeechSec : (durationSec || 0);
+    const suspectedSpeech = typeof hasLikelySpeech === 'boolean' ? hasLikelySpeech : (speechSec >= 1.5);
+    const expectedMinChars = speechSec >= 20
+      ? Math.max(80, Math.round(speechSec * 5))
+      : ((durationSec && durationSec >= 45) ? Math.min(450, Math.round(durationSec * 3)) : 60);
+    const segLooksTruncated = Boolean(segBlockReason)
+      || segFinishReason === 'MAX_TOKENS'
+      || /SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(segFinishReason || '')
+      || (speechSec >= 12 && String(segText || '').trim().length < expectedMinChars);
+    const shouldConfirm = segLooksTruncated || (isNoSpeech && suspectedSpeech);
+    return { shouldConfirm, segLooksTruncated, isNoSpeech, suspectedSpeech, expectedMinChars };
+  }
+
+  function pickStage1ConfirmatoryModel(stage1Queue, primaryModelUsed) {
+    if (!Array.isArray(stage1Queue)) return '';
+    const primaryClean = String(primaryModelUsed || '').replace(/^models\//, '').trim();
+    for (const rawModel of stage1Queue) {
+      const clean = String(rawModel || '').replace(/^models\//, '').trim();
+      if (!clean) continue;
+      if (clean === primaryClean) continue;
+      if (clean.includes('lite')) continue;
+      return clean;
+    }
+    return '';
+  }
+
+  function resolveStage1SegmentResult({
+    partIndex = 0,
+    totalParts = 1,
+    primaryText = '',
+    primaryFinishReason = '',
+    primaryBlockReason = '',
+    confirmatoryText = '',
+    confirmatoryFinishReason = '',
+    confirmatoryBlockReason = '',
+    ranConfirmatory = false
+  } = {}) {
+    let finalText = String(primaryText || '').trim();
+    let effectiveFinishReason = primaryBlockReason || primaryFinishReason || '';
+    let recoveredByConfirmatory = false;
+
+    if (ranConfirmatory) {
+      const cleanRetry = String(confirmatoryText || '').trim();
+      if (!isStage1NoSpeechText(cleanRetry) && cleanRetry.length > finalText.length) {
+        finalText = cleanRetry;
+        effectiveFinishReason = confirmatoryBlockReason || confirmatoryFinishReason || '';
+        recoveredByConfirmatory = true;
+      } else if (confirmatoryBlockReason || /SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(confirmatoryFinishReason || '')) {
+        effectiveFinishReason = confirmatoryBlockReason || confirmatoryFinishReason;
+      }
+    }
+
+    const partLabel = `Parte ${partIndex + 1}/${totalParts}`;
+    if (isStage1NoSpeechText(finalText)) {
+      if (/SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(effectiveFinishReason)) {
+        return {
+          status: 'blocked',
+          savedValue: `[Trecho da parte ${partIndex + 1}/${totalParts} bloqueado pelo filtro automático do modelo (${effectiveFinishReason}) — revisar áudio se necessário]`,
+          warning: `⚠️ ${partLabel} do áudio bloqueada por filtro automático (${effectiveFinishReason}) — conferir áudio original.`,
+          progressMessage: '',
+          effectiveFinishReason,
+          recoveredByConfirmatory: false
+        };
+      }
+      return {
+        status: 'silence',
+        savedValue: STAGE1_SILENCE_SENTINEL,
+        warning: `${partLabel} sem fala audível — ignorada`,
+        progressMessage: `🔇 ${partLabel} sem fala audível — ignorada`,
+        effectiveFinishReason,
+        recoveredByConfirmatory: false
+      };
+    }
+
+    return {
+      status: 'transcribed',
+      savedValue: normalizeTranscriptSpeakerLabels(finalText),
+      warning: '',
+      progressMessage: '',
+      effectiveFinishReason,
+      recoveredByConfirmatory
+    };
+  }
+
   function normalizeTranscriptSpeakerLabels(rawText) {
     let text = String(rawText || '').replace(/\r\n/g, '\n').trim();
     if (!text) return '';
@@ -3767,6 +3865,8 @@ REGRAS INVIOLÁVEIS:
             blob: encodePcm16kToWavBlob(pcm, sampleRate),
             rms: metrics.rms,
             activeSpeechSec: metrics.activeSpeechSec,
+            noiseFloorRms: metrics.noiseFloorRms,
+            hasLikelySpeech: metrics.hasLikelySpeech,
             durationSec: pcm.length / sampleRate
           });
           continue;
@@ -3781,6 +3881,8 @@ REGRAS INVIOLÁVEIS:
             blob: encodePcm16kToWavBlob(slice, sampleRate),
             rms: metrics.rms,
             activeSpeechSec: metrics.activeSpeechSec,
+            noiseFloorRms: metrics.noiseFloorRms,
+            hasLikelySpeech: metrics.hasLikelySpeech,
             durationSec: slice.length / sampleRate
           });
           if (end >= pcm.length) break;
@@ -3799,13 +3901,23 @@ REGRAS INVIOLÁVEIS:
   }
 
   function computeAudioSpeechMetrics(float32Arr, sampleRate = 16000) {
-    if (!float32Arr || float32Arr.length === 0) return { rms: 0, activeSpeechSec: 0 };
+    const MIN_SPEECH_RMS = 0.0025;
+    const NOISE_FLOOR_MARGIN = 2.2;
+    if (!float32Arr || float32Arr.length === 0) {
+      return {
+        rms: 0,
+        activeSpeechSec: 0,
+        noiseFloorRms: 0,
+        speechThresholdRms: MIN_SPEECH_RMS,
+        peakFrameRms: 0,
+        hasLikelySpeech: false
+      };
+    }
     const sr = sampleRate || 16000;
     const frameSamples = Math.max(1, Math.round(sr * 0.25)); // janelas de 250ms
+    const frameRmsList = [];
     let sumSq = 0;
     let totalCount = 0;
-    let activeFrames = 0;
-    let frameCount = 0;
 
     for (let start = 0; start < float32Arr.length; start += frameSamples) {
       const end = Math.min(float32Arr.length, start + frameSamples);
@@ -3818,17 +3930,42 @@ REGRAS INVIOLÁVEIS:
         c++;
       }
       if (c > 0) {
-        const frameRms = Math.sqrt(frameSumSq / c);
-        if (frameRms > 0.002) activeFrames++;
-        frameCount++;
+        frameRmsList.push(Math.sqrt(frameSumSq / c));
         sumSq += frameSumSq;
         totalCount += c;
       }
     }
 
+    if (frameRmsList.length === 0) {
+      return {
+        rms: 0,
+        activeSpeechSec: 0,
+        noiseFloorRms: 0,
+        speechThresholdRms: MIN_SPEECH_RMS,
+        peakFrameRms: 0,
+        hasLikelySpeech: false
+      };
+    }
+
+    const sortedRms = [...frameRmsList].sort((a, b) => a - b);
+    const floorIdx = Math.min(sortedRms.length - 1, Math.floor(sortedRms.length * 0.10));
+    const noiseFloorRms = sortedRms[floorIdx] || 0;
+    const peakFrameRms = sortedRms[sortedRms.length - 1] || 0;
+    const speechThresholdRms = Math.max(MIN_SPEECH_RMS, noiseFloorRms * NOISE_FLOOR_MARGIN);
+
+    let activeFrames = 0;
+    for (let i = 0; i < frameRmsList.length; i++) {
+      if (frameRmsList[i] > speechThresholdRms) activeFrames++;
+    }
+
+    const activeSpeechSec = activeFrames * 0.25;
     return {
       rms: totalCount > 0 ? Math.sqrt(sumSq / totalCount) : 0,
-      activeSpeechSec: frameCount > 0 ? activeFrames * 0.25 : 0
+      activeSpeechSec,
+      noiseFloorRms,
+      speechThresholdRms,
+      peakFrameRms,
+      hasLikelySpeech: activeSpeechSec >= 1.5
     };
   }
 
@@ -4295,20 +4432,23 @@ REGRAS INVIOLÁVEIS:
             totalTokensUsed += segRes.responseJson?.usageMetadata?.totalTokenCount || 0;
             lastModelUsed = segRes.modelUsed || lastModelUsed;
 
-            const isNoSpeechMarker = (t) => !t || t.trim().length < 5 || /^\[?\s*(?:sem\s+fala|sil[êe]ncio|ru[íi]do\s+ambiente|inaud[íi]vel)\s*\]?\.?$/i.test(t.trim());
             const activeSpeechSec = typeof segItem.activeSpeechSec === 'number' ? segItem.activeSpeechSec : (segItem.durationSec || 0);
-            const expectedMinChars = activeSpeechSec >= 20
-              ? Math.max(80, Math.round(activeSpeechSec * 5))
-              : ((segItem.durationSec && segItem.durationSec >= 45) ? Math.min(450, Math.round(segItem.durationSec * 3)) : 60);
-            const segLooksTruncated = Boolean(segBlockReason)
-              || segFinishReason === 'MAX_TOKENS'
-              || (/SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(segFinishReason))
-              || (activeSpeechSec >= 12 && segText.length < expectedMinChars);
-            if (segLooksTruncated || isNoSpeechMarker(segText)) {
+            const hasLikelySpeech = typeof segItem.hasLikelySpeech === 'boolean' ? segItem.hasLikelySpeech : (activeSpeechSec >= 1.5);
+            const confirmCheck = shouldRunStage1ConfirmatoryCheck({
+              segText,
+              segFinishReason,
+              segBlockReason,
+              activeSpeechSec,
+              durationSec: segItem.durationSec,
+              hasLikelySpeech
+            });
+            let ranConfirmatory = false;
+            let retryText = '';
+            let retryFinishReason = '';
+            let retryBlockReason = '';
+            if (confirmCheck.shouldConfirm) {
               try {
-                const silenceAllowance = activeSpeechSec < 8
-                  ? ' Se realmente houver APENAS silêncio sem nenhuma palavra audível, responda: [SEM FALA].'
-                  : ' Este trecho possui fala humana audível detectada no áudio: NÃO responda [SEM FALA] e transcreva TODAS as palavras audíveis!';
+                const silenceAllowance = ' Se houver apenas silêncio ou ruído ambiente sem palavras audíveis, responda: [SEM FALA].';
                 const retrySegBody = {
                   contents: [{
                     role: 'user',
@@ -4327,41 +4467,52 @@ REGRAS INVIOLÁVEIS:
                   allowLiveFallback: false,
                   maxRounds: 1,
                   disableThinking: true,
-                  preferFullModel: true,
+                  excludeLite: true,
                   excludeModels: segRes.modelUsed ? [segRes.modelUsed] : [],
                   fastTimeoutMs: 110000,
                   overallTimeoutMs: 180000,
                   signal: cancelSignal
                 });
-                if (retryRes.usedLiteFallback && retryRes.modelUsed) stage1LiteModelUsed = retryRes.modelUsed;
-                const retryText = extractGeminiCandidateText(retryRes.responseJson);
-                const retryFinishReason = retryRes.responseJson?.candidates?.[0]?.finishReason || '';
-                const retryBlockReason = retryRes.responseJson?.promptFeedback?.blockReason || '';
+                ranConfirmatory = true;
+                retryText = extractGeminiCandidateText(retryRes.responseJson);
+                retryFinishReason = retryRes.responseJson?.candidates?.[0]?.finishReason || '';
+                retryBlockReason = retryRes.responseJson?.promptFeedback?.blockReason || '';
                 totalTokensUsed += retryRes.responseJson?.usageMetadata?.totalTokenCount || 0;
-                if (!isNoSpeechMarker(retryText) && retryText.length > segText.length) {
-                  segText = retryText;
-                  effectiveFinishReason = retryBlockReason || retryFinishReason;
-                } else if (retryBlockReason || /SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(retryFinishReason)) {
-                  effectiveFinishReason = retryBlockReason || retryFinishReason;
+                if (!isStage1NoSpeechText(retryText) && retryText.length > segText.length) {
+                  lastModelUsed = retryRes.modelUsed || lastModelUsed;
                 }
-              } catch (_) {}
+              } catch (retryErr) {
+                if (retryErr?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+                  throw createUserCancelledError();
+                }
+                console.warn(`Checagem confirmatória da parte ${sIdx + 1}/${segmentedWavs.length} indisponível:`, retryErr);
+              }
             }
 
-            if (isNoSpeechMarker(segText)) {
-              if (/SAFETY|RECITATION|PROHIBITED_CONTENT|BLOCKLIST|SPII/i.test(effectiveFinishReason)) {
-                pushTechnicalError('stage1-segment-blocked', `Parte ${sIdx + 1}/${segmentedWavs.length}: ${effectiveFinishReason}`);
-                savedSegments[sIdx] = `[Trecho da parte ${sIdx + 1}/${segmentedWavs.length} bloqueado pelo filtro automático do modelo (${effectiveFinishReason}) — revisar áudio se necessário]`;
-                stage1SegmentWarnings.push(`⚠️ Parte ${sIdx + 1}/${segmentedWavs.length} do áudio bloqueada por filtro automático (${effectiveFinishReason}) — conferir áudio original.`);
-              } else if (activeSpeechSec >= 8 || (segItem.rms || 0) > 0.0035) {
-                throw new Error(`Parte ${sIdx + 1}/${segmentedWavs.length} tem fala audível (~${Math.round(activeSpeechSec)}s), mas o modelo não devolveu transcrição.`);
-              } else {
-                savedSegments[sIdx] = SILENCE_SEGMENT_SENTINEL;
-                if (onProgressMilestone) {
-                  onProgressMilestone(pct, `🔇 Parte ${sIdx + 1}/${segmentedWavs.length} sem fala humana audível — avançando...`);
-                }
+            const segmentOutcome = resolveStage1SegmentResult({
+              partIndex: sIdx,
+              totalParts: segmentedWavs.length,
+              primaryText: segText,
+              primaryFinishReason: segFinishReason,
+              primaryBlockReason: segBlockReason,
+              confirmatoryText: retryText,
+              confirmatoryFinishReason: retryFinishReason,
+              confirmatoryBlockReason: retryBlockReason,
+              ranConfirmatory
+            });
+            if (segmentOutcome.status === 'blocked') {
+              pushTechnicalError('stage1-segment-blocked', `Parte ${sIdx + 1}/${segmentedWavs.length}: ${segmentOutcome.effectiveFinishReason}`);
+              savedSegments[sIdx] = segmentOutcome.savedValue;
+              stage1SegmentWarnings.push(segmentOutcome.warning);
+            } else if (segmentOutcome.status === 'silence') {
+              savedSegments[sIdx] = segmentOutcome.savedValue;
+              stage1SegmentWarnings.push(segmentOutcome.warning);
+              console.info(segmentOutcome.warning);
+              if (onProgressMilestone) {
+                onProgressMilestone(pct, segmentOutcome.progressMessage);
               }
             } else {
-              savedSegments[sIdx] = normalizeTranscriptSpeakerLabels(segText);
+              savedSegments[sIdx] = segmentOutcome.savedValue;
             }
             consultation._stage1Complete = false;
             consultation._stage1CompletedSegments = savedSegments;
@@ -9116,6 +9267,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     buildModelQueueForStage,
     buildTranscribePayload,
     classifyTranscribeFallbackAction,
+    computeAudioSpeechMetrics,
+    isStage1NoSpeechText,
+    shouldRunStage1ConfirmatoryCheck,
+    pickStage1ConfirmatoryModel,
+    resolveStage1SegmentResult,
+    joinStage1SegmentsText,
+    STAGE1_SILENCE_SENTINEL,
     STAGE1_TRANSCRIBE_MODELS,
     STAGE2_PRIMARY_MODELS,
     LITE_EMERGENCY_MODELS
@@ -9372,6 +9530,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         const modelsForKey = perKeyModels[kIdx] || [];
         for (const model of modelsForKey) {
           if (excludeModelsSet.has(model) && modelsForKey.some(m => !excludeModelsSet.has(m))) {
+            continue;
+          }
+          if (options.excludeLite && model.includes('lite')) {
             continue;
           }
           const normM = normalizeModelForQuota(model);
