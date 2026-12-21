@@ -80,16 +80,65 @@
   // 3. Flash Completo com Cota Livre: Gemini 2.5 Flash (20 atendimentos/dia — 20 livres hoje)
   // 4. Flash 3: Gemini 3 Flash e 3 Flash Preview (20 atendimentos/dia — restam 2 hoje)
   // 5. Modelos com cota diária esgotada hoje (25/20): Gemini 3.8 Flash e 3.6 Flash (restabelecem amanhã)
-  const GEMINI_MODELS = [
-    'gemini-2.5-flash',
-    'gemini-3-flash',
+  // Roteamento de modelos por etapa (sem modelos com cota 0/0: neon, carbon, pro, gemini-2-flash*):
+  // - Etapa 1 (Áudio → Texto): modelos dedicados *-transcribe no topo -> principais -> *-lite apenas como último degrau
+  // - Etapa 2 (Texto → SOAP): modelos principais (Hydrogen, Flash 3.x/2.5, Helium) -> *-lite apenas como último degrau
+  const STAGE1_TRANSCRIBE_MODELS = [
+    'gemini-transcribe-1',
+    'gemini-3.5-transcribe'
+  ];
+  const STAGE2_PRIMARY_MODELS = [
+    'gemini-4-hydrogen',
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
     'gemini-3-flash-preview',
+    'gemini-helium',
+    'gemini-4-helium',
+    'gemini-3-flash',
+    'gemini-2.5-flash'
+  ];
+  const LITE_EMERGENCY_MODELS = [
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
-    'gemini-2.5-flash-lite',
-    'gemini-3.8-flash',
-    'gemini-3.6-flash'
+    'gemini-2.5-flash-lite'
   ];
+  const BLOCKED_ZERO_QUOTA_MODELS = new Set([
+    'gemini-4-neon',
+    'gemini-4-carbon',
+    'gemini-3.1-pro',
+    'gemini-2-flash',
+    'gemini-2-flash-lite'
+  ]);
+  const GEMINI_MODELS = [
+    ...STAGE2_PRIMARY_MODELS,
+    ...LITE_EMERGENCY_MODELS
+  ];
+
+  function isTranscribeModel(name) {
+    const clean = String(name || '').replace(/^models\//, '').toLowerCase().trim();
+    return Boolean(clean) && clean.includes('transcribe') && !clean.includes('live');
+  }
+
+  function isBlockedZeroQuotaModel(name) {
+    const clean = String(name || '').replace(/^models\//, '').toLowerCase().trim();
+    if (!clean) return true;
+    if (BLOCKED_ZERO_QUOTA_MODELS.has(clean)) return true;
+    if (clean.includes('neon') || clean.includes('carbon') || clean.includes('pro')) return true;
+    if (clean.startsWith('gemini-2-flash') || clean.includes('2.0')) return true;
+    return false;
+  }
+
+  function isModelEligibleForDiscovery(name) {
+    const clean = String(name || '').replace(/^models\//, '').toLowerCase().trim();
+    if (!clean) return false;
+    if (clean.includes('tts') || clean.includes('embedding')) return false;
+    if (clean.includes('imagen') || clean.includes('banana') || clean.includes('image') || clean.includes('veo')) return false;
+    if (clean.includes('robotics') || clean.includes('computer-use')) return false;
+    if (clean.includes('1.0') || clean.includes('1.5')) return false;
+    if (clean.includes('3.7') || clean.includes('live') || clean.includes('native-audio-dialog') || clean.includes('gemma') || clean.includes('omni')) return false;
+    if (isBlockedZeroQuotaModel(clean)) return false;
+    return isTranscribeModel(clean) || clean.includes('flash') || clean.includes('helium') || clean.includes('hydrogen');
+  }
 
   const cachedDiscoveredModelsByKey = {};
   // Pausa curta (2 min) de modelos que responderam 503 "high demand", para as próximas consultas não perderem tempo neles
@@ -166,63 +215,166 @@
 
   function rememberWorkingModelForKey(modelName, apiKey) {
     const clean = String(modelName || '').replace(/^models\//, '').trim();
-    if (clean && !clean.includes('3.7') && !clean.includes('live') && !clean.includes('gemma')) {
+    const lower = clean.toLowerCase();
+    // Nunca fixa *-lite, *-transcribe, live, 3.7, gemma ou modelos 0/0 em cache
+    if (clean
+      && !lower.includes('lite')
+      && !lower.includes('transcribe')
+      && !lower.includes('3.7')
+      && !lower.includes('live')
+      && !lower.includes('gemma')
+      && !isBlockedZeroQuotaModel(lower)) {
       safeLocalStorageSet('ubs_working_model_' + getKeyShortHash(apiKey), clean);
     }
   }
 
-  function scoreGeminiModelPriority(name) {
-    const clean = String(name || '').replace(/^models\//, '').toLowerCase();
-    if (!clean) return 0;
-    if (clean === 'gemini-3.5-flash') return 266;
-    if (clean === 'gemini-2.5-flash') return 265;
-    if (clean === 'gemini-3-flash' || clean === 'gemini-3-flash-preview') return 262;
-    const isFullFlash = clean.includes('flash') && !clean.includes('lite');
+  function scoreGeminiModelPriority(name, stage = 'stage2') {
+    const clean = String(name || '').replace(/^models\//, '').toLowerCase().trim();
+    if (!clean || isBlockedZeroQuotaModel(clean)) return 0;
+
+    if (stage === 'stage1') {
+      if (clean === 'gemini-transcribe-1') return 400;
+      if (clean === 'gemini-3.5-transcribe') return 390;
+      if (isTranscribeModel(clean)) return 380;
+    }
+
+    if (clean === 'gemini-4-hydrogen') return 300;
+    if (clean === 'gemini-3.8-flash') return 295;
+    if (clean === 'gemini-3.6-flash') return 290;
+    if (clean === 'gemini-3-flash-preview') return 285;
+    if (clean === 'gemini-helium') return 280;
+    if (clean === 'gemini-4-helium') return 278;
+    if (clean === 'gemini-3-flash') return 275;
+    if (clean === 'gemini-2.5-flash') return 270;
+
     const verMatch = clean.match(/(\d+(?:\.\d+)?)/);
     const ver = verMatch ? parseFloat(verMatch[1]) : 0;
     const stableBonus = (!clean.includes('preview') && !clean.includes('exp')) ? 0.2 : 0;
-    if (isFullFlash) return 190 + ver + stableBonus;
+
+    if (!clean.includes('lite') && (clean.includes('flash') || clean.includes('helium') || clean.includes('hydrogen'))) {
+      return 220 + ver + stableBonus;
+    }
     if (clean === 'gemini-3.5-flash-lite') return 123;
     if (clean === 'gemini-3.1-flash-lite') return 121;
+    if (clean === 'gemini-2.5-flash-lite') return 119;
     return 100 + ver + stableBonus;
   }
 
+  function buildModelQueueForStage({
+    stage = 'stage2',
+    discoveredModels = [],
+    disabledModels = [],
+    exhaustedModels = [],
+    rememberedModel = '',
+    preferredModel = 'auto'
+  } = {}) {
+    const normalize = (m) => String(m || '').replace(/^models\//, '').trim();
+    const disabledSet = new Set((disabledModels || []).map(normalize).filter(Boolean));
+    const exhaustedSet = new Set((exhaustedModels || []).map(normalize).filter(Boolean));
+    const baseList = stage === 'stage1'
+      ? [...STAGE1_TRANSCRIBE_MODELS, ...STAGE2_PRIMARY_MODELS, ...LITE_EMERGENCY_MODELS]
+      : [...STAGE2_PRIMARY_MODELS, ...LITE_EMERGENCY_MODELS];
+
+    const seen = new Set();
+    const pool = [];
+    for (const raw of [...baseList, ...(discoveredModels || [])]) {
+      const clean = normalize(raw);
+      if (!clean || seen.has(clean)) continue;
+      if (disabledSet.has(clean) || exhaustedSet.has(clean)) continue;
+      if (!isModelEligibleForDiscovery(clean)) continue;
+      if (stage !== 'stage1' && isTranscribeModel(clean)) continue;
+      seen.add(clean);
+      pool.push(clean);
+    }
+
+    pool.sort((a, b) => scoreGeminiModelPriority(b, stage) - scoreGeminiModelPriority(a, stage));
+
+    if (stage === 'stage2') {
+      const cleanPref = normalize(preferredModel);
+      const cleanRem = normalize(rememberedModel);
+      const canPromotePrimary = (m) => m && m !== 'auto' && pool.includes(m) && !m.includes('lite') && !isTranscribeModel(m) && !isBlockedZeroQuotaModel(m);
+      const promoted = [];
+      if (canPromotePrimary(cleanPref)) promoted.push(cleanPref);
+      if (canPromotePrimary(cleanRem) && !promoted.includes(cleanRem)) promoted.push(cleanRem);
+      if (promoted.length > 0) {
+        return [...promoted, ...pool.filter(m => !promoted.includes(m))];
+      }
+    }
+
+    return pool;
+  }
+
+  function classifyTranscribeFallbackAction(model, status, errMsg = '') {
+    if (!isTranscribeModel(model)) {
+      return { shouldFallback: false, disableModel: false };
+    }
+    const msg = String(errMsg || '');
+    if (status === 400 && /api key/i.test(msg)) {
+      return { shouldFallback: false, disableModel: false };
+    }
+    if (status === 404 || /no longer available|not found/i.test(msg)) {
+      return { shouldFallback: true, disableModel: true };
+    }
+    if (status === 400 || status === 500 || status === 503 || status === 429) {
+      return { shouldFallback: true, disableModel: false };
+    }
+    return { shouldFallback: false, disableModel: false };
+  }
+
+  function buildTranscribePayload(requestBody) {
+    const contents = Array.isArray(requestBody?.contents) ? requestBody.contents : [];
+    const audioParts = [];
+    for (const c of contents) {
+      const parts = Array.isArray(c?.parts) ? c.parts : [];
+      for (const p of parts) {
+        if (p && p.inlineData && /^audio\//i.test(p.inlineData.mimeType || '') && p.inlineData.data) {
+          audioParts.push({
+            inlineData: {
+              mimeType: p.inlineData.mimeType,
+              data: p.inlineData.data
+            }
+          });
+        } else if (p && p.fileData && p.fileData.fileUri) {
+          audioParts.push({
+            fileData: {
+              mimeType: p.fileData.mimeType,
+              fileUri: p.fileData.fileUri
+            }
+          });
+        }
+      }
+    }
+    return {
+      contents: [{ parts: audioParts }]
+    };
+  }
+
   async function getActiveGeminiModels(apiKey, options = {}) {
+    const stage = options.stage || (options.preferFullModel ? 'stage2' : 'stage2');
     const disabled = getDisabledModelsForKey(apiKey);
     const exhaustedToday = getExhaustedModelsForToday(apiKey);
     const workKey = 'ubs_working_model_' + getKeyShortHash(apiKey);
     let remembered = localStorage.getItem(workKey) || '';
     let preferredModel = localStorage.getItem('ubs_preferred_model') || 'auto';
-    if (remembered.includes('3.7') || remembered.includes('live') || remembered.includes('gemma') || remembered.includes('hydrogen')) {
+    if (remembered.includes('lite') || remembered.includes('transcribe') || remembered.includes('3.7') || remembered.includes('live') || remembered.includes('gemma') || isBlockedZeroQuotaModel(remembered)) {
       localStorage.removeItem(workKey);
       remembered = '';
     }
-    if (preferredModel.includes('3.7') || preferredModel.includes('live') || preferredModel.includes('gemma') || preferredModel.includes('hydrogen')) {
+    if (preferredModel.includes('3.7') || preferredModel.includes('live') || preferredModel.includes('gemma') || isBlockedZeroQuotaModel(preferredModel)) {
       localStorage.removeItem('ubs_preferred_model');
       preferredModel = 'auto';
     }
     const keyHash = getKeyShortHash(apiKey);
 
-    const filterAndOrder = (rawList) => {
-      const valid = rawList.filter(m => !disabled.includes(m) && !exhaustedToday.includes(m) && !m.includes('3.7') && !m.includes('live') && !m.includes('gemma') && !m.includes('pro') && !m.includes('hydrogen'));
-      // 1. Se o usuário escolheu um modelo preferido fixo na interface E ele NÃO está desativado/esgotado nesta chave, coloca-o no topo absoluto!
-      if (preferredModel && preferredModel !== 'auto') {
-        const cleanPref = preferredModel.replace(/^models\//, '');
-        if (!disabled.includes(cleanPref) && !exhaustedToday.includes(cleanPref)) {
-          const otherValid = valid.filter(m => m !== cleanPref);
-          return [cleanPref, ...otherValid];
-        }
-      }
-      // 2. Se preferFullModel estiver ativo (Etapa 2 SOAP), NUNCA deixa um modelo Lite lembrado furar a fila dos modelos Full Flash!
-      const hasFullOrLive = valid.some(m => !m.includes('lite'));
-      if (remembered && valid.includes(remembered) && (!remembered.includes('lite') || (!options.preferFullModel && !hasFullOrLive))) {
-        return [remembered, ...valid.filter(m => m !== remembered)];
-      }
-      return valid;
-    };
-
     if (cachedDiscoveredModelsByKey[keyHash] && cachedDiscoveredModelsByKey[keyHash].length > 0) {
-      const activeFromCache = filterAndOrder(cachedDiscoveredModelsByKey[keyHash]);
+      const activeFromCache = buildModelQueueForStage({
+        stage,
+        discoveredModels: cachedDiscoveredModelsByKey[keyHash],
+        disabledModels: disabled,
+        exhaustedModels: exhaustedToday,
+        rememberedModel: remembered,
+        preferredModel
+      });
       if (activeFromCache.length > 0) return activeFromCache;
     }
 
@@ -252,22 +404,7 @@
             return methods.includes('generateContent') || methods.includes('bidiGenerateContent');
           })
           .map(m => (m.name || '').replace(/^models\//, ''))
-          .filter(name => {
-            if (!name) return false;
-            // Filtros de exclusão: modelos sem saída de texto clínico ou instáveis/incompatíveis com JSON clínico estrito
-            if (name.includes('tts')) return false;
-            if (name.includes('embedding')) return false;
-            if (name.includes('imagen') || name.includes('banana') || name.includes('image')) return false;
-            if (name.includes('veo')) return false;
-            if (name.includes('pro')) return false; // Cota 0/0 na conta gratuita do usuário
-            if (name.includes('robotics') || name.includes('computer-use')) return false;
-            if (name.includes('1.0') || name.includes('1.5')) return false;
-            if (name.includes('2.0') || name.startsWith('gemini-2-flash')) return false;
-            // Bloqueia modelos experimentais que travam em respostas longas (ex: gemini-3.7-flash), cota 0/0 (omni) ou não seguem schema JSON SOAP
-            if (name.includes('3.7') || name.includes('live') || name.includes('native-audio-dialog') || name.includes('gemma') || name.includes('omni') || name.includes('hydrogen')) return false;
-
-            return name.includes('flash');
-          });
+          .filter(name => isModelEligibleForDiscovery(name));
 
         const filteredCapable = allCapable.filter((n, _, arr) => {
           if (n.endsWith('-latest')) return false;
@@ -275,24 +412,38 @@
           return true;
         });
         const finalCapable = (filteredCapable.length > 0 ? filteredCapable : allCapable);
-        finalCapable.sort((a, b) => scoreGeminiModelPriority(b) - scoreGeminiModelPriority(a));
+        finalCapable.sort((a, b) => scoreGeminiModelPriority(b, 'stage1') - scoreGeminiModelPriority(a, 'stage1'));
 
         if (finalCapable.length > 0) {
-          cachedDiscoveredModelsByKey[keyHash] = finalCapable.slice(0, 8);
-          const ordered = filterAndOrder(cachedDiscoveredModelsByKey[keyHash]);
+          cachedDiscoveredModelsByKey[keyHash] = finalCapable.slice(0, 20);
+          const ordered = buildModelQueueForStage({
+            stage,
+            discoveredModels: cachedDiscoveredModelsByKey[keyHash],
+            disabledModels: disabled,
+            exhaustedModels: exhaustedToday,
+            rememberedModel: remembered,
+            preferredModel
+          });
           if (ordered.length > 0) return ordered;
         }
       }
     } catch (_) {}
 
-    const fallback = filterAndOrder(GEMINI_MODELS);
+    const fallback = buildModelQueueForStage({
+      stage,
+      discoveredModels: [],
+      disabledModels: disabled,
+      exhaustedModels: exhaustedToday,
+      rememberedModel: remembered,
+      preferredModel
+    });
     // Se todos foram marcados como esgotados hoje, limpa a lista de esgotados para tentar novamente caso a cota tenha virado
     if (fallback.length === 0) {
       const today = new Date().toISOString().slice(0, 10);
       try {
         localStorage.removeItem(`ubs_exhausted_${today}_${keyHash}`);
       } catch (_) {}
-      return GEMINI_MODELS.filter(m => !disabled.includes(m));
+      return buildModelQueueForStage({ stage, disabledModels: disabled });
     }
     return fallback;
   }
@@ -441,12 +592,17 @@
 
   // Limites diários oficiais por Chave API no Google AI Studio (Modelos Multimodais de Áudio)
   const MODEL_QUOTA_CATALOG = [
-    { id: 'gemini-2.5-flash',      label: '💎 Gemini 2.5 Flash',      dailyLimit: 20,  rpmLimit: 10 },
-    { id: 'gemini-3-flash',        label: '💎 Gemini 3 Flash',        dailyLimit: 20,  rpmLimit: 10 },
-    { id: 'gemini-3.5-flash-lite', label: '⚡ Gemini 3.5 Flash Lite', dailyLimit: 500, rpmLimit: 15 },
-    { id: 'gemini-3.1-flash-lite', label: '⚡ Gemini 3.1 Flash Lite', dailyLimit: 500, rpmLimit: 15 },
+    { id: 'gemini-transcribe-1',   label: '🎙️ Gemini Transcribe 1',   dailyLimit: 300, rpmLimit: 30 },
+    { id: 'gemini-3.5-transcribe', label: '🎙️ Gemini 3.5 Transcribe', dailyLimit: 25,  rpmLimit: 10 },
+    { id: 'gemini-4-hydrogen',     label: '💎 Gemini 4 Hydrogen',     dailyLimit: 20,  rpmLimit: 10 },
     { id: 'gemini-3.8-flash',      label: '💎 Gemini 3.8 Flash',      dailyLimit: 20,  rpmLimit: 10 },
     { id: 'gemini-3.6-flash',      label: '💎 Gemini 3.6 Flash',      dailyLimit: 20,  rpmLimit: 10 },
+    { id: 'gemini-3-flash',        label: '💎 Gemini 3 Flash',        dailyLimit: 20,  rpmLimit: 10 },
+    { id: 'gemini-helium',         label: '💎 Gemini Helium',         dailyLimit: 20,  rpmLimit: 10 },
+    { id: 'gemini-4-helium',       label: '💎 Gemini 4 Helium',       dailyLimit: 20,  rpmLimit: 10 },
+    { id: 'gemini-2.5-flash',      label: '💎 Gemini 2.5 Flash',      dailyLimit: 20,  rpmLimit: 10 },
+    { id: 'gemini-3.5-flash-lite', label: '⚡ Gemini 3.5 Flash Lite', dailyLimit: 500, rpmLimit: 15 },
+    { id: 'gemini-3.1-flash-lite', label: '⚡ Gemini 3.1 Flash Lite', dailyLimit: 500, rpmLimit: 15 },
     { id: 'gemini-2.5-flash-lite', label: '⚡ Gemini 2.5 Flash Lite', dailyLimit: 500, rpmLimit: 15 }
   ];
 
@@ -538,7 +694,11 @@
     if (clean.includes('3.8-live')) return 'Gemini 3.8 Live (Ilimitado)';
     if (clean.includes('native-audio-dialog')) return 'Gemini 2.5 Native Audio (Ilimitado)';
     if (clean.includes('transcribe-live')) return 'Gemini 3.5 Transcribe Live (Ilimitado)';
+    if (clean === 'gemini-transcribe-1' || clean.includes('transcribe-1')) return 'Gemini Transcribe 1';
     if (clean.includes('3.5-transcribe')) return 'Gemini 3.5 Transcribe';
+    if (clean.includes('4-hydrogen')) return 'Gemini 4 Hydrogen';
+    if (clean.includes('4-helium')) return 'Gemini 4 Helium';
+    if (clean.includes('gemini-helium')) return 'Gemini Helium';
     if (clean.includes('antigravity')) return 'Antigravity Managed Agent';
     if (clean.includes('3.8-flash')) return 'Gemini 3.8 Flash';
     if (clean.includes('3.6-flash')) return 'Gemini 3.6 Flash';
@@ -4024,6 +4184,8 @@ REGRAS INVIOLÁVEIS:
     checkCancelled();
     const SILENCE_SEGMENT_SENTINEL = '__SILENCE_SEGMENT__';
     const stage1SegmentWarnings = [];
+    let stage1LiteModelUsed = '';
+    let stage2LiteModelUsed = '';
     if (!verbatimTranscript && hasAudioAttached && window.buildVerbatimAudioTranscriptionPrompt) {
       let prevHeaderLines = '';
       if (consultation.templateId === 'lgbt_primeira' || consultation.templateId === 'lgbt_seguimento') {
@@ -4124,7 +4286,8 @@ REGRAS INVIOLÁVEIS:
               if (onProgressMilestone) {
                 onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
               }
-            }, { allowLiveFallback: false, maxRounds: 2, disableThinking: true, fastTimeoutMs: 110000, overallTimeoutMs: 240000, signal: cancelSignal });
+            }, { stage: 'stage1', allowLiveFallback: false, maxRounds: 2, disableThinking: true, fastTimeoutMs: 110000, overallTimeoutMs: 240000, signal: cancelSignal });
+            if (segRes.usedLiteFallback && segRes.modelUsed) stage1LiteModelUsed = segRes.modelUsed;
             let segText = extractGeminiCandidateText(segRes.responseJson);
             const segFinishReason = segRes.responseJson?.candidates?.[0]?.finishReason || '';
             const segBlockReason = segRes.responseJson?.promptFeedback?.blockReason || '';
@@ -4160,6 +4323,7 @@ REGRAS INVIOLÁVEIS:
                   }
                 };
                 const retryRes = await callGeminiWithFallbackAndRetry(retrySegBody, apiKey, null, {
+                  stage: 'stage1',
                   allowLiveFallback: false,
                   maxRounds: 1,
                   disableThinking: true,
@@ -4169,6 +4333,7 @@ REGRAS INVIOLÁVEIS:
                   overallTimeoutMs: 180000,
                   signal: cancelSignal
                 });
+                if (retryRes.usedLiteFallback && retryRes.modelUsed) stage1LiteModelUsed = retryRes.modelUsed;
                 const retryText = extractGeminiCandidateText(retryRes.responseJson);
                 const retryFinishReason = retryRes.responseJson?.candidates?.[0]?.finishReason || '';
                 const retryBlockReason = retryRes.responseJson?.promptFeedback?.blockReason || '';
@@ -4292,7 +4457,8 @@ REGRAS INVIOLÁVEIS:
               if (onProgressMilestone) {
                 onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
               }
-            }, { allowLiveFallback: true, maxRounds: 2, disableThinking: true, fastTimeoutMs: 140000, overallTimeoutMs: 240000, signal: cancelSignal });
+            }, { stage: 'stage1', allowLiveFallback: true, maxRounds: 2, disableThinking: true, fastTimeoutMs: 140000, overallTimeoutMs: 240000, signal: cancelSignal });
+            if (stage1Res.usedLiteFallback && stage1Res.modelUsed) stage1LiteModelUsed = stage1Res.modelUsed;
             let stage1Text = extractGeminiCandidateText(stage1Res.responseJson);
             const stage1FinishReason = stage1Res.responseJson?.candidates?.[0]?.finishReason || '';
             const stage1BlockReason = stage1Res.responseJson?.promptFeedback?.blockReason || '';
@@ -4322,6 +4488,7 @@ REGRAS INVIOLÁVEIS:
                   }
                 };
                 const retryRes = await callGeminiWithFallbackAndRetry(retryStage1Body, apiKey, null, {
+                  stage: 'stage1',
                   allowLiveFallback: false,
                   maxRounds: 1,
                   disableThinking: true,
@@ -4331,6 +4498,7 @@ REGRAS INVIOLÁVEIS:
                   overallTimeoutMs: 240000,
                   signal: cancelSignal
                 });
+                if (retryRes.usedLiteFallback && retryRes.modelUsed) stage1LiteModelUsed = retryRes.modelUsed;
                 const retryText = extractGeminiCandidateText(retryRes.responseJson);
                 totalTokensUsed += retryRes.responseJson?.usageMetadata?.totalTokenCount || 0;
                 if (retryText.length > stage1Text.length) {
@@ -4566,6 +4734,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
       }
     }, {
+      stage: 'stage2',
       allowGemmaFallback: hasPreTranscribedDialogue && (Boolean(preExams) || examFiles.length === 0),
       preferFullModel: true,
       disableThinking: isFreeDictation,
@@ -4574,6 +4743,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       overallTimeoutMs: 210000,
       signal: cancelSignal
     });
+    if (stage2Res.usedLiteFallback && stage2Res.modelUsed) stage2LiteModelUsed = stage2Res.modelUsed;
     const { responseJson, modelUsed, keyIndex: stage2KeyIndex, keysTotal: stage2KeysTotal } = stage2Res;
     const stage2FinishReason = responseJson?.candidates?.[0]?.finishReason || '';
 
@@ -4636,7 +4806,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
       };
       try {
-        const rescueRes = await callGeminiWithFallbackAndRetry(rescueBody, apiKey, null, { allowGemmaFallback: true, preferFullModel: true, signal: cancelSignal });
+        const rescueRes = await callGeminiWithFallbackAndRetry(rescueBody, apiKey, null, { stage: 'stage2', allowGemmaFallback: true, preferFullModel: true, signal: cancelSignal });
+        if (rescueRes.usedLiteFallback && rescueRes.modelUsed) stage2LiteModelUsed = rescueRes.modelUsed;
         const rescueRaw = extractGeminiCandidateText(rescueRes.responseJson);
         const rescueParsed = parseGeminiEvolutionResponse(rescueRaw);
         if (rescueParsed.evolucao_completa) {
@@ -4754,7 +4925,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { preferFullModel: true, thinkingBudget: 1024, fastTimeoutMs: 95000, overallTimeoutMs: 210000, signal: cancelSignal });
+          }, { stage: 'stage2', preferFullModel: true, thinkingBudget: 1024, fastTimeoutMs: 95000, overallTimeoutMs: 210000, signal: cancelSignal });
+          if (expandRes.usedLiteFallback && expandRes.modelUsed) stage2LiteModelUsed = expandRes.modelUsed;
           const expandRaw = extractGeminiCandidateText(expandRes.responseJson);
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
           if (expandParsed.evolucao_completa && /(?:SUBJETIVO|OBJETIVO|AVALIAÇÃO|CONDUTA|IDENTIFICAÇÃO E ORIGEM)/i.test(expandParsed.evolucao_completa)) {
@@ -4833,6 +5005,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     }
     if (stage1SegmentWarnings.length > 0) {
       combinedAuditAlerts.push(...stage1SegmentWarnings);
+    }
+    if (stage1LiteModelUsed) {
+      combinedAuditAlerts.push(`⚠️ Transcrição de áudio (Etapa 1) executada em modelo de emergência (${formatModelName(stage1LiteModelUsed)}) — revisar falas e doses clínicas.`);
+    }
+    if (stage2LiteModelUsed) {
+      combinedAuditAlerts.push(`⚠️ Evolução SOAP (Etapa 2) gerada em fallback de tier de emergência (${formatModelName(stage2LiteModelUsed)}) — revisar formatação e coerência clínica.`);
     }
 
     // Se este atendimento for uma CONTINUAÇÃO (retomada da gravação do mesmo paciente),
@@ -5638,20 +5816,30 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     };
   }
 
-  // Extrai TODO o texto útil da resposta Gemini (concatenando múltiplas parts e ignorando blocos de pensamento interno)
+  // Extrai TODO o texto útil da resposta Gemini (concatenando múltiplas parts com quebra de linha,
+  // ignorando blocos de pensamento interno e usando audioTranscription.text como fallback para *-transcribe)
+  function extractPartText(p) {
+    if (!p) return '';
+    if (typeof p.text === 'string' && p.text.trim()) return p.text.trim();
+    if (p.audioTranscription && typeof p.audioTranscription.text === 'string' && p.audioTranscription.text.trim()) {
+      return p.audioTranscription.text.trim();
+    }
+    return '';
+  }
+
   function extractGeminiCandidateText(responseJson) {
     const parts = responseJson?.candidates?.[0]?.content?.parts;
     if (!Array.isArray(parts) || parts.length === 0) return '';
     const nonThought = parts
-      .filter(p => p && typeof p.text === 'string' && !p.thought)
-      .map(p => p.text)
-      .join('');
-    if (nonThought.trim()) return nonThought.trim();
+      .filter(p => p && !p.thought)
+      .map(extractPartText)
+      .filter(Boolean)
+      .join('\n');
+    if (nonThought) return nonThought;
     return parts
-      .filter(p => p && typeof p.text === 'string')
-      .map(p => p.text)
-      .join('')
-      .trim();
+      .map(extractPartText)
+      .filter(Boolean)
+      .join('\n');
   }
 
   // Extrator à prova de falhas: NUNCA permite que código JSON bruto ({ "transcricao_literal_do_audio": ... }) apareça na caixa de evolução!
@@ -8920,6 +9108,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     normalizeCondutaNominalizations
   };
 
+  window.__geminiRouting = {
+    extractGeminiCandidateText,
+    isTranscribeModel,
+    isBlockedZeroQuotaModel,
+    scoreGeminiModelPriority,
+    buildModelQueueForStage,
+    buildTranscribePayload,
+    classifyTranscribeFallbackAction,
+    STAGE1_TRANSCRIBE_MODELS,
+    STAGE2_PRIMARY_MODELS,
+    LITE_EMERGENCY_MODELS
+  };
+
   async function callGeminiLiveWebSocket(requestBody, apiKey, modelName, onStatusUpdate) {
     return new Promise((resolve, reject) => {
       const cleanModel = String(modelName || '').replace(/^models\//, '').trim();
@@ -9151,11 +9352,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       allFailedByDailyQuota = false;
 
       // Descobre os modelos ativos em TODAS as chaves salvas em paralelo e monta uma fila unificada por QUALIDADE DE MODELO + BALANCEAMENTO DE CHAVES:
-      // 1) Tier 0: Modelo preferido escolhido manualmente pelo médico — tenta em TODAS as chaves antes de trocar de modelo!
-      // 2) Tier 1: Todos os modelos Full clínicos (Hydrogen, 3.5 Flash, 2.5 Flash, 3 Flash, 3.8/3.6 Flash) em TODAS as chaves (sempre escolhendo a chave com MENOS uso hoje para balancear carga e evitar 429/RPM)!
-      // 3) Tier 2: Modelos Flash-Lite APENAS como último recurso, depois que TODAS as chaves esgotaram/falharam nos modelos Full!
+      // - Etapa 1: *-transcribe (gemini-transcribe-1 -> gemini-3.5-transcribe) -> principais -> *-lite apenas como último degrau
+      // - Etapa 2: principais (Hydrogen, Flash 3.x/2.5, Helium) -> *-lite apenas como último degrau
+      const stage = options.stage || (hasAudioInBody && !options.preferFullModel ? 'stage1' : 'stage2');
       const perKeyModels = await Promise.all(
-        keysToTry.map((k, idx) => invalidKeyIndices.has(idx) ? Promise.resolve([]) : getActiveGeminiModels(k, options))
+        keysToTry.map((k, idx) => invalidKeyIndices.has(idx) ? Promise.resolve([]) : getActiveGeminiModels(k, { ...options, stage }))
       );
       const preferredModel = (localStorage.getItem('ubs_preferred_model') || 'auto').replace(/^models\//, '');
       const excludeModelsSet = new Set((options.excludeModels || []).map(m => String(m || '').replace(/^models\//, '').trim()).filter(Boolean));
@@ -9176,7 +9377,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
           const normM = normalizeModelForQuota(model);
           const isPref = preferredModel && preferredModel !== 'auto' && model === preferredModel;
           const isLite = model.includes('lite');
-          const tier = isPref ? 0 : (isLite ? 2 : 1);
+          const isTranscribe = isTranscribeModel(model);
+          const tier = stage === 'stage1'
+            ? (isTranscribe ? 0 : (isLite ? 2 : 1))
+            : ((isPref && !isLite && !isTranscribe) ? 0 : (isLite ? 2 : 1));
           const isCooling = Boolean(modelCooldownUntil[currentKey.slice(-8) + '|' + model] > cooldownNow);
           const usedOnModelToday = keyQuota.byModel?.[normM]?.requests || 0;
           const totalKeyReqToday = keyQuota.totalRequests || 0;
@@ -9186,7 +9390,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             keyTag: keysToTry.length > 1 ? ` [Chave ${kIdx + 1}/${keysToTry.length}]` : '',
             model,
             tier,
-            modelScore: scoreGeminiModelPriority(model),
+            modelScore: scoreGeminiModelPriority(model, stage),
             isCooling,
             usedOnModelToday,
             totalKeyReqToday
@@ -9242,20 +9446,31 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             }
 
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(currentKey)}`;
-            // Garante maxOutputTokens no teto do modelo (65536) para NUNCA truncar ou resumir falas longas
-            const maxSupported = fallbackMaxTokens || 65536;
-            const bodyForModel = {
-              ...requestBody,
-              generationConfig: {
-                ...(requestBody.generationConfig || {}),
-                maxOutputTokens: Math.min(requestBody.generationConfig?.maxOutputTokens || 65536, maxSupported)
+            const isCurrentTranscribe = isTranscribeModel(model);
+            let bodyForModel;
+            if (isCurrentTranscribe) {
+              // Payload limpo para *-transcribe: somente áudio (sem systemInstruction, sem thinkingConfig e sem prompt longo)
+              const transcribePayload = buildTranscribePayload(requestBody);
+              if (!transcribePayload || !transcribePayload.contents[0].parts.length) {
+                break;
               }
-            };
-            if (disableToolsForThisModel) {
-              delete bodyForModel.tools;
-            }
-            if (!options.disableThinking && !disableThinkingForThisModel && !model.includes('lite') && !model.includes('live') && !model.includes('transcribe') && !model.includes('gemma') && (model.startsWith('gemini-2.5') || model.startsWith('gemini-3')) && !bodyForModel.generationConfig.thinkingConfig) {
-              bodyForModel.generationConfig.thinkingConfig = { thinkingBudget: options.thinkingBudget || 512 };
+              bodyForModel = transcribePayload;
+            } else {
+              // Garante maxOutputTokens no teto do modelo (65536) para NUNCA truncar ou resumir falas longas
+              const maxSupported = fallbackMaxTokens || 65536;
+              bodyForModel = {
+                ...requestBody,
+                generationConfig: {
+                  ...(requestBody.generationConfig || {}),
+                  maxOutputTokens: Math.min(requestBody.generationConfig?.maxOutputTokens || 65536, maxSupported)
+                }
+              };
+              if (disableToolsForThisModel) {
+                delete bodyForModel.tools;
+              }
+              if (!options.disableThinking && !disableThinkingForThisModel && !model.includes('lite') && !model.includes('live') && !model.includes('gemma') && (model.startsWith('gemini-2.5') || model.startsWith('gemini-3')) && !bodyForModel.generationConfig.thinkingConfig) {
+                bodyForModel.generationConfig.thinkingConfig = { thinkingBudget: options.thinkingBudget || 512 };
+              }
             }
 
             const abortCtrl = new AbortController();
@@ -9285,19 +9500,23 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
             if (res.ok) {
               const responseJson = await res.json();
+              const usedLiteFallback = model.includes('lite');
               rememberWorkingModelForKey(model, currentKey);
               recordKeyModelUsage(currentKey, model, responseJson?.usageMetadata?.totalTokenCount || 0);
               updateTokenMonitorUI(model);
               renderApiKeysQuotaDashboard();
               allFailedByDailyQuota = false;
-              return { responseJson, modelUsed: model, keyIndex: kIdx + 1, keysTotal: keysToTry.length, usedWebGrounding: Boolean(hasToolsInBody && !disableToolsForThisModel) };
+              if (usedLiteFallback) {
+                showToast(`⚠️ Fallback de emergência: ${formatModelName(model)} utilizado — revisar evolução clínica.`);
+              }
+              return { responseJson, modelUsed: model, keyIndex: kIdx + 1, keysTotal: keysToTry.length, usedLiteFallback, usedWebGrounding: Boolean(hasToolsInBody && !disableToolsForThisModel) };
             }
 
             const errData = await res.json().catch(() => ({}));
             const errMsg = errData?.error?.message || `HTTP ${res.status}`;
 
             // Se o erro indicar que o modelo aceita apenas BidiGenerateContent via WebSocket:
-            if ((res.status === 400 || res.status === 404) && !isLiveModel && /bidi|websocket|live/i.test(errMsg)) {
+            if ((res.status === 400 || res.status === 404) && !isLiveModel && !isCurrentTranscribe && /bidi|websocket|live/i.test(errMsg)) {
               try {
                 const liveResult = await callGeminiLiveWebSocket(bodyForModel, currentKey, model, onStatusUpdate);
                 if (liveResult && liveResult.responseJson) {
@@ -9325,6 +9544,22 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               }
               showToast(`⚠️ Chave #${kIdx + 1} inválida no Google. Alternando automaticamente para outra chave ativa...`);
               break;
+            }
+
+            // Fallback imediato para próximo modelo da fila se *-transcribe retornar 400 ou 404 (sem abortar a consulta)
+            if (isCurrentTranscribe && (res.status === 400 || res.status === 404)) {
+              const transcribeAction = classifyTranscribeFallbackAction(model, res.status, errMsg);
+              if (transcribeAction.shouldFallback) {
+                if (transcribeAction.disableModel) {
+                  markModelAsDisabledForKey(model, currentKey);
+                }
+                allFailedByDailyQuota = false;
+                lastError = new Error(errMsg);
+                if (onStatusUpdate) {
+                  onStatusUpdate(`⚡ Alternando (${formatModelName(model)}${keyTag} retornou HTTP ${res.status})...`);
+                }
+                break;
+              }
             }
 
             // Caso um modelo específico não aceite thinkingConfig, reenvia imediatamente sem thinkingConfig
@@ -9356,12 +9591,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               const suggestedMatch = errMsg.match(/use\s+(?:models\/)?(gemini-[a-z0-9.-]+)/i);
               if (suggestedMatch && suggestedMatch[1]) {
                 const suggestedModel = suggestedMatch[1].replace(/\.$/, '').trim();
-                if (suggestedModel && !attemptPlan.some(p => p.kIdx === kIdx && p.model === suggestedModel)) {
+                const allowedInStage = suggestedModel && !isBlockedZeroQuotaModel(suggestedModel) && !(stage === 'stage2' && isTranscribeModel(suggestedModel));
+                if (allowedInStage && !attemptPlan.some(p => p.kIdx === kIdx && p.model === suggestedModel)) {
                   attemptPlan.splice(pIdx + 1, 0, {
                     ...planItem,
                     model: suggestedModel,
-                    modelScore: scoreGeminiModelPriority(suggestedModel),
-                    tier: suggestedModel.includes('lite') ? 2 : 1
+                    modelScore: scoreGeminiModelPriority(suggestedModel, stage),
+                    tier: stage === 'stage1' && isTranscribeModel(suggestedModel) ? 0 : (suggestedModel.includes('lite') ? 2 : 1)
                   });
                   rememberWorkingModelForKey(suggestedModel, currentKey);
                 }
