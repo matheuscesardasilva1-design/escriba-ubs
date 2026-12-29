@@ -425,6 +425,20 @@
     assert(joined.indexOf('Bom dia, como passou a semana?') !== -1 && joined.indexOf('Bem melhor da pressão.') !== -1, 'Transcrição recuperada deve ser preservada na junção final');
   });
 
+  // 11. Blindagem contra travamento em áudio longo de VD (File API >14MB, timeouts, polling ACTIVE e sem Content-Length proibido)
+  test('Áudio longo de VD usa File API >14MB e possui proteções contra travamento', () => {
+    assertEqual(api.GEMINI_INLINE_AUDIO_MAX_BYTES, 14 * 1024 * 1024, 'Limite inline deve ser 14 MiB');
+    assertEqual(api.shouldUseGeminiFileApiForBlob(19602000), true, 'Áudio VD ~19,6 MB deve ir obrigatoriamente para File API');
+    assertEqual(api.shouldUseGeminiFileApiForBlob(5760000), false, 'Bloco WAV de 3 min (~5,76 MB) deve permanecer inline');
+
+    assert(/raceWithTimeoutAndSignal\([\s\S]*?audioCtx\.decodeAudioData/.test(appSource), 'decodeAudioBlobTo16kMono deve usar raceWithTimeoutAndSignal em decodeAudioData');
+    assert(/const modelsAbortCtrl = new AbortController\(\);/.test(appSource), 'getActiveGeminiModels deve ter timeout via AbortController');
+    assert(/fileObj\.state === 'PROCESSING'/.test(appSource), 'uploadLargeFileToGeminiFileAPI deve aguardar state PROCESSING até ACTIVE');
+    assert(!/['"]X-Goog-Upload-Offset['"][\s\S]{0,120}['"]Content-Length['"]/.test(appSource), 'Upload resumable não deve enviar header proibido Content-Length');
+    assert(!/['"]Content-Length['"][\s\S]{0,120}['"]X-Goog-Upload-Offset['"]/.test(appSource), 'Upload resumable não deve enviar header proibido Content-Length');
+    assert(/const gemmaAbortCtrl = new AbortController\(\);/.test(appSource), 'Fallback Gemma 4 deve ter timeout via AbortController');
+  });
+
   const total = passed + failed;
   console.log(`\nResultado: ${passed}/${total} PASS`);
   if (failed > 0) exitWithCode(1);

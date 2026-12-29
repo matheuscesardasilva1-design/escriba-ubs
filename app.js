@@ -378,8 +378,18 @@
       if (activeFromCache.length > 0) return activeFromCache;
     }
 
+    const modelsAbortCtrl = new AbortController();
+    const modelsCancelSignal = options.signal || null;
+    const onModelsExternalAbort = () => modelsAbortCtrl.abort();
+    if (modelsCancelSignal) {
+      if (modelsCancelSignal.aborted) throw createUserCancelledError();
+      modelsCancelSignal.addEventListener('abort', onModelsExternalAbort, { once: true });
+    }
+    const modelsTimeoutId = setTimeout(() => modelsAbortCtrl.abort(), 12000);
     try {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`, {
+        signal: modelsAbortCtrl.signal
+      });
       if (res.ok) {
         const data = await res.json();
         (data.models || []).forEach(m => {
@@ -427,7 +437,19 @@
           if (ordered.length > 0) return ordered;
         }
       }
-    } catch (_) {}
+    } catch (listErr) {
+      if (modelsCancelSignal && modelsCancelSignal.aborted) {
+        throw createUserCancelledError();
+      }
+      if (listErr && listErr.name === 'AbortError') {
+        pushTechnicalError('models-list-timeout', 'Timeout de 12s ao listar modelos Gemini.');
+      }
+    } finally {
+      clearTimeout(modelsTimeoutId);
+      if (modelsCancelSignal) {
+        modelsCancelSignal.removeEventListener('abort', onModelsExternalAbort);
+      }
+    }
 
     const fallback = buildModelQueueForStage({
       stage,
@@ -3756,18 +3778,105 @@ REGRAS INVIOLÁVEIS:
     }
   }
 
-  async function decodeAudioBlobTo16kMono(blob) {
+  const GEMINI_INLINE_AUDIO_MAX_BYTES = 14 * 1024 * 1024;
+  function shouldUseGeminiFileApiForBlob(blobSize) {
+    return Number(blobSize || 0) > GEMINI_INLINE_AUDIO_MAX_BYTES;
+  }
+
+  function raceWithTimeoutAndSignal(promise, timeoutMs, signal, timeoutMessage) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) {
+        reject(createUserCancelledError());
+        return;
+      }
+      let settled = false;
+      const cleanup = () => {
+        if (timerId) clearTimeout(timerId);
+        if (signal) signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(createUserCancelledError());
+      };
+      const timerId = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(timeoutMessage || 'Tempo limite excedido.'));
+      }, timeoutMs);
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      Promise.resolve(promise).then(
+        (val) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(val);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        }
+      );
+    });
+  }
+
+  function linearDownsampleBufferTo16kMono(decoded, targetSampleRate = 16000) {
+    const targetLength = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
+    const ratio = decoded.sampleRate / targetSampleRate;
+    const chCount = Math.max(1, decoded.numberOfChannels || 1);
+    const channels = [];
+    for (let c = 0; c < chCount; c++) {
+      channels.push(decoded.getChannelData(c));
+    }
+    const maxIdx = channels[0].length - 1;
+    const out = new Float32Array(targetLength);
+    if (chCount === 1) {
+      const monoSrc = channels[0];
+      for (let i = 0; i < targetLength; i++) {
+        const idx = Math.min(maxIdx, Math.floor(i * ratio));
+        out[i] = monoSrc[idx];
+      }
+    } else {
+      for (let i = 0; i < targetLength; i++) {
+        const idx = Math.min(maxIdx, Math.floor(i * ratio));
+        let sum = 0;
+        for (let c = 0; c < chCount; c++) sum += channels[c][idx];
+        out[i] = sum / chCount;
+      }
+    }
+    return out;
+  }
+
+  async function decodeAudioBlobTo16kMono(blob, options = {}) {
+    const timeoutMs = Number(options.timeoutMs || 25000);
+    const signal = options.signal || null;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) {
       throw new Error('Navegador sem suporte a Web Audio API para decodificar áudio.');
     }
-    const arrayBuffer = await blob.arrayBuffer();
+    const arrayBuffer = await raceWithTimeoutAndSignal(
+      blob.arrayBuffer(),
+      timeoutMs,
+      signal,
+      'Tempo limite ao ler arquivo de áudio do disco.'
+    );
     const audioCtx = new AudioCtx({ sampleRate: 16000 });
     try {
-      const decoded = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+      const decoded = await raceWithTimeoutAndSignal(
+        audioCtx.decodeAudioData(arrayBuffer.slice(0)),
+        timeoutMs,
+        signal,
+        'Tempo limite ao decodificar áudio (arquivo muito longo ou codec pesado).'
+      );
       const targetSampleRate = 16000;
 
-      // Mistura canais para mono se já estiver em 16 kHz, ou reamostra com OfflineAudioContext (anti-aliasing)
+      // Mistura canais para mono se já estiver em 16 kHz, ou reamostra com segurança contra OOM/travamento
       if (decoded.sampleRate === targetSampleRate) {
         const len = decoded.length;
         if (decoded.numberOfChannels === 1) {
@@ -3784,25 +3893,30 @@ REGRAS INVIOLÁVEIS:
 
       const targetLength = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
       const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-      if (OfflineCtx) {
-        const offline = new OfflineCtx(1, targetLength, targetSampleRate);
-        const src = offline.createBufferSource();
-        src.buffer = decoded;
-        src.connect(offline.destination);
-        src.start(0);
-        const rendered = await offline.startRendering();
-        return new Float32Array(rendered.getChannelData(0));
+      // Áudios > 10 min evitam OfflineAudioContext para não alocar buffers gigantes e travar/OOM no Chrome
+      if (OfflineCtx && decoded.duration <= 600) {
+        try {
+          const offline = new OfflineCtx(1, targetLength, targetSampleRate);
+          const src = offline.createBufferSource();
+          src.buffer = decoded;
+          src.connect(offline.destination);
+          src.start(0);
+          const rendered = await raceWithTimeoutAndSignal(
+            offline.startRendering(),
+            timeoutMs,
+            signal,
+            'Tempo limite ao reamostrar áudio para 16 kHz.'
+          );
+          return new Float32Array(rendered.getChannelData(0));
+        } catch (renderErr) {
+          if (renderErr?.isUserCancelled || (signal && signal.aborted)) {
+            throw createUserCancelledError();
+          }
+          console.warn('Reamostragem OfflineAudioContext falhou, usando downsampling linear:', renderErr);
+        }
       }
 
-      // Fallback linear simples caso OfflineAudioContext não exista
-      const monoSrc = decoded.getChannelData(0);
-      const ratio = decoded.sampleRate / targetSampleRate;
-      const out = new Float32Array(targetLength);
-      for (let i = 0; i < targetLength; i++) {
-        const idx = Math.min(monoSrc.length - 1, Math.floor(i * ratio));
-        out[i] = monoSrc[idx];
-      }
-      return out;
+      return linearDownsampleBufferTo16kMono(decoded, targetSampleRate);
     } finally {
       try { await audioCtx.close(); } catch (_) {}
     }
@@ -3838,9 +3952,10 @@ REGRAS INVIOLÁVEIS:
     return new Blob([buffer], { type: 'audio/wav' });
   }
 
-  async function splitLongAudioBlobsForGeminiStage1(blobs, durationSeconds, onProgress, isExternalUpload = false) {
+  async function splitLongAudioBlobsForGeminiStage1(blobs, durationSeconds, onProgress, isExternalUpload = false, cancelSignal = null) {
     const list = Array.isArray(blobs) ? blobs.filter(b => b && b.size > 0) : [];
     if (list.length === 0) return null;
+    const totalOrigBytes = list.reduce((s, b) => s + (b.size || 0), 0);
     const needsSplit = (durationSeconds || 0) > 180 || isExternalUpload || list.length > 1 || list.some(b => b.size > 4 * 1024 * 1024);
     if (!needsSplit) return null;
 
@@ -3853,10 +3968,11 @@ REGRAS INVIOLÁVEIS:
 
     try {
       for (let bIdx = 0; bIdx < list.length; bIdx++) {
+        if (cancelSignal?.aborted) throw createUserCancelledError();
         if (onProgress) {
           onProgress(16, `✂️ Preparando partes de 3 min para transcrição completa (${bIdx + 1}/${list.length})...`);
         }
-        const pcm = await decodeAudioBlobTo16kMono(list[bIdx]);
+        const pcm = await decodeAudioBlobTo16kMono(list[bIdx], { timeoutMs: 25000, signal: cancelSignal });
         if (!pcm || pcm.length === 0) continue;
         totalDecodedSec += pcm.length / sampleRate;
         if (pcm.length <= winSamples) {
@@ -3871,7 +3987,10 @@ REGRAS INVIOLÁVEIS:
           });
           continue;
         }
+        const estSegCount = Math.max(1, Math.ceil((pcm.length - overlapSamples) / stepSamples));
+        let segLoopCount = 0;
         for (let start = 0; start < pcm.length; start += stepSamples) {
+          if (cancelSignal?.aborted) throw createUserCancelledError();
           const end = Math.min(pcm.length, start + winSamples);
           const slice = pcm.subarray(start, end);
           // Se o último resquício tiver <= 3s além do overlap, ele já foi coberto no bloco anterior
@@ -3885,6 +4004,14 @@ REGRAS INVIOLÁVEIS:
             hasLikelySpeech: metrics.hasLikelySpeech,
             durationSec: slice.length / sampleRate
           });
+          segLoopCount++;
+          if (segLoopCount % 4 === 0) {
+            if (onProgress) {
+              const splitPct = Math.min(20, 16 + Math.round((segLoopCount / estSegCount) * 4));
+              onProgress(splitPct, `✂️ Preparando partes de 3 min (${segLoopCount}/${estSegCount})...`);
+            }
+            await sleepWithSignal(0, cancelSignal);
+          }
           if (end >= pcm.length) break;
         }
       }
@@ -3893,8 +4020,17 @@ REGRAS INVIOLÁVEIS:
         console.warn(`Decodificação WAV retornou apenas ${Math.round(totalDecodedSec)}s de ${Math.round(durationSeconds)}s gravados — usando arquivo original íntegro.`);
         return null;
       }
-      return segments.length > 1 ? segments : null;
+      segments.totalDecodedSec = totalDecodedSec;
+      if (segments.length > 1) return segments;
+      if (segments.length === 1 && totalOrigBytes > 8 * 1024 * 1024 && segments[0].blob.size < totalOrigBytes * 0.85) {
+        return segments;
+      }
+      return null;
     } catch (splitErr) {
+      if (splitErr?.isUserCancelled || cancelSignal?.aborted) {
+        throw createUserCancelledError();
+      }
+      pushTechnicalError('stage1-audio-decode', splitErr?.message || splitErr);
       console.warn('Segmentação de áudio longo indisponível, seguindo com áudio original:', splitErr);
       return null;
     }
@@ -4208,13 +4344,18 @@ REGRAS INVIOLÁVEIS:
 
     const blobToGeminiAudioPart = async (blobItem, fName) => {
       const cleanMime = normalizeAudioMimeType(blobItem, fName || '');
-      if (blobItem.size > 19 * 1024 * 1024) {
+      if (shouldUseGeminiFileApiForBlob(blobItem.size)) {
         try {
-          if (onProgressMilestone) onProgressMilestone(14, '☁️ Enviando arquivo de áudio longo (>1h)...');
-          const fileUri = await uploadLargeFileToGeminiFileAPI(blobItem, cleanMime, apiKey);
+          if (onProgressMilestone) onProgressMilestone(14, '☁️ Enviando arquivo de áudio longo para a nuvem...');
+          const fileUri = await uploadLargeFileToGeminiFileAPI(blobItem, cleanMime, apiKey, cancelSignal, onProgressMilestone);
           if (fileUri) return { fileData: { mimeType: cleanMime, fileUri } };
+          throw new Error('Servidor Google não retornou URI do arquivo.');
         } catch (upErr) {
-          console.warn('Upload resumable falhou, usando envio direto em base64:', upErr);
+          if (upErr?.isUserCancelled || cancelSignal?.aborted || cancelledConsultIds.has(consultation.id)) {
+            throw createUserCancelledError();
+          }
+          pushTechnicalError('gemini-file-upload', upErr?.message || upErr);
+          throw new Error(`Falha ao enviar áudio grande (${(blobItem.size / 1048576).toFixed(1)} MB) para a nuvem do Google: ${upErr?.message || 'erro de rede'}`);
         }
       }
       const base64Audio = await blobToBase64(blobItem);
@@ -4358,10 +4499,15 @@ REGRAS INVIOLÁVEIS:
         localAudioBlobs,
         consultation.durationSeconds,
         onProgressMilestone,
-        isExternalUpload
+        isExternalUpload,
+        cancelSignal
       );
 
-      if (segmentedWavs && segmentedWavs.length > 1) {
+      if (segmentedWavs && segmentedWavs.totalDecodedSec > 0 && isExternalUpload) {
+        consultation.durationSeconds = Math.max(5, Math.round(segmentedWavs.totalDecodedSec));
+      }
+
+      if (segmentedWavs && segmentedWavs.length >= 1) {
         let failedSegmentNum = 0;
         try {
           const stage1AudioSignature = `${localAudioBlobs.reduce((s, b) => s + (b.size || 0), 0)}:${segmentedWavs.length}`;
@@ -4517,6 +4663,7 @@ REGRAS INVIOLÁVEIS:
             consultation._stage1Complete = false;
             consultation._stage1CompletedSegments = savedSegments;
             consultation._stage1AudioSignature = stage1AudioSignature;
+            if (lastModelUsed) consultation.modelUsed = lastModelUsed;
             const partialTranscript = joinStage1SegmentsText(savedSegments);
             if (partialTranscript) {
               const partialFull = consultation.previousRawTranscript
@@ -9273,14 +9420,19 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     pickStage1ConfirmatoryModel,
     resolveStage1SegmentResult,
     joinStage1SegmentsText,
+    GEMINI_INLINE_AUDIO_MAX_BYTES,
+    shouldUseGeminiFileApiForBlob,
     STAGE1_SILENCE_SENTINEL,
     STAGE1_TRANSCRIBE_MODELS,
     STAGE2_PRIMARY_MODELS,
     LITE_EMERGENCY_MODELS
   };
 
-  async function callGeminiLiveWebSocket(requestBody, apiKey, modelName, onStatusUpdate) {
+  async function callGeminiLiveWebSocket(requestBody, apiKey, modelName, onStatusUpdate, cancelSignal = null) {
     return new Promise((resolve, reject) => {
+      if (cancelSignal && cancelSignal.aborted) {
+        return reject(createUserCancelledError());
+      }
       const cleanModel = String(modelName || '').replace(/^models\//, '').trim();
       const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(apiKey)}`;
 
@@ -9295,9 +9447,26 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       let isSetupDone = false;
       let hasFinished = false;
 
+      const onExternalAbort = () => {
+        if (!hasFinished) {
+          hasFinished = true;
+          clearTimeout(timer);
+          cleanupAbort();
+          try { ws.close(); } catch (_) {}
+          reject(createUserCancelledError());
+        }
+      };
+      const cleanupAbort = () => {
+        if (cancelSignal) cancelSignal.removeEventListener('abort', onExternalAbort);
+      };
+      if (cancelSignal) {
+        cancelSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+
       const timer = setTimeout(() => {
         if (!hasFinished) {
           hasFinished = true;
+          cleanupAbort();
           try { ws.close(); } catch (_) {}
           // Nunca aceita transcrição cortada/incompleta em caso de timeout
           reject(new Error(`Timeout na comunicação WebSocket Live API com modelo ${cleanModel}`));
@@ -9406,6 +9575,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (!hasFinished) {
               hasFinished = true;
               clearTimeout(timer);
+              cleanupAbort();
               try { ws.close(); } catch (_) {}
               resolve({
                 responseJson: {
@@ -9431,6 +9601,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (!hasFinished) {
           hasFinished = true;
           clearTimeout(timer);
+          cleanupAbort();
           try { ws.close(); } catch (_) {}
           reject(new Error(`Falha na conexão Live WebSocket com ${cleanModel}: ${err?.message || 'erro de rede'}`));
         }
@@ -9440,6 +9611,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         if (!hasFinished) {
           hasFinished = true;
           clearTimeout(timer);
+          cleanupAbort();
           if (accumulatedText.trim().length >= 15) {
             resolve({
               responseJson: {
@@ -9593,7 +9765,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             const isLiveModel = model.includes('live') || model.includes('native-audio-dialog');
             if (isLiveModel && !hasToolsInBody) {
               try {
-                const liveResult = await callGeminiLiveWebSocket(requestBody, currentKey, model, onStatusUpdate);
+                const liveResult = await callGeminiLiveWebSocket(requestBody, currentKey, model, onStatusUpdate, cancelSignal);
                 if (liveResult && liveResult.responseJson) {
                   rememberWorkingModelForKey(model, currentKey);
                   recordKeyModelUsage(currentKey, model, liveResult.responseJson?.usageMetadata?.totalTokenCount || 0);
@@ -9679,7 +9851,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             // Se o erro indicar que o modelo aceita apenas BidiGenerateContent via WebSocket:
             if ((res.status === 400 || res.status === 404) && !isLiveModel && !isCurrentTranscribe && /bidi|websocket|live/i.test(errMsg)) {
               try {
-                const liveResult = await callGeminiLiveWebSocket(bodyForModel, currentKey, model, onStatusUpdate);
+                const liveResult = await callGeminiLiveWebSocket(bodyForModel, currentKey, model, onStatusUpdate, cancelSignal);
                 if (liveResult && liveResult.responseJson) {
                   rememberWorkingModelForKey(model, currentKey);
                   recordKeyModelUsage(currentKey, model, liveResult.responseJson?.usageMetadata?.totalTokenCount || 0);
@@ -9827,6 +9999,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 }
               }
               lastError = new Error(`Limite (${res.status}): ${errMsg}`);
+              pushTechnicalError('gemini-attempt', `${stage} ${model}${keyTag} HTTP ${res.status}: ${String(errMsg || '').slice(0, 120)}`);
               // Se houver outros pares (modelo/chave) no plano, pula imediatamente sem travar; só espera no último item
               if (attempt < maxAttempts && isLastInPlan) {
                 const waitSec = res.status === 503 ? 3 : (retryAfterSec || 8);
@@ -9839,6 +10012,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
             allFailedByDailyQuota = false;
             lastError = new Error(errMsg);
+            pushTechnicalError('gemini-attempt', `${stage} ${model}${keyTag} HTTP ${res.status}: ${String(errMsg || '').slice(0, 120)}`);
             break;
           } catch (networkErr) {
             if (networkErr?.isUserCancelled || (cancelSignal && cancelSignal.aborted)) {
@@ -9847,6 +10021,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (networkErr && networkErr.name === 'AbortError') {
               sawTransientFailure = true;
               lastError = new Error(`Tempo limite excedido em ${formatModelName(model)}${keyTag}, alternando automaticamente...`);
+              pushTechnicalError('gemini-attempt', `${stage} ${model}${keyTag} AbortError (timeout)`);
               if (onStatusUpdate) onStatusUpdate(`⚡ Alternando (${formatModelName(model)}${keyTag} demorou)...`);
               break;
             }
@@ -9891,7 +10066,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         for (const liveModel of liveCandidates) {
           try {
             if (onStatusUpdate) onStatusUpdate(`🎙️ Fallback Live API (${formatModelName(liveModel)})...`);
-            const liveRes = await callGeminiLiveWebSocket(requestBody, currentKey, liveModel, onStatusUpdate);
+            const liveRes = await callGeminiLiveWebSocket(requestBody, currentKey, liveModel, onStatusUpdate, cancelSignal);
             if (liveRes && liveRes.responseJson) {
               recordKeyModelUsage(currentKey, liveModel, liveRes.responseJson?.usageMetadata?.totalTokenCount || 0);
               updateTokenMonitorUI(liveModel);
@@ -9946,11 +10121,25 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               }
             };
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${gemmaModel}:generateContent?key=${encodeURIComponent(currentKey)}`;
-            const res = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(gemmaBody)
-            });
+            const gemmaAbortCtrl = new AbortController();
+            const onGemmaExternalAbort = () => gemmaAbortCtrl.abort();
+            if (cancelSignal) {
+              if (cancelSignal.aborted) throw createUserCancelledError();
+              cancelSignal.addEventListener('abort', onGemmaExternalAbort, { once: true });
+            }
+            const gemmaTimeoutId = setTimeout(() => gemmaAbortCtrl.abort(), 60000);
+            let res;
+            try {
+              res = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(gemmaBody),
+                signal: gemmaAbortCtrl.signal
+              });
+            } finally {
+              clearTimeout(gemmaTimeoutId);
+              if (cancelSignal) cancelSignal.removeEventListener('abort', onGemmaExternalAbort);
+            }
             if (res.ok) {
               const responseJson = await res.json();
               recordKeyModelUsage(currentKey, gemmaModel, responseJson?.usageMetadata?.totalTokenCount || 0);
@@ -9958,7 +10147,14 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               renderApiKeysQuotaDashboard();
               return { responseJson, modelUsed: gemmaModel, usedWebGrounding: false };
             }
-          } catch (_) {}
+          } catch (gemmaErr) {
+            if (gemmaErr?.isUserCancelled || (cancelSignal && cancelSignal.aborted)) {
+              throw createUserCancelledError();
+            }
+            if (gemmaErr && gemmaErr.name === 'AbortError') {
+              pushTechnicalError('gemini-attempt', `gemma ${gemmaModel} AbortError (timeout)`);
+            }
+          }
         }
       }
     }
@@ -9974,8 +10170,13 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     throw lastError || new Error('Falha de conexão. Os arquivos permanecem salvos no disco para reprocessar.');
   }
 
-  async function uploadLargeFileToGeminiFileAPI(blob, mimeType, apiKey) {
+  async function uploadLargeFileToGeminiFileAPI(blob, mimeType, apiKey, cancelSignal = null, onProgressMilestone = null) {
     const abortCtrl = new AbortController();
+    const onExternalAbort = () => abortCtrl.abort();
+    if (cancelSignal) {
+      if (cancelSignal.aborted) throw createUserCancelledError();
+      cancelSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     const timeoutId = setTimeout(() => abortCtrl.abort(), 120000);
     try {
       const startUrl = `https://generativelanguage.googleapis.com/upload/v1beta/files?key=${encodeURIComponent(apiKey)}`;
@@ -9991,23 +10192,70 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         body: JSON.stringify({ file: { display_name: 'ubs_file_' + Date.now() } }),
         signal: abortCtrl.signal
       });
+      if (!startRes.ok) {
+        const startErrData = await startRes.json().catch(() => ({}));
+        throw new Error(startErrData?.error?.message || `HTTP ${startRes.status} ao iniciar upload do áudio.`);
+      }
       const uploadUrl = startRes.headers.get('X-Goog-Upload-URL');
-      if (!uploadUrl) throw new Error('Falha ao iniciar upload de arquivo grande.');
+      if (!uploadUrl) throw new Error('Falha ao iniciar upload de arquivo grande (URL de upload ausente).');
 
       const uploadRes = await fetch(uploadUrl, {
         method: 'POST',
         headers: {
-          'Content-Length': String(blob.size),
           'X-Goog-Upload-Offset': '0',
           'X-Goog-Upload-Command': 'upload, finalize'
         },
         body: blob,
         signal: abortCtrl.signal
       });
-      const fileInfo = await uploadRes.json();
-      return fileInfo?.file?.uri;
+      if (!uploadRes.ok) {
+        const upErrData = await uploadRes.json().catch(() => ({}));
+        throw new Error(upErrData?.error?.message || `HTTP ${uploadRes.status} ao enviar áudio para o servidor Google.`);
+      }
+      let fileInfo = await uploadRes.json();
+      let fileObj = fileInfo?.file || {};
+      const pollStartedAt = Date.now();
+      while (fileObj.state === 'PROCESSING' && fileObj.name) {
+        if (cancelSignal && cancelSignal.aborted) {
+          throw createUserCancelledError();
+        }
+        if (Date.now() - pollStartedAt > 45000) {
+          throw new Error('Tempo limite aguardando processamento do arquivo de áudio no servidor Google.');
+        }
+        if (onProgressMilestone) {
+          onProgressMilestone(18, '☁️ Processando arquivo de áudio longo no servidor Google...');
+        }
+        await sleepWithSignal(2000, cancelSignal);
+        const pollAbortCtrl = new AbortController();
+        const onPollExternalAbort = () => pollAbortCtrl.abort();
+        if (cancelSignal) {
+          if (cancelSignal.aborted) throw createUserCancelledError();
+          cancelSignal.addEventListener('abort', onPollExternalAbort, { once: true });
+        }
+        const pollTimeoutId = setTimeout(() => pollAbortCtrl.abort(), 15000);
+        try {
+          const pollRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/${fileObj.name}?key=${encodeURIComponent(apiKey)}`, {
+            method: 'GET',
+            signal: pollAbortCtrl.signal
+          });
+          if (!pollRes.ok) {
+            const pollErrData = await pollRes.json().catch(() => ({}));
+            throw new Error(pollErrData?.error?.message || `HTTP ${pollRes.status} ao verificar status do arquivo.`);
+          }
+          const pollJson = await pollRes.json();
+          fileObj = pollJson?.file || pollJson || {};
+        } finally {
+          clearTimeout(pollTimeoutId);
+          if (cancelSignal) cancelSignal.removeEventListener('abort', onPollExternalAbort);
+        }
+      }
+      if (fileObj.state === 'FAILED') {
+        throw new Error(fileObj.error?.message || 'O servidor Google falhou ao processar o arquivo de áudio enviado.');
+      }
+      return fileObj.uri;
     } finally {
       clearTimeout(timeoutId);
+      if (cancelSignal) cancelSignal.removeEventListener('abort', onExternalAbort);
     }
   }
 
