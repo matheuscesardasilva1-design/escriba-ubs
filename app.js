@@ -4971,7 +4971,7 @@ REGRAS INVIOLÁVEIS:
       if (consultation.previousConsultationText && consultation.previousConsultationText.trim()
         && consultation.templateId !== 'telessaude' && consultation.templateId !== 'ditado_tecnico') {
         const parsedPrevReinf = window.parsePreviousConsultationData
-          ? window.parsePreviousConsultationData(consultation.previousConsultationText)
+          ? window.parsePreviousConsultationData(consultation.previousConsultationText, { templateId: consultation.templateId })
           : null;
         if (parsedPrevReinf) {
           if (parsedPrevReinf.hasExplicitHeaderLines && parsedPrevReinf.headerText) {
@@ -6342,8 +6342,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       pdfSex = sRaw.startsWith('F') ? 'F' : (sRaw.startsWith('M') ? 'M' : '');
     }
 
-    // Remove unidades de medida desnecessárias no prontuário médico (preservando % para HbA1c e IST!)
-    l = l.replace(/\s*(?:milh\.\/mm³|milhões\/mm³|mL\/min\/1[.,]73\s*m²|mL\/min|g\/dL|mg\/dL|µg\/dL|ug\/dL|pg|fL|U\/L|u\/L|µUI\/mL|uUI\/mL|ng\/mL|mEq\/L|segundos|seg|\/mm³|\/µL|\/uL)\b/gi, '');
+    // Remove unidades de medida desnecessárias no prontuário médico (preservando % para HbA1c e IST, e preservando "Seg" de Segmentados!)
+    l = l.replace(/\s*(?:milh\.\/mm³|milhões\/mm³|mL\/min\/1[.,]73\s*m²|mL\/min|g\/dL|mg\/dL|µg\/dL|ug\/dL|pg|fL|U\/L|u\/L|µUI\/mL|uUI\/mL|ng\/mL|mEq\/L|segundos|\/mm³|\/µL|\/uL)\b/gi, '');
+    l = l.replace(/(\d+(?:[.,]\d+)?)\s*seg\b/gi, '$1');
+    l = l.replace(/\(\s+/g, '(');
 
     // Remove redundâncias laboratoriais
     l = l.replace(/Glicemia estimada média\s*:\s*[^|)]+/gi, '');
@@ -6372,7 +6374,12 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     l = l.replace(/Colesterol HDL/gi, 'HDL');
     l = l.replace(/Colesterol LDL/gi, 'LDL');
     l = l.replace(/Triglicerídeos/gi, 'TAG');
-    l = l.replace(/Glicose/gi, 'GJ');
+    l = l.split('|').map(segPart => {
+      if (/\bEQU\b/i.test(segPart)) return segPart;
+      return segPart.replace(/\bGlicose\b(?!\s+(?:ausente|negativ[oa]|positiv[oa]|tra[çc]os|normal|presente|\+{1,4}))/gi, 'GJ');
+    }).join('|');
+    // Cura linhas EQU já corrompidas anteriormente ("EQU: ... GJ ausente" -> "EQU: ... Glicose ausente")
+    l = l.replace(/(\bEQU\b[^|\n]*?)\bGJ\s+(ausente|negativ[oa]|positiv[oa]|tra[çc]os|normal|presente|\+{1,4})/gi, '$1Glicose $2');
     l = l.replace(/Creatinina/gi, 'Creat');
     l = l.replace(/Uréia/gi, 'Ureia');
     l = l.replace(/Fosfatase Alcalina/gi, 'FA');
@@ -7242,7 +7249,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     // 6. Se houver Evolução Anterior colada, garante que NENHUMA "#" anterior, NENHUMA patologia crônica/importante da AVALIAÇÃO anterior,
     // NENHUMA sub-linha "- " e NENHUM exame anterior (no Pré-Natal) tenham sido omitidos
     const parsedPrev = (previousConsultationText && window.parsePreviousConsultationData)
-      ? window.parsePreviousConsultationData(previousConsultationText)
+      ? window.parsePreviousConsultationData(previousConsultationText, { templateId })
       : null;
     const prevNonStructuralHashes = [];
     if (parsedPrev) {
@@ -7352,6 +7359,10 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               if (keyPrefixMatch) {
                 const isBirthFamily = /^#\s*(?:HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+(?:DO\s+(?:PARTO|NASCIMENTO)|PERINATAIS)|ANTECEDENTES\s+(?:PERINATAIS|DO\s+PARTO)|PARTO\b|NASCIMENTO\b)/i.test(mainUpper);
                 const isScreeningFamily = /^#\s*TRIAGEM\s+NEONATAL\b/i.test(mainUpper);
+                // Pré-Natal NUNCA herda # Histórico do parto / Capurro / # Triagem neonatal: da Puericultura
+                if ((templateId === 'prenatal' || /CONSULTA DE PRÉ-NATAL/i.test(text)) && (isBirthFamily || isScreeningFamily)) {
+                  continue;
+                }
                 const histBlockInHeader = (headerPart.match(/(#\s*(?:HIST[ÓO]RICO\s+(?:DO\s+PARTO|PERINATAL|NEONATAL)|DADOS\s+(?:DO\s+(?:PARTO|NASCIMENTO)|PERINATAIS)|ANTECEDENTES\s+(?:PERINATAIS|DO\s+PARTO)|PARTO\b|NASCIMENTO\b)[^\n]*(?:\n(?![#\n])[^\n]*)*)/i) || ['', ''])[1];
                 const histHasIntercurrence = /intercorr[êe]ncia(?:s)?(?:\s+neonata(?:l|is))?\s*:\s*(?!nenhuma\b|nega\b|sem\b)\S|\b(?:hipoglicemia|icter[íi]cia|fototerapia|uti\s+neonatal|reanima[çc][ãa]o|parto\s+induzido|hipertens[ãa]o\s+gestacional|diabetes\s+gestacional|sofrimento\s+fetal)\b/i.test(histBlockInHeader);
                 const missingSubs = block.subs.filter(sub => {
@@ -7525,6 +7536,8 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             // Remove qualificadores transitórios soltos em "#" (ex.: "em abandono terapêutico", "sem tratamento", "controle irregular")
             cleanConditionLine = hl
               .replace(/(?:\s*(?:,|—|-|\()|\s+)(?:em\s+(?:abandono\s+terap[êe]utico|uso\s+irregular|acompanhamento\s+irregular)|sem\s+tratamento|com\s+m[áa]\s+ades[ãa]o|controle\s+(?:irregular|inadequado)|descompensad[oa]s?|compensad[oa]s?)\)?\s*$/i, '')
+              .replace(/\s+com\s+ganho\s+ponderal\s+(?:adequado|insuficiente|excessivo)[^\n,)]*$/i, '')
+              .replace(/\s+no\s+per[íi]odo\s*$/i, '')
               .replace(/^(#\s*(?:Previamente\s+h[íi]gid[oa]|Nega\s+comorbidades))\s*\([^)]*\)\s*$/i, '$1')
               .trimEnd();
             const cleanCondTrim = cleanConditionLine.trim();
@@ -7722,8 +7735,43 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
 
       if (templateId === 'prenatal' || /CONSULTA DE PRÉ-NATAL/i.test(text)) {
+        // 1) Remove deterministicamente qualquer bloco de Puericultura (# Histórico do parto / Capurro / # Triagem neonatal:) que tenha vazado para Pré-Natal
+        cleanHeader = cleanHeader.replace(/(?:^|\n)[ \t]*#\s*(?:Hist[óo]rico\s+(?:do\s+parto|perinatal|neonatal)|Dados\s+(?:do\s+(?:parto|nascimento)|perinatais)|Antecedentes\s+(?:perinatais|do\s+parto)|Parto|Nascimento|Triagem\s+neonatal)\b[^\n]*(?:\n[ \t]*(?:-|>>?)[^\n]*)*/gi, '').replace(/\n{3,}/g, '\n\n').trim();
         cleanHeader = normalizeAndDeduplicatePrenatalVaccines(cleanHeader);
         cleanHeader = normalizeAndSortPrenatalSorologias(cleanHeader);
+        // 2) Move comorbidades / fatores de risco "#" não-estruturais posicionados após # MUC:/# Tabagista:/# Alergias: para antes de # TS:
+        const pnLines = cleanHeader.split('\n');
+        const pnBefore = [];
+        const pnRelocated = [];
+        let seenTailStructural = false;
+        for (let pi = 0; pi < pnLines.length; pi++) {
+          const pl = pnLines[pi];
+          const pTr = pl.trim();
+          if (/^#\s*(?:MUC|Tabagis|Ex-?tabagis|Alergia)/i.test(pTr)) {
+            seenTailStructural = true;
+            pnBefore.push(pl);
+            continue;
+          }
+          const isPnStruct = !pTr || !pTr.startsWith('#') || /^##/.test(pTr) || (window.isStructuralHashLine && window.isStructuralHashLine(pTr));
+          if (seenTailStructural && pTr.startsWith('#') && !isPnStruct) {
+            pnRelocated.push(pl);
+            while (pi + 1 < pnLines.length && /^\s*(?:-|>>?)/.test(pnLines[pi + 1])) {
+              pi++;
+              pnRelocated.push(pnLines[pi]);
+            }
+            continue;
+          }
+          pnBefore.push(pl);
+        }
+        if (pnRelocated.length > 0) {
+          const tsIdx = pnBefore.findIndex(l => /^#\s*TS\s*:/i.test(l.trim()));
+          if (tsIdx >= 0) {
+            pnBefore.splice(tsIdx, 0, ...pnRelocated);
+          } else {
+            pnBefore.push(...pnRelocated);
+          }
+          cleanHeader = pnBefore.join('\n');
+        }
       } else if (templateId === 'puericultura' || /CONSULTA DE PUERICULTURA/i.test(text)) {
         // Na Puericultura, NUNCA roda o normalizador de vacinas do Pré-Natal (que criava "- atualizado: Pendente"!)
         cleanHeader = cleanHeader.replace(/^\s*-\s*atualizad[oa]s?\s*:\s*pendente\s*\n?/gim, '');
@@ -8565,11 +8613,28 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     const conversationalMarkerRe = /\b(?:mim|eu|voc[êe]|a\s+gente|n[óo]s|a[íi]|daqui|ali|n[ée]|t[áa]|pra|pro|s[óo]\s+peg(?:ar|ando)|pegando|pegar\s+(?:as?\s+)?receitas?|receitas?\s+novas?|n[ãa]o\s+lembr[ao]|n[ãa]o\s+sei|esquec[ie]|acabou\s+o\s+rem[ée]dio|precisa\s+renovar|vou\s+pegar|t[ôo]\s+tomando|toma\s+quando\s+lembra|(?:boa|m[áa]|baixa)\s+ades[ãa]o|ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)|aham|uhum|tipo\s+assim|doutor(?:a)?)\b/i;
     const drugSuffixCapRe = /^[A-ZÀ-Ý][a-zà-ÿ]{4,}(?:ina|ol|il|am|ato|ona|ida|ano|eno|ium|ex|ax|oz|an|in)$/;
 
+    const extractMucDedupKey = (phrase) => {
+      const words = String(phrase || '')
+        .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      const skipSet = new Set(['o', 'a', 'os', 'as', 'de', 'da', 'do', 'uso', 'medicacao', 'medicamento', 'remedio', 'acido', 'cloridrato', 'sulfato', 'maleato', 'succinato', 'tartarato', 'fumarato', 'besilato', 'nitrato', 'carbonato', 'dipropionato', 'insulina']);
+      return words.find(w => w.length >= 3 && !skipSet.has(w) && !/^\d/.test(w)) || words.find(w => w.length >= 3) || '';
+    };
+    const seenMucKeys = new Set();
     const kept = [];
     for (const rawItem of splitMucItemsSafely(raw)) {
       let item = rawItem
         .replace(/^(?:(?:Boa|M[áa]|Baixa)\s+)?Ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)(?:\s+(?:ao\s+tratamento|medicamentosa|aos\s+medicamentos))?\s*(?:[,;.\-–]\s*)?/i, '')
         .trim();
+      if (!item) continue;
+      if (/^(?:e\s+)?(?:oriento|solicito|encaminho|emito|agendo|retorno|parabenizo|mantenho)\b|\boriento\s+a\s+manuten[çc][ãa]o\b/i.test(item)) {
+        continue;
+      }
+      item = item.replace(/,?\s*(?:e\s+)?(?:oriento|solicito|encaminho|emito|parabenizo)\b[\s\S]*$/i, '').replace(/[,;.\s]+$/, '').trim();
       if (!item) continue;
       item = standardizeSpokenPosology(item);
 
@@ -8586,6 +8651,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       }
       if (/^(?:boa|m[áa]|baixa)\s+ades[ãa]o\b|^ades[ãa]o\s+(?:regular|irregular|adequada|parcial|boa)\b/i.test(item)) {
         continue;
+      }
+      const dedupKey = extractMucDedupKey(item);
+      if (dedupKey) {
+        if (seenMucKeys.has(dedupKey)) continue;
+        seenMucKeys.add(dedupKey);
       }
       kept.push(item);
     }

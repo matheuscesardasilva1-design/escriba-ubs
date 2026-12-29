@@ -577,7 +577,7 @@ window.areMedicalConditionsEquivalent = function(a, b) {
 // EXTRATOR E ESTRUTURADOR DETERMINÍSTICO DA EVOLUÇÃO ANTERIOR (BLINDAGEM DE #,
 // SUB-ITENS "-", IG POR ECO, VACINAS, SOROLOGIAS E HISTÓRICO DE EXAMES)
 // ============================================================================
-window.parsePreviousConsultationData = function(prevRawText) {
+window.parsePreviousConsultationData = function(prevRawText, options = {}) {
   const raw = String(prevRawText || '').trim();
   if (!raw) return null;
 
@@ -989,6 +989,13 @@ window.parsePreviousConsultationData = function(prevRawText) {
   const extractPerinatalFallbackFromText = (sourceText) => {
     const src = String(sourceText || '');
     if (!src.trim()) return;
+    if (options && options.templateId && options.templateId !== 'puericultura') return;
+    // Bloqueia qualquer extração de Capurro / Histórico do parto em evoluções de Pré-Natal ou sem contexto pediátrico/puericultura
+    if (/\bCONSULTA\s+DE\s+PR[ÉE]-?NATAL\b|#\s*G\d{1,2}\s*P[VC]|#\s*IG\s+\d{1,2}\+\d+\s+POR\s+ECO|#\s*TOXO\s*:|#\s*SOROLOGIAS\s*:|\b(?:DUM|AU|BCF|MF|DU)\s*:/i.test(src)) return;
+    if (!(options && options.templateId === 'puericultura')
+      && !/\b(?:CONSULTA\s+DE\s+PUERICULTURA|puericultura|lactente|rec[ée]m-?nascido|capurro|apgar|peso\s+ao\s+nascer|\bpn\s*:?\s*\d|nascid[oa]\s+de\s+parto|nasceu\s+(?:pesando|medindo|com)|triagem\s+neonatal|teste\s+d[ao]\s+(?:pezinho|olhinho|orelhinha|cora[çc][ãa]ozinho|linguinha)|\beoa\b|\btrv\b|aleitamento\s+materno|f[óo]rmula\s+infantil|fontanela)\b/i.test(src)) {
+      return;
+    }
 
     const normSubKey = (s) => String(s || '')
       .toLowerCase()
@@ -1214,6 +1221,8 @@ window.parsePreviousConsultationData = function(prevRawText) {
       .replace(/^(?:Hip[óo]tese(?:s)?(?:\s+diagn[óo]stica[s]?)?|Diagn[óo]stico(?:s)?|Comorbidades?|Antecedentes?(?:\s+pessoais)?|Lista\s+de\s+problemas|Patologias?)\s*:\s*/i, '')
       .replace(/\s*\((?:CID(?:-1[01])?|CIAP(?:-2)?)[^)]*\)/gi, '')
       .replace(/(?:\s*(?:,|—|–|-|\()|\s+)(?:compensad[oa]s?|descompensad[oa]s?|controlad[oa]s?|n[ãa]o\s+controlad[oa]s?|controle\s+[^\n,)]+|em\s+(?:abandono\s+terap[êe]utico|tratamento|acompanhamento|investiga[çc][ãa]o|remiss[ãa]o|uso\s+(?:de|irregular)|ajuste|seguimento)[^\n,)]*|sem\s+tratamento|com\s+m[áa]\s+ades[ãa]o|est[áa]vel|inst[áa]vel|em\s+melhora|resolvida|sem\s+controle|de\s+longa\s+data)\)?\.?\s*$/i, '')
+      .replace(/\s+com\s+ganho\s+ponderal\s+(?:adequado|insuficiente|excessivo)[^\n,)]*$/i, '')
+      .replace(/\s+no\s+per[íi]odo\s*$/i, '')
       .replace(/\.+$/, '')
       .trim();
 
@@ -1335,6 +1344,7 @@ window.extractMucModificationDirectives = function(sourceText, options = {}) {
     }
     return str
       .replace(/\s+(?:devido\s+[àa]|por\s+conta\s+de|em\s+raz[ãa]o\s+de|por\s+intoler[âa]ncia|por\s+efeito|por\s+tosse|para\s+(?:melhor|controle|otimiza[çc][ãa]o)|em\s+virtude\s+de)\b[\s\S]*$/i, '')
+      .replace(/,?\s*(?:\be\s+)?(?:oriento|orienta[çc][ãa]o|mantenho|manuten[çc][ãa]o|solicito|encaminho|retorno|agendo|forne[çc]o|entrego|refor[çc]o|explico|emito|prescrevo|inicio|introduzo|suspendo|parabenizo)\b[\s\S]*$/i, '')
       .replace(/[.,;:]+$/, '')
       .trim();
   };
@@ -1419,12 +1429,13 @@ window.extractMucModificationDirectives = function(sourceText, options = {}) {
         // 5. Início de medicação de uso contínuo na conduta anterior (jamais antibióticos/sintomáticos de curto prazo)
         const startContMatch = clause.match(/^(?:Inicio|Introduzo|Associo|Prescrevo)\s+(?:uso\s+cont[íi]nuo\s+de\s+)?([A-Za-zÀ-ÿ][^\n.;!?]{3,95})/i);
         if (startContMatch
+          && !(/\b(?:mantenho|manuten[çc][ãa]o|renovo|renova[çc][ãa]o)\b/i.test(clause) && !/^(?:Inicio|Introduzo|Associo)\b/i.test(clause))
           && !/\b(?:por\s+\d+\s*(?:dias?|semanas?)|durante\s+\d+\s*(?:dias?|semanas?)|se\s+(?:dor|febre|crise|n[áa]usea|v[ôo]mito|tosse|falta)|em\s+caso\s+de|dose\s+[úu]nica|ampolas?|soro\s+de\s+reidrata|lavagem\s+nasal|repelente|atestado|laudo|exame)\b/i.test(clause)) {
           const isExplicitContinuous = /\b(?:uso\s+cont[íi]nuo|continuamente|para\s+controle\s+cr[ôo]nico)\b/i.test(clause);
           const isChronicClass = /\b(?:losartana|enalapril|captopril|valsartana|anlodipino|hidroclorotiazida|hctz|clortalidona|furosemida|espironolactona|atenolol|metoprolol|carvedilol|propranolol|metformina|glifage|gliclazida|glibenclamida|dapagliflozina|empagliflozina|insulina|nph|sinvastatina|atorvastatina|rosuvastatina|ciprofibrato|fenofibrato|levotiroxina|puran|aas\b|clopidogrel|alopurinol|sertralina|escitalopram|fluoxetina|citalopram|amitriptilina|trazodona|donaren|valproato|acido\s+valproico|carbamazepina|risperidona|aripiprazol|quetiapina|olanzapina|haloperidol|carbonato\s+de\s+litio|budesonida|beclometasona|clenil|formoterol|alenia|tiotropio|pantoprazol|omeprazol|colecalciferol|mecobalamina|ad-?til|endofer|neutrofer|sulfato\s+ferroso|acido\s+folico)\b/i.test(clause);
           if (isExplicitContinuous || isChronicClass) {
             const medEntry = cleanDrugPhrase(startContMatch[1]);
-            if (medEntry.length >= 3) {
+            if (medEntry.length >= 3 && !/\b(?:oriento|solicito|encaminho|emito|agendo|retorno|parabenizo)\b/i.test(medEntry)) {
               out.continuousAdditions.push(medEntry);
               out.hasChanges = true;
             }
@@ -1455,7 +1466,10 @@ window.applyMucDirectivesToMucString = function(mucValueStr, directives) {
 
   let items = (!raw || /^(?:nega|nenhum|nenhuma|sem\s+medica[çc][õo]es?)\.?$/i.test(raw))
     ? []
-    : raw.split(/\s*;\s*|\s*,(?!\d)\s*(?=[A-Za-zÀ-ÿ])/).map(s => s.trim()).filter(Boolean);
+    : raw.split(/\s*;\s*|\s*,(?!\d)\s*(?=[A-Za-zÀ-ÿ])/).map(s => s.trim()).filter(Boolean)
+      .filter(it => !/^(?:e\s+)?(?:oriento|solicito|encaminho|emito|agendo|retorno|parabenizo|mantenho)\b|\boriento\s+a\s+manuten[çc][ãa]o\b/i.test(it))
+      .map(it => it.replace(/,?\s*(?:e\s+)?(?:oriento|solicito|encaminho|emito|parabenizo)\b[\s\S]*$/i, '').replace(/[,;.\s]+$/, '').trim())
+      .filter(Boolean);
 
   for (const rep of (directives.replacements || [])) {
     const oldKey = extractDrugKey(rep.oldDrug);
@@ -1487,6 +1501,15 @@ window.applyMucDirectivesToMucString = function(mucValueStr, directives) {
       items.push(addMed);
     }
   }
+
+  const seenMucKeys = new Set();
+  items = items.filter(it => {
+    const k = extractDrugKey(it);
+    if (!k) return true;
+    if (seenMucKeys.has(k)) return false;
+    seenMucKeys.add(k);
+    return true;
+  });
 
   if (items.length === 0) {
     return /^(?:nega|nenhum)/i.test(raw) ? raw : '';
@@ -1553,7 +1576,7 @@ Responda APENAS com a transcrição literal completa do início ao fim do áudio
 window.buildMedicalEvolutionPrompt = function(templateObj, quickNotes, zScoreSummary, hasExamFiles, previousEvolutionContext, previousConsultationText, preTranscribedExamsText, soapSubtypeHeader, hasPreTranscribedAudio = false, patientAge = '', patientSex = '', vdVisitDate = '', transcriptionSource = 'gemini', isPosteriorFlag = false, posteriorDateStr = '') {
   const todayStr = new Date().toLocaleDateString('pt-BR');
   const notesExamDetection = window.detectExamsInText(quickNotes);
-  const parsedPrev = window.parsePreviousConsultationData(previousConsultationText);
+  const parsedPrev = window.parsePreviousConsultationData(previousConsultationText, { templateId: templateObj && templateObj.id });
   const isPrenatalTemplate = templateObj.id === 'prenatal';
   const effectivePatientSex = isPrenatalTemplate ? 'F' : (patientSex || '');
   const isPuericulturaTemplate = templateObj.id === 'puericultura';
