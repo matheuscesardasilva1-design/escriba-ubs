@@ -2929,13 +2929,26 @@
       cursor = end;
     }
 
+    const DIARIZE_TOTAL_BUDGET_MS = 45000;
+    const diarizeStartedAt = Date.now();
     const outChunks = [];
     for (let idx = 0; idx < chunks.length; idx++) {
+      if (cancelSignal?.aborted) throw createUserCancelledError();
       const origChunk = chunks[idx];
       if (!origChunk) continue;
       if (hasTranscriptSpeakerLabels(origChunk)) {
         outChunks.push(origChunk);
         continue;
+      }
+      const remainingBudget = DIARIZE_TOTAL_BUDGET_MS - (Date.now() - diarizeStartedAt);
+      if (remainingBudget < 8000) {
+        pushTechnicalError('diarize-skip', `Orçamento de 45s esgotado no bloco ${idx + 1}/${chunks.length} — seguindo direto para Etapa 2`);
+        outChunks.push(...chunks.slice(idx).filter(Boolean));
+        break;
+      }
+      if (onProgressMilestone) {
+        const diarizePct = 57 + Math.round((idx / Math.max(1, chunks.length)) * 5);
+        onProgressMilestone(diarizePct, `🗣️ Identificando falas (${idx + 1}/${chunks.length})...`);
       }
       const isMonoDictation = contextInfo?.templateId === 'ditado_tecnico';
       const sysText = `Você é um editor médico especialista em diarização de consultas clínicas em português (SUS/APS).
@@ -2960,12 +2973,17 @@ REGRAS INVIOLÁVEIS:
       };
 
       try {
-        const res = await callGeminiWithFallbackAndRetry(body, apiKey, null, {
+        const res = await callGeminiWithFallbackAndRetry(body, apiKey, (statusMsg) => {
+          if (onProgressMilestone) {
+            onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
+          }
+        }, {
+          stage: 'stage2',
           disableThinking: true,
-          allowGemmaFallback: true,
+          allowGemmaFallback: false,
           maxRounds: 1,
-          fastTimeoutMs: 45000,
-          overallTimeoutMs: 90000,
+          fastTimeoutMs: 20000,
+          overallTimeoutMs: Math.min(35000, remainingBudget),
           signal: cancelSignal
         });
         let candidate = extractGeminiCandidateText(res.responseJson)
@@ -2986,7 +3004,9 @@ REGRAS INVIOLÁVEIS:
         }
       } catch (diarizeErr) {
         if (diarizeErr?.isUserCancelled || cancelSignal?.aborted) throw diarizeErr;
-        outChunks.push(origChunk);
+        pushTechnicalError('diarize-skip', `Bloco ${idx + 1}/${chunks.length}: ${String(diarizeErr?.message || diarizeErr).slice(0, 100)}`);
+        outChunks.push(...chunks.slice(idx).filter(Boolean));
+        break;
       }
     }
 
@@ -5037,7 +5057,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       preferFullModel: true,
       disableThinking: isFreeDictation,
       thinkingBudget: stage2ThinkingBudget || undefined,
-      fastTimeoutMs: 95000,
+      fastTimeoutMs: 55000,
       overallTimeoutMs: 210000,
       signal: cancelSignal
     });
@@ -5223,7 +5243,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             if (onProgressMilestone) {
               onProgressMilestone(null, null, statusMsg.replace(/^⚡\s*Estruturando\s*/i, '').replace(/^\(|\)\.\.\.$/g, ''));
             }
-          }, { stage: 'stage2', preferFullModel: true, thinkingBudget: 1024, fastTimeoutMs: 95000, overallTimeoutMs: 210000, signal: cancelSignal });
+          }, { stage: 'stage2', preferFullModel: true, thinkingBudget: 1024, fastTimeoutMs: 55000, overallTimeoutMs: 210000, signal: cancelSignal });
           if (expandRes.usedLiteFallback && expandRes.modelUsed) stage2LiteModelUsed = expandRes.modelUsed;
           const expandRaw = extractGeminiCandidateText(expandRes.responseJson);
           const expandParsed = parseGeminiEvolutionResponse(expandRaw);
@@ -10020,6 +10040,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             }
             if (networkErr && networkErr.name === 'AbortError') {
               sawTransientFailure = true;
+              modelCooldownUntil[currentKey.slice(-8) + '|' + model] = Date.now() + 180000;
               lastError = new Error(`Tempo limite excedido em ${formatModelName(model)}${keyTag}, alternando automaticamente...`);
               pushTechnicalError('gemini-attempt', `${stage} ${model}${keyTag} AbortError (timeout)`);
               if (onStatusUpdate) onStatusUpdate(`⚡ Alternando (${formatModelName(model)}${keyTag} demorou)...`);
@@ -10127,7 +10148,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
               if (cancelSignal.aborted) throw createUserCancelledError();
               cancelSignal.addEventListener('abort', onGemmaExternalAbort, { once: true });
             }
-            const gemmaTimeoutId = setTimeout(() => gemmaAbortCtrl.abort(), 60000);
+            const gemmaTimeoutId = setTimeout(() => gemmaAbortCtrl.abort(), 45000);
             let res;
             try {
               res = await fetch(url, {

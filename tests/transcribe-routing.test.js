@@ -439,6 +439,14 @@
     assert(/const gemmaAbortCtrl = new AbortController\(\);/.test(appSource), 'Fallback Gemma 4 deve ter timeout via AbortController');
   });
 
+  // 12. Cooldown em AbortError + teto de 45s na diarização + failover rápido na Etapa 2
+  test('Timeout aplica cooldown no modelo e diarização possui teto de 45s sem travar Etapa 2', () => {
+    assert(/networkErr\.name === 'AbortError'[\s\S]{0,180}modelCooldownUntil\[currentKey\.slice\(-8\) \+ '\|' \+ model\] = Date\.now\(\) \+ 180000;/.test(appSource), 'AbortError deve aplicar cooldown de 180s no modelo/chave');
+    assert(/const DIARIZE_TOTAL_BUDGET_MS = 45000;/.test(appSource), 'attributeSpeakersToUnlabeledTranscript deve definir DIARIZE_TOTAL_BUDGET_MS = 45000');
+    assert(/stage:\s*'stage2',\s*disableThinking:\s*true,\s*allowGemmaFallback:\s*false/.test(appSource), 'Diarização não deve usar fallback Gemma 4 e deve marcar stage2 sem thinking');
+    assert(/thinkingBudget:\s*stage2ThinkingBudget \|\| undefined,\s*fastTimeoutMs:\s*55000/.test(appSource), 'Chamada principal da Etapa 2 deve usar fastTimeoutMs: 55000');
+  });
+
   const total = passed + failed;
   console.log(`\nResultado: ${passed}/${total} PASS`);
   if (failed > 0) exitWithCode(1);
