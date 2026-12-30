@@ -1530,15 +1530,23 @@
 
     try {
       const parts = [];
+      let cumulativeInlineBytes = 0;
       for (const exam of state.pendingExamFiles) {
         if (exam.blob && exam.blob.size > 0) {
           const mime = exam.mimeType || 'application/pdf';
-          if (exam.blob.size > 15 * 1024 * 1024) {
+          if (shouldUseGeminiFileApiForBlob(exam.blob.size) || (cumulativeInlineBytes + exam.blob.size > 12 * 1024 * 1024)) {
+            if (liveEditor && liveEditor.value.startsWith('⏳')) {
+              liveEditor.value = `⏳ [${examPct}%] Enviando anexo grande (${exam.name || 'exame'}) para o servidor Google...`;
+            }
             const fileUri = await uploadLargeFileToGeminiFileAPI(exam.blob, mime, apiKey);
+            if (!fileUri) {
+              throw new Error(`Falha ao enviar o anexo "${exam.name || 'exame'}" para o servidor Google.`);
+            }
             parts.push({ fileData: { mimeType: mime, fileUri } });
           } else {
             const base64Doc = await blobToBase64(exam.blob);
             parts.push({ inlineData: { mimeType: mime, data: base64Doc } });
+            cumulativeInlineBytes += exam.blob.size;
           }
         }
       }
@@ -1550,13 +1558,33 @@
         generationConfig: { temperature: 0.1 }
       };
 
-      const { responseJson } = await callGeminiWithFallbackAndRetry(requestBody, apiKey);
+      const onExamStatus = (msg) => {
+        if (!msg) return;
+        if (liveEditor && liveEditor.value.startsWith('⏳')) {
+          liveEditor.value = `⏳ [${examPct}%] ${msg}`;
+        }
+        if (btnNow && btnNow.disabled) btnNow.textContent = `⏳ ${examPct}% ${msg.slice(0, 28)}`;
+        if (btnNotesNow && btnNotesNow.disabled) btnNotesNow.textContent = `⏳ ${examPct}% ${msg.slice(0, 28)}`;
+      };
+
+      const { responseJson } = await callGeminiWithFallbackAndRetry(requestBody, apiKey, onExamStatus, {
+        stage: 'stage2',
+        preferFullModel: true,
+        disableThinking: true,
+        fastTimeoutMs: 45000,
+        overallTimeoutMs: 180000,
+        maxRounds: 2,
+        allowGemmaFallback: !hasAttachedFiles
+      });
       clearInterval(examTimer);
       // SEGURANÇA ENTRE PACIENTES: se o médico já limpou ou mudou para outro atendimento enquanto a IA lia o exame, descarta a resposta atrasada!
       if (reqEpoch !== consultationFormEpoch) {
         return;
       }
       let rawExamText = extractGeminiCandidateText(responseJson);
+      if (!rawExamText || rawExamText.trim().length < 3) {
+        throw new Error('A IA não retornou texto legível deste exame. Tente novamente ou verifique se o PDF/foto está nítido.');
+      }
       rawExamText = fixBrazilianMedicationSpelling(rawExamText);
       state.rawPreTranscribedExamsText = rawExamText;
 
@@ -1580,6 +1608,7 @@
       showToast('🧪 100% — Exames formatados na hora! Você já pode ler/copiar e eles entrarão em EXAMES COMPLEMENTARES.');
     } catch (err) {
       clearInterval(examTimer);
+      pushTechnicalError('instant-exam', err?.message || err);
       if (liveEditor) liveEditor.value = `⚠️ Erro ao formatar exames: ${err.message}`;
     } finally {
       clearInterval(examTimer);
@@ -9515,7 +9544,9 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     STAGE1_SILENCE_SENTINEL,
     STAGE1_TRANSCRIBE_MODELS,
     STAGE2_PRIMARY_MODELS,
-    LITE_EMERGENCY_MODELS
+    LITE_EMERGENCY_MODELS,
+    getTelessaudeSlug,
+    extractRelevantProtocolSection
   };
 
   async function callGeminiLiveWebSocket(requestBody, apiKey, modelName, onStatusUpdate, cancelSignal = null) {
@@ -9774,7 +9805,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       // Descobre os modelos ativos em TODAS as chaves salvas em paralelo e monta uma fila unificada por QUALIDADE DE MODELO + BALANCEAMENTO DE CHAVES:
       // - Etapa 1: *-transcribe (gemini-transcribe-1 -> gemini-3.5-transcribe) -> principais -> *-lite apenas como último degrau
       // - Etapa 2: principais (Hydrogen, Flash 3.x/2.5, Helium) -> *-lite apenas como último degrau
-      const stage = options.stage || (hasAudioInBody && !options.preferFullModel ? 'stage1' : 'stage2');
+      const stage = options.stage === 'stage1' ? 'stage1' : 'stage2';
       const perKeyModels = await Promise.all(
         keysToTry.map((k, idx) => invalidKeyIndices.has(idx) ? Promise.resolve([]) : getActiveGeminiModels(k, { ...options, stage }))
       );
@@ -10403,9 +10434,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
     'plástica': 'protocolo-de-cirurgia-plastica'
   };
 
+  const stripAccentsLower = (s) => String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
   function getTelessaudeSlug(especialidade) {
-    const norm = String(especialidade || '').toLowerCase();
-    for (const [key, slug] of Object.entries(TELESSAUDE_SLUG_MAP)) {
+    const norm = stripAccentsLower(especialidade);
+    const entries = Object.entries(TELESSAUDE_SLUG_MAP)
+      .map(([key, slug]) => [stripAccentsLower(key), slug])
+      .sort((a, b) => b[0].length - a[0].length);
+    for (const [key, slug] of entries) {
       if (norm.includes(key)) return slug;
     }
     return null;
@@ -10453,31 +10492,46 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
 
   function extractRelevantProtocolSection(fullProtocolText, caseEvidenceText, directCondition = '') {
     if (!fullProtocolText || fullProtocolText.length < 5000) return fullProtocolText;
-    const normCase = String(caseEvidenceText || '').toLowerCase();
-    const normDirect = String(directCondition || '').toLowerCase().trim();
+    const normCase = stripAccentsLower(caseEvidenceText || '');
+    const normDirect = stripAccentsLower(directCondition || '').trim();
 
     // Divide pelos blocos "Protocolo X –"
     const chunks = fullProtocolText.split(/(?=\bProtocolo\s+\d+\s*[-–])/i);
     if (chunks.length <= 1) {
-      return fullProtocolText.slice(0, 50000);
+      return fullProtocolText.slice(0, 28000);
     }
 
     const matchingChunks = [];
-    const directWords = normDirect.match(/[a-záàâãéèêíïóôõöúçñ]{3,}/gi) || [];
+    const directWords = normDirect.match(/[a-z]{3,}/g) || [];
+    const directStopWords = new Set(['investigacao', 'suspeita', 'quadro', 'caso', 'para', 'com', 'sem', 'por', 'dos', 'das', 'que']);
+    const titleStopWords = new Set(['protocolo', 'adulto', 'pediatrico', 'condicoes', 'clinicas', 'necessidade', 'encaminhamento', 'servico', 'urgencia']);
 
     for (const chunk of chunks) {
-      if (!chunk.trim()) continue;
-      const firstLines = chunk.slice(0, 400).toLowerCase();
-      const titleWords = firstLines.match(/[a-záàâãéèêíïóôõöúçñ]{3,}/gi) || [];
-      const relevantWords = titleWords.filter(w => !['protocolo', 'adulto', 'pediatrico', 'condicoes', 'clinicas', 'necessidade', 'encaminhamento', 'servico', 'urgencia'].includes(w));
+      const trimmed = chunk.trim();
+      if (!trimmed) continue;
+      const firstLinesRaw = trimmed.slice(0, 400);
+      const firstLines = stripAccentsLower(firstLinesRaw);
+      const chunkNorm = stripAccentsLower(trimmed);
+
+      const hasDescMin = /conteudo\s+descritivo\s+minimo/.test(chunkNorm);
+      const hasClinicalCond = /condicoes\s+clinicas\s+que\s+indicam|condicoes\s+clinicas/.test(chunkNorm);
+
+      // Ignora entradas de Sumário (pontilhado "......") e linhas curtas de changelog/índice
+      if (/\.{4,}/.test(firstLinesRaw)) continue;
+      if (trimmed.length < 450 && !hasDescMin && !hasClinicalCond) continue;
+
+      const titleWords = firstLines.match(/[a-z]{3,}/g) || [];
+      const relevantWords = titleWords.filter(w => !titleStopWords.has(w));
 
       let score = 0;
 
-      // 1. Super bônus para condição/motivo específico digitado pelo médico
+      // 1. Super bônus para condição/motivo específico digitado pelo médico (título + corpo)
       for (const dw of directWords) {
-        if (['investigacao', 'suspeita', 'quadro', 'caso', 'para', 'com'].includes(dw)) continue;
+        if (directStopWords.has(dw)) continue;
         if (firstLines.includes(dw)) {
-          score += 30; // Prioridade máxima absoluta na busca direta!
+          score += 30;
+        } else if (chunkNorm.includes(dw)) {
+          score += 8;
         }
       }
 
@@ -10488,22 +10542,23 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         }
       }
 
-      if (score > 0 && /conte[úu]do\s+descritivo\s+m[íi]nimo/i.test(chunk)) {
-        score += 5;
+      // 3. Forte preferência por capítulos reais completos (com critérios e conteúdo descritivo mínimo)
+      if (score > 0 && (hasDescMin || /condicoes\s+clinicas\s+que\s+indicam/.test(chunkNorm))) {
+        score += 25;
       }
 
       if (score > 0) {
-        matchingChunks.push({ chunk, score });
+        matchingChunks.push({ chunk: trimmed, score });
       }
     }
 
     if (matchingChunks.length > 0) {
       matchingChunks.sort((a, b) => b.score - a.score);
-      const topTexts = matchingChunks.slice(0, 2).map(m => m.chunk.trim());
-      return topTexts.join('\n\n---\n\n');
+      const topTexts = matchingChunks.slice(0, 2).map(m => m.chunk);
+      return topTexts.join('\n\n---\n\n').slice(0, 28000);
     }
 
-    return fullProtocolText.slice(0, 50000);
+    return fullProtocolText.slice(0, 28000);
   }
 
   function cleanReferralOutputText(rawText) {
@@ -10572,7 +10627,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
                 console.warn('Whisper Local no encaminhamento ao vivo falhou, usando fallback Gemini:', wLiveErr);
               }
             }
-            if (!liveWhisperTranscript && partialBlob.size <= 15 * 1024 * 1024) {
+            if (!liveWhisperTranscript && partialBlob.size <= GEMINI_INLINE_AUDIO_MAX_BYTES) {
               const cleanMime = normalizeAudioMimeType(partialBlob, '');
               const b64 = await blobToBase64(partialBlob);
               liveAudioPart = { inlineData: { mimeType: cleanMime, data: b64 } };
@@ -10627,8 +10682,11 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       let responseJson;
       try {
         ({ responseJson } = await callGeminiWithFallbackAndRetry(requestBody, apiKey, onLiveRefStatus, {
+          stage: 'stage2',
+          preferFullModel: true,
           maxRounds: 1,
           fastTimeoutMs: 45000,
+          overallTimeoutMs: 120000,
           disableThinking: true,
           allowGemmaFallback: Boolean(liveWhisperTranscript || !liveAudioPart)
         }));
@@ -10639,16 +10697,43 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
             contents: [{ role: 'user', parts: [{ text: prompt }] }],
             generationConfig: { temperature: 0.15, maxOutputTokens: 8192 }
           };
-          ({ responseJson } = await callGeminiWithFallbackAndRetry(textOnlyBody, apiKey, onLiveRefStatus, { maxRounds: 1, fastTimeoutMs: 35000, disableThinking: true, allowGemmaFallback: true }));
+          ({ responseJson } = await callGeminiWithFallbackAndRetry(textOnlyBody, apiKey, onLiveRefStatus, {
+            stage: 'stage2',
+            preferFullModel: true,
+            maxRounds: 1,
+            fastTimeoutMs: 40000,
+            overallTimeoutMs: 120000,
+            disableThinking: true,
+            allowGemmaFallback: true
+          }));
         } else {
           throw audioRefErr;
         }
       }
-      const refText = cleanReferralOutputText(extractGeminiCandidateText(responseJson));
+      let refText = cleanReferralOutputText(extractGeminiCandidateText(responseJson));
+      const looksLikeReferral = /JUSTIFICATIVA|ENQUADRAMENTO|PEND[ÊE]NCIAS|Patologias\s*\/\s*Comorbidades|Medica[çc][õo]es\s+em\s+uso/i.test(refText);
+      if (liveAudioPart && !looksLikeReferral) {
+        const textOnlyBody = {
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.15, maxOutputTokens: 8192 }
+        };
+        const fallbackResp = await callGeminiWithFallbackAndRetry(textOnlyBody, apiKey, onLiveRefStatus, {
+          stage: 'stage2',
+          preferFullModel: true,
+          maxRounds: 1,
+          fastTimeoutMs: 40000,
+          overallTimeoutMs: 120000,
+          disableThinking: true,
+          allowGemmaFallback: true
+        });
+        responseJson = fallbackResp.responseJson;
+        refText = cleanReferralOutputText(extractGeminiCandidateText(responseJson));
+      }
       if (editor) editor.value = refText;
       addDailyTokenUsage(responseJson?.usageMetadata?.totalTokenCount || 800);
       showToast(`🏛️ Encaminhamento (${especialidade}) gerado durante o atendimento!`);
     } catch (err) {
+      pushTechnicalError('live-referral', err?.message || err);
       alert('Erro ao gerar encaminhamento durante a consulta: ' + err.message);
     } finally {
       if (btn) {
@@ -10736,7 +10821,18 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         generationConfig: { temperature: 0.15, maxOutputTokens: 65536 }
       };
 
-      const { responseJson } = await callGeminiWithFallbackAndRetry(requestBody, apiKey);
+      const onRefStatus = (msg) => {
+        if (btnGenerate && msg) btnGenerate.textContent = `⏳ ${msg}`;
+      };
+      const { responseJson } = await callGeminiWithFallbackAndRetry(requestBody, apiKey, onRefStatus, {
+        stage: 'stage2',
+        preferFullModel: true,
+        disableThinking: true,
+        allowGemmaFallback: true,
+        fastTimeoutMs: 45000,
+        overallTimeoutMs: 180000,
+        maxRounds: 2
+      });
       const rawRefText = extractGeminiCandidateText(responseJson);
       const refText = cleanReferralOutputText(rawRefText);
       const tokens = responseJson?.usageMetadata?.totalTokenCount || 800;
@@ -10780,6 +10876,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       await refreshQueueSidebar();
       showToast(`🏛️ Encaminhamento #${consult.referrals.length} (${especialidade}) salvo com protocolo TelessaúdeRS!`);
     } catch (err) {
+      pushTechnicalError('state-referral', err?.message || err);
       alert('Erro ao gerar encaminhamento: ' + err.message);
     } finally {
       if (btnGenerate) {
@@ -10839,7 +10936,17 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.15, maxOutputTokens: 65536 }
       };
-      const { responseJson } = await callGeminiWithFallbackAndRetry(requestBody, apiKey);
+      const { responseJson } = await callGeminiWithFallbackAndRetry(requestBody, apiKey, (msg) => {
+        if (btn && msg) btn.textContent = `⏳ ${msg}`;
+      }, {
+        stage: 'stage2',
+        preferFullModel: true,
+        disableThinking: true,
+        allowGemmaFallback: true,
+        fastTimeoutMs: 45000,
+        overallTimeoutMs: 180000,
+        maxRounds: 2
+      });
       const improvedText = cleanReferralOutputText(extractGeminiCandidateText(responseJson));
 
       if (!improvedText || improvedText.length < 40) {
@@ -10860,6 +10967,7 @@ FLUXO COGNITIVO OBRIGATÓRIO ANTES DE ESCREVER:
       renderSavedReferralsForConsultation(consult);
       showToast('✨ Encaminhamento melhorado e enriquecido com sucesso!');
     } catch (err) {
+      pushTechnicalError('improve-referral', err?.message || err);
       alert('Erro ao melhorar encaminhamento: ' + err.message);
     } finally {
       if (btn) {

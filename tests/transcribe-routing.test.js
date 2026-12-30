@@ -447,6 +447,33 @@
     assert(/thinkingBudget:\s*stage2ThinkingBudget \|\| undefined,\s*fastTimeoutMs:\s*55000/.test(appSource), 'Chamada principal da Etapa 2 deve usar fastTimeoutMs: 55000');
   });
 
+  // 13. Exames instantâneos e encaminhamentos sempre em stage2 + busca TelessaúdeRS sem acentos e ignorando sumário
+  test('Exames ao vivo e encaminhamentos usam stage2 explícito e TelessaúdeRS ignora sumário/acentos', () => {
+    assertEqual(api.getTelessaudeSlug('Cirurgia plastica'), 'protocolo-de-cirurgia-plastica', 'Deve localizar slug mesmo sem acento');
+    assertEqual(api.getTelessaudeSlug('Oftalmologia pediatrica'), 'protocolo-de-oftalmologia-pediatrica', 'Especialidade pediátrica deve vencer genérica');
+
+    const filler = 'texto introdutório do manual '.repeat(250);
+    const mockProtocol = [
+      filler,
+      'Protocolo 1 – Cardiopatia Isquêmica ............................ 12',
+      'Protocolo 2 – Insuficiência Cardíaca ........................... 20',
+      'Protocolo 2 – Insuficiência Cardíaca: atualização de critérios no resumo.',
+      'Protocolo 2 – Insuficiência Cardíaca\nCondições clínicas que indicam necessidade de encaminhamento: pacientes com dispneia aos esforços e fração de ejeção reduzida após tratamento otimizado.\nConteúdo descritivo mínimo que o encaminhamento deve ter: ecocardiograma recente, classe NYHA, medicações em uso contínuo com doses e função renal.\n' + 'detalhe '.repeat(120),
+      'Protocolo 5 – Hipertensão Arterial Sistêmica\nCondições clínicas que indicam necessidade de encaminhamento: HAS resistente.\nConteúdo descritivo mínimo: MRPA e medicações.\n' + 'info '.repeat(120)
+    ].join('\n\n');
+
+    const picked = api.extractRelevantProtocolSection(mockProtocol, 'paciente com has e dispneia', 'insuficiencia cardiaca');
+    assert(picked.indexOf('Conteúdo descritivo mínimo que o encaminhamento deve ter: ecocardiograma recente') !== -1, 'Deve retornar o capítulo completo de Insuficiência Cardíaca');
+    assert(!/\.{4,}/.test(picked), 'Não deve selecionar linha de sumário pontilhado');
+    assert(picked.indexOf('atualização de critérios no resumo.') === -1, 'Não deve selecionar changelog curto');
+
+    assert(/const stage = options\.stage === 'stage1' \? 'stage1' : 'stage2';/.test(appSource), 'Chamadas sem stage: "stage1" explícito não podem ser sequestradas por *-transcribe');
+    assert(/function transcribePendingExamsNow[\s\S]*?stage:\s*'stage2'/.test(appSource), 'transcribePendingExamsNow deve usar stage: "stage2"');
+    assert(/function generateLiveReferralDuringConsultation[\s\S]*?stage:\s*'stage2'/.test(appSource), 'generateLiveReferralDuringConsultation deve usar stage: "stage2"');
+    assert(/function generateStateReferral[\s\S]*?stage:\s*'stage2'/.test(appSource), 'generateStateReferral deve usar stage: "stage2"');
+    assert(/function improveCurrentReferral[\s\S]*?stage:\s*'stage2'/.test(appSource), 'improveCurrentReferral deve usar stage: "stage2"');
+  });
+
   const total = passed + failed;
   console.log(`\nResultado: ${passed}/${total} PASS`);
   if (failed > 0) exitWithCode(1);
